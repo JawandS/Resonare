@@ -3,9 +3,9 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
-  DEFAULT_TARGET_SECONDS,
-  MAX_TARGET_SECONDS,
-  MIN_TARGET_SECONDS,
+  DEFAULT_MAX_SECONDS,
+  DEFAULT_MIN_SECONDS,
+  normalizeLengthBounds,
   type CostEvent,
   type CostOperation,
   type CostSummary,
@@ -26,7 +26,8 @@ interface SceneRow {
   title: string;
   scene_text: string;
   direction: string;
-  target_seconds: number;
+  min_seconds: number;
+  max_seconds: number;
   vocal_mode: string;
   musical_brief_json: string | null;
   status: string;
@@ -39,12 +40,14 @@ interface SceneRow {
 interface SceneSummaryRow {
   id: string;
   title: string;
-  target_seconds: number;
+  min_seconds: number;
+  max_seconds: number;
   vocal_mode: string;
   status: string;
   active_take_id: string | null;
   updated_at: string;
   take_count: number;
+  total_estimated_cost_usd: number;
   total_cost_usd: number;
 }
 
@@ -59,6 +62,7 @@ interface TakeRow {
   audio_filename: string;
   mime_type: string;
   byte_size: number;
+  estimated_cost_usd: number;
   cost_usd: number;
   created_at: string;
 }
@@ -75,6 +79,7 @@ interface CostEventRow {
   cached_tokens: number;
   output_tokens: number;
   thought_tokens: number;
+  estimated_cost_usd: number;
   cost_usd: number;
   pricing_note: string;
   created_at: string;
@@ -84,7 +89,8 @@ export interface CreateSceneInput {
   title?: string;
   sceneText: string;
   direction?: string;
-  targetSeconds?: number;
+  minSeconds?: number;
+  maxSeconds?: number;
   vocalMode?: VocalMode;
   musicalBrief?: MusicalBrief | null;
 }
@@ -93,7 +99,8 @@ export interface UpdateSceneInput {
   title?: string;
   sceneText?: string;
   direction?: string;
-  targetSeconds?: number;
+  minSeconds?: number;
+  maxSeconds?: number;
   vocalMode?: VocalMode;
   musicalBrief?: MusicalBrief | null;
   activeTakeId?: string | null;
@@ -108,6 +115,7 @@ export interface CompleteTakeInput {
   audioFilename: string;
   mimeType: string;
   byteSize: number;
+  estimatedCostUsd: number;
   costUsd: number;
 }
 
@@ -119,19 +127,13 @@ export interface RecordCostEventInput {
   model: string;
   interactionId?: string | null;
   usage?: Partial<TokenUsage>;
+  estimatedCostUsd: number;
   costUsd: number;
   pricingNote: string;
 }
 
 function makeId(prefix: string): string {
   return `${prefix}_${randomBytes(8).toString("hex")}`;
-}
-
-export function clampTargetSeconds(value: number | undefined): number {
-  if (typeof value !== "number" || Number.isNaN(value)) {
-    return DEFAULT_TARGET_SECONDS;
-  }
-  return Math.min(MAX_TARGET_SECONDS, Math.max(MIN_TARGET_SECONDS, Math.round(value)));
 }
 
 export function normalizeVocalMode(value: string | undefined): VocalMode {
@@ -166,6 +168,7 @@ function rowToTake(row: TakeRow): Take {
     audioFilename: row.audio_filename,
     mimeType: row.mime_type,
     byteSize: row.byte_size,
+    estimatedCostUsd: roundUsd(Number(row.estimated_cost_usd ?? row.cost_usd ?? 0)),
     costUsd: roundUsd(Number(row.cost_usd ?? 0)),
     createdAt: row.created_at,
   };
@@ -184,6 +187,7 @@ function rowToCostEvent(row: CostEventRow): CostEvent {
     cachedTokens: Number(row.cached_tokens),
     outputTokens: Number(row.output_tokens),
     thoughtTokens: Number(row.thought_tokens),
+    estimatedCostUsd: roundUsd(Number(row.estimated_cost_usd ?? row.cost_usd ?? 0)),
     costUsd: roundUsd(Number(row.cost_usd)),
     pricingNote: row.pricing_note,
     createdAt: row.created_at,
@@ -217,7 +221,8 @@ export class ResonareStore {
         title TEXT NOT NULL,
         scene_text TEXT NOT NULL,
         direction TEXT NOT NULL DEFAULT '',
-        target_seconds INTEGER NOT NULL DEFAULT 120,
+        min_seconds INTEGER NOT NULL DEFAULT ${DEFAULT_MIN_SECONDS},
+        max_seconds INTEGER NOT NULL DEFAULT ${DEFAULT_MAX_SECONDS},
         vocal_mode TEXT NOT NULL DEFAULT 'instrumental',
         musical_brief_json TEXT,
         status TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('idle', 'generating', 'failed')),
@@ -238,6 +243,7 @@ export class ResonareStore {
         audio_filename TEXT NOT NULL,
         mime_type TEXT NOT NULL DEFAULT 'audio/mpeg',
         byte_size INTEGER NOT NULL DEFAULT 0,
+        estimated_cost_usd REAL NOT NULL DEFAULT 0,
         cost_usd REAL NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         UNIQUE(scene_id, version)
@@ -256,6 +262,7 @@ export class ResonareStore {
         cached_tokens INTEGER NOT NULL DEFAULT 0,
         output_tokens INTEGER NOT NULL DEFAULT 0,
         thought_tokens INTEGER NOT NULL DEFAULT 0,
+        estimated_cost_usd REAL NOT NULL DEFAULT 0,
         cost_usd REAL NOT NULL,
         pricing_note TEXT NOT NULL,
         created_at TEXT NOT NULL
@@ -277,12 +284,37 @@ export class ResonareStore {
     this.recoverInterruptedJobs();
   }
 
-  private ensureMigrations(): void {
+  private hasColumn(table: string, colName: string): boolean {
     const columns = this.db
-      .prepare(`PRAGMA table_info(takes)`)
+      .prepare(`PRAGMA table_info(${table})`)
       .all() as unknown as Array<{ name: string }>;
-    if (!columns.some((col) => col.name === "cost_usd")) {
+    return columns.some((col) => col.name === colName);
+  }
+
+  private ensureMigrations(): void {
+    if (!this.hasColumn("scenes", "min_seconds")) {
+      this.db.exec(`ALTER TABLE scenes ADD COLUMN min_seconds INTEGER NOT NULL DEFAULT ${DEFAULT_MIN_SECONDS}`);
+    }
+    if (!this.hasColumn("scenes", "max_seconds")) {
+      this.db.exec(`ALTER TABLE scenes ADD COLUMN max_seconds INTEGER NOT NULL DEFAULT ${DEFAULT_MAX_SECONDS}`);
+      if (this.hasColumn("scenes", "target_seconds")) {
+        this.db.exec(`
+          UPDATE scenes
+          SET min_seconds = MAX(45, MIN(300, target_seconds - 30)),
+              max_seconds = MAX(45, MIN(300, target_seconds))
+        `);
+      }
+    }
+    if (!this.hasColumn("takes", "cost_usd")) {
       this.db.exec(`ALTER TABLE takes ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0`);
+    }
+    if (!this.hasColumn("takes", "estimated_cost_usd")) {
+      this.db.exec(`ALTER TABLE takes ADD COLUMN estimated_cost_usd REAL NOT NULL DEFAULT 0`);
+      this.db.exec(`UPDATE takes SET estimated_cost_usd = cost_usd WHERE estimated_cost_usd = 0`);
+    }
+    if (!this.hasColumn("cost_events", "estimated_cost_usd")) {
+      this.db.exec(`ALTER TABLE cost_events ADD COLUMN estimated_cost_usd REAL NOT NULL DEFAULT 0`);
+      this.db.exec(`UPDATE cost_events SET estimated_cost_usd = cost_usd WHERE estimated_cost_usd = 0`);
     }
   }
 
@@ -304,8 +336,9 @@ export class ResonareStore {
 
   listScenes(): SceneSummary[] {
     const stmt = this.db.prepare(`
-      SELECT s.id, s.title, s.target_seconds, s.vocal_mode, s.status, s.active_take_id, s.updated_at,
+      SELECT s.id, s.title, s.min_seconds, s.max_seconds, s.vocal_mode, s.status, s.active_take_id, s.updated_at,
              (SELECT COUNT(*) FROM takes t WHERE t.scene_id = s.id) AS take_count,
+             (SELECT COALESCE(SUM(ce.estimated_cost_usd), 0) FROM cost_events ce WHERE ce.scene_id = s.id) AS total_estimated_cost_usd,
              (SELECT COALESCE(SUM(ce.cost_usd), 0) FROM cost_events ce WHERE ce.scene_id = s.id) AS total_cost_usd
       FROM scenes s
       ORDER BY s.updated_at DESC
@@ -314,11 +347,13 @@ export class ResonareStore {
     return rows.map((row) => ({
       id: row.id,
       title: row.title,
-      targetSeconds: row.target_seconds,
+      minSeconds: row.min_seconds,
+      maxSeconds: row.max_seconds,
       vocalMode: normalizeVocalMode(row.vocal_mode),
       status: row.status as SceneStatus,
       takeCount: Number(row.take_count),
       activeTakeId: row.active_take_id,
+      totalEstimatedCostUsd: roundUsd(Number(row.total_estimated_cost_usd ?? 0)),
       totalCostUsd: roundUsd(Number(row.total_cost_usd ?? 0)),
       updatedAt: row.updated_at,
     }));
@@ -335,20 +370,27 @@ export class ResonareStore {
       .all(id) as unknown as TakeRow[];
 
     const costRow = this.db
-      .prepare(`SELECT COALESCE(SUM(cost_usd), 0) AS total_cost_usd FROM cost_events WHERE scene_id = ?`)
-      .get(id) as unknown as { total_cost_usd: number };
+      .prepare(`
+        SELECT COALESCE(SUM(estimated_cost_usd), 0) AS total_estimated_cost_usd,
+               COALESCE(SUM(cost_usd), 0) AS total_cost_usd
+        FROM cost_events
+        WHERE scene_id = ?
+      `)
+      .get(id) as unknown as { total_estimated_cost_usd: number; total_cost_usd: number };
 
     return {
       id: sceneRow.id,
       title: sceneRow.title,
       sceneText: sceneRow.scene_text,
       direction: sceneRow.direction,
-      targetSeconds: sceneRow.target_seconds,
+      minSeconds: sceneRow.min_seconds,
+      maxSeconds: sceneRow.max_seconds,
       vocalMode: normalizeVocalMode(sceneRow.vocal_mode),
       musicalBrief: parseMusicalBrief(sceneRow.musical_brief_json),
       status: sceneRow.status as SceneStatus,
       lastError: sceneRow.last_error,
       activeTakeId: sceneRow.active_take_id,
+      totalEstimatedCostUsd: roundUsd(Number(costRow?.total_estimated_cost_usd ?? 0)),
       totalCostUsd: roundUsd(Number(costRow?.total_cost_usd ?? 0)),
       createdAt: sceneRow.created_at,
       updatedAt: sceneRow.updated_at,
@@ -361,18 +403,29 @@ export class ResonareStore {
     const now = new Date().toISOString();
     const title = deriveTitle(input.sceneText, input.title);
     const direction = (input.direction ?? "").trim();
-    const targetSeconds = clampTargetSeconds(input.targetSeconds);
+    const { minSeconds, maxSeconds } = normalizeLengthBounds(input.minSeconds, input.maxSeconds);
     const vocalMode = normalizeVocalMode(input.vocalMode);
     const briefJson = input.musicalBrief ? JSON.stringify(input.musicalBrief) : null;
 
     this.db
       .prepare(`
         INSERT INTO scenes (
-          id, title, scene_text, direction, target_seconds, vocal_mode,
+          id, title, scene_text, direction, min_seconds, max_seconds, vocal_mode,
           musical_brief_json, status, last_error, active_take_id, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'idle', NULL, NULL, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'idle', NULL, NULL, ?, ?)
       `)
-      .run(id, title, input.sceneText, direction, targetSeconds, vocalMode, briefJson, now, now);
+      .run(
+        id,
+        title,
+        input.sceneText,
+        direction,
+        minSeconds,
+        maxSeconds,
+        vocalMode,
+        briefJson,
+        now,
+        now,
+      );
 
     return this.getScene(id)!;
   }
@@ -388,10 +441,10 @@ export class ResonareStore {
         : existing.title;
     const sceneText = patch.sceneText !== undefined ? patch.sceneText : existing.sceneText;
     const direction = patch.direction !== undefined ? patch.direction.trim() : existing.direction;
-    const targetSeconds =
-      patch.targetSeconds !== undefined
-        ? clampTargetSeconds(patch.targetSeconds)
-        : existing.targetSeconds;
+    const { minSeconds, maxSeconds } = normalizeLengthBounds(
+      patch.minSeconds !== undefined ? patch.minSeconds : existing.minSeconds,
+      patch.maxSeconds !== undefined ? patch.maxSeconds : existing.maxSeconds,
+    );
     const vocalMode =
       patch.vocalMode !== undefined ? normalizeVocalMode(patch.vocalMode) : existing.vocalMode;
     const briefJson =
@@ -411,14 +464,26 @@ export class ResonareStore {
         SET title = ?,
             scene_text = ?,
             direction = ?,
-            target_seconds = ?,
+            min_seconds = ?,
+            max_seconds = ?,
             vocal_mode = ?,
             musical_brief_json = ?,
             active_take_id = ?,
             updated_at = ?
         WHERE id = ?
       `)
-      .run(title, sceneText, direction, targetSeconds, vocalMode, briefJson, activeTakeId, now, id);
+      .run(
+        title,
+        sceneText,
+        direction,
+        minSeconds,
+        maxSeconds,
+        vocalMode,
+        briefJson,
+        activeTakeId,
+        now,
+        id,
+      );
 
     return this.getScene(id);
   }
@@ -463,9 +528,6 @@ export class ResonareStore {
     return { deleted: true, audioFilename: take.audioFilename };
   }
 
-  /**
-   * Atomically transitions a scene into 'generating' if it is not already generating.
-   */
   tryBeginJob(sceneId: string): "started" | "not_found" | "conflict" {
     const exists = this.db
       .prepare(`SELECT status FROM scenes WHERE id = ?`)
@@ -509,8 +571,9 @@ export class ResonareStore {
         .prepare(`
           INSERT INTO takes (
             id, scene_id, version, parent_take_id, interaction_id,
-            prompt, song_plan, audio_filename, mime_type, byte_size, cost_usd, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            prompt, song_plan, audio_filename, mime_type, byte_size,
+            estimated_cost_usd, cost_usd, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `)
         .run(
           takeId,
@@ -523,6 +586,7 @@ export class ResonareStore {
           input.audioFilename,
           input.mimeType,
           input.byteSize,
+          roundUsd(input.estimatedCostUsd),
           roundUsd(input.costUsd),
           now,
         );
@@ -567,6 +631,7 @@ export class ResonareStore {
     const cachedTokens = Math.max(0, Math.round(input.usage?.cachedTokens ?? 0));
     const outputTokens = Math.max(0, Math.round(input.usage?.outputTokens ?? 0));
     const thoughtTokens = Math.max(0, Math.round(input.usage?.thoughtTokens ?? 0));
+    const estimatedCostUsd = roundUsd(input.estimatedCostUsd);
     const costUsd = roundUsd(input.costUsd);
 
     this.db
@@ -574,8 +639,8 @@ export class ResonareStore {
         INSERT INTO cost_events (
           id, scene_id, scene_title, take_id, operation, model, interaction_id,
           input_tokens, cached_tokens, output_tokens, thought_tokens,
-          cost_usd, pricing_note, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          estimated_cost_usd, cost_usd, pricing_note, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
       .run(
         id,
@@ -589,6 +654,7 @@ export class ResonareStore {
         cachedTokens,
         outputTokens,
         thoughtTokens,
+        estimatedCostUsd,
         costUsd,
         input.pricingNote,
         now,
@@ -602,8 +668,13 @@ export class ResonareStore {
 
   getCostSummary(limit = 200): CostSummary {
     const totalRow = this.db
-      .prepare(`SELECT COALESCE(SUM(cost_usd), 0) AS total, COUNT(*) AS calls FROM cost_events`)
-      .get() as unknown as { total: number; calls: number };
+      .prepare(`
+        SELECT COALESCE(SUM(estimated_cost_usd), 0) AS total_est,
+               COALESCE(SUM(cost_usd), 0) AS total,
+               COUNT(*) AS calls
+        FROM cost_events
+      `)
+      .get() as unknown as { total_est: number; total: number; calls: number };
 
     const dayAgoIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
     const todayRow = this.db
@@ -618,6 +689,7 @@ export class ResonareStore {
                COALESCE(SUM(cached_tokens), 0) AS cached_tokens,
                COALESCE(SUM(output_tokens), 0) AS output_tokens,
                COALESCE(SUM(thought_tokens), 0) AS thought_tokens,
+               COALESCE(SUM(estimated_cost_usd), 0) AS estimated_cost_usd,
                COALESCE(SUM(cost_usd), 0) AS cost_usd
         FROM cost_events
         GROUP BY model
@@ -630,6 +702,7 @@ export class ResonareStore {
       cached_tokens: number;
       output_tokens: number;
       thought_tokens: number;
+      estimated_cost_usd: number;
       cost_usd: number;
     }>;
 
@@ -640,6 +713,7 @@ export class ResonareStore {
       cachedTokens: Number(row.cached_tokens),
       outputTokens: Number(row.output_tokens),
       thoughtTokens: Number(row.thought_tokens),
+      estimatedCostUsd: roundUsd(Number(row.estimated_cost_usd)),
       costUsd: roundUsd(Number(row.cost_usd)),
     }));
 
@@ -649,6 +723,7 @@ export class ResonareStore {
                COALESCE(s.title, MAX(ce.scene_title)) AS scene_title,
                CASE WHEN s.id IS NULL THEN 1 ELSE 0 END AS deleted,
                COUNT(*) AS calls,
+               COALESCE(SUM(ce.estimated_cost_usd), 0) AS estimated_cost_usd,
                COALESCE(SUM(ce.cost_usd), 0) AS cost_usd,
                MAX(ce.created_at) AS last_activity_at
         FROM cost_events ce
@@ -661,6 +736,7 @@ export class ResonareStore {
       scene_title: string;
       deleted: number;
       calls: number;
+      estimated_cost_usd: number;
       cost_usd: number;
       last_activity_at: string;
     }>;
@@ -670,6 +746,7 @@ export class ResonareStore {
       sceneTitle: row.scene_title,
       deleted: Number(row.deleted) === 1,
       calls: Number(row.calls),
+      estimatedCostUsd: roundUsd(Number(row.estimated_cost_usd)),
       costUsd: roundUsd(Number(row.cost_usd)),
       lastActivityAt: row.last_activity_at,
     }));
@@ -679,6 +756,7 @@ export class ResonareStore {
       .all(Math.max(1, Math.min(1000, limit))) as unknown as CostEventRow[];
 
     return {
+      totalEstimatedCostUsd: roundUsd(Number(totalRow.total_est)),
       totalCostUsd: roundUsd(Number(totalRow.total)),
       todayCostUsd: roundUsd(Number(todayRow.total)),
       totalCalls: Number(totalRow.calls),

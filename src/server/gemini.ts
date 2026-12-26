@@ -15,7 +15,8 @@ export const LYRIA_TIMEOUT_MS = 300_000;
 export interface AnalyzeSceneParams {
   sceneText: string;
   direction?: string;
-  targetSeconds: number;
+  minSeconds: number;
+  maxSeconds: number;
   vocalMode: VocalMode;
 }
 
@@ -63,9 +64,14 @@ const MUSICAL_BRIEF_SCHEMA = {
       type: "string",
       description: "Specific instruments, timbres, and vocal treatment matching the requested mode.",
     },
+    recommendedSeconds: {
+      type: "integer",
+      description:
+        "Ideal dynamic track duration in seconds chosen inside the requested min/max bounds based on the scene's length and pacing.",
+    },
     narrativeArc: {
       type: "array",
-      description: "3 to 5 timestamped musical cues spanning 0:00 to the target duration.",
+      description: "3 to 5 timestamped musical cues spanning 0:00 to recommendedSeconds.",
       items: {
         type: "object",
         properties: {
@@ -86,11 +92,20 @@ const MUSICAL_BRIEF_SCHEMA = {
       description: "Concise, production-ready musical brief suitable for direct music generation.",
     },
   },
-  required: ["title", "mood", "tempoBpm", "instrumentation", "narrativeArc", "promptBrief"],
+  required: [
+    "title",
+    "mood",
+    "tempoBpm",
+    "instrumentation",
+    "recommendedSeconds",
+    "narrativeArc",
+    "promptBrief",
+  ],
 };
 
 function buildAnalysisPrompt(params: AnalyzeSceneParams): string {
-  const durationLabel = formatDuration(params.targetSeconds);
+  const minLabel = formatDuration(params.minSeconds);
+  const maxLabel = formatDuration(params.maxSeconds);
   const vocalLabel =
     params.vocalMode === "vocal"
       ? "Vocal track (include appropriate vocal style and lyrical motifs inspired by the scene)"
@@ -102,10 +117,10 @@ function buildAnalysisPrompt(params: AnalyzeSceneParams): string {
   return [
     "You are a film and literary score music supervisor.",
     "Analyze the complete book scene or chapter below and produce a concise, concrete musical brief for generating custom theme music.",
-    `Target duration: approximately ${params.targetSeconds} seconds (${durationLabel}).`,
+    `Dynamic length bounds: choose an organic recommendedSeconds between ${params.minSeconds}s (${minLabel}) and ${params.maxSeconds}s (${maxLabel}) based on the scene's emotional scope and pacing.`,
     `Vocal setting: ${vocalLabel}.`,
     directionLine,
-    "Ensure narrativeArc timestamps span from 0:00 up to the target duration, and keep every field tight, specific, and immediately editable.",
+    "Ensure narrativeArc timestamps span from 0:00 up to recommendedSeconds, and keep every field tight, specific, and immediately editable.",
     "",
     "<scene>",
     params.sceneText,
@@ -114,14 +129,29 @@ function buildAnalysisPrompt(params: AnalyzeSceneParams): string {
 }
 
 export function buildInitialMusicPrompt(scene: Scene): string {
-  const durationLabel = formatDuration(scene.targetSeconds);
+  const minLabel = formatDuration(scene.minSeconds);
+  const maxLabel = formatDuration(scene.maxSeconds);
   const vocalDirective =
     scene.vocalMode === "vocal"
       ? "Include expressive vocals and lyrics drawn from the scene's themes."
       : "Strictly instrumental only: no vocals, no lyrics, no singing, no spoken word.";
 
+  const rec = scene.musicalBrief?.recommendedSeconds;
+  const clampedRec =
+    typeof rec === "number" && Number.isFinite(rec)
+      ? Math.min(scene.maxSeconds, Math.max(scene.minSeconds, Math.round(rec)))
+      : null;
+
+  const lengthDirective =
+    scene.minSeconds === scene.maxSeconds
+      ? `Target duration: approximately ${scene.maxSeconds} seconds (${maxLabel}).`
+      : clampedRec
+        ? `Dynamic length bounds: between ${scene.minSeconds}s (${minLabel}) and ${scene.maxSeconds}s (${maxLabel}), aiming around ${clampedRec}s (${formatDuration(clampedRec)}) to fit the scene's natural arc.`
+        : `Dynamic length bounds: compose a naturally paced track between ${scene.minSeconds}s (${minLabel}) and ${scene.maxSeconds}s (${maxLabel}) that fits the scene's emotional arc without rushing or padding.`;
+
   const lines: string[] = [
-    `Compose a custom ${scene.targetSeconds}-second (${durationLabel}) theme track inspired by the book scene below.`,
+    "Compose a custom theme track inspired by the book scene below.",
+    lengthDirective,
     vocalDirective,
   ];
 
@@ -279,11 +309,17 @@ export class LiveGeminiProvider implements GeminiProvider {
         throw new Error("Empty structured response from gemini-helium.");
       }
       const parsed = JSON.parse(text) as Partial<MusicalBrief>;
+      const rawRec = Number(parsed.recommendedSeconds);
+      const recommendedSeconds = Number.isFinite(rawRec)
+        ? Math.min(params.maxSeconds, Math.max(params.minSeconds, Math.round(rawRec)))
+        : Math.round((params.minSeconds + params.maxSeconds) / 2);
+
       const brief: MusicalBrief = {
         title: String(parsed.title ?? "Untitled Theme").trim(),
         mood: String(parsed.mood ?? "").trim(),
         tempoBpm: String(parsed.tempoBpm ?? "").trim(),
         instrumentation: String(parsed.instrumentation ?? "").trim(),
+        recommendedSeconds,
         narrativeArc: Array.isArray(parsed.narrativeArc)
           ? parsed.narrativeArc.map((beat) => ({
               timestamp: String(beat?.timestamp ?? "").trim(),

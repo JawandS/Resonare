@@ -51,6 +51,7 @@ class MockGeminiProvider implements GeminiProvider {
         mood: "Quiet melancholy turning resolute",
         tempoBpm: "72 BPM, gentle 3/4",
         instrumentation: "Felt piano, solo cello, soft bowed bass",
+        recommendedSeconds: 120,
         narrativeArc: [
           { timestamp: "0:00-0:30", cue: "Solo felt piano motif" },
           { timestamp: "0:30-1:30", cue: "Cello enters with warm swell" },
@@ -116,7 +117,8 @@ test("API workflow: analyze, async 202 generate, 409 lock, multi-turn chaining, 
       title: "Observatory Rain",
       sceneText: longChapter,
       direction: "Nocturnal strings",
-      targetSeconds: 90,
+      minSeconds: 60,
+      maxSeconds: 210,
       vocalMode: "instrumental",
     }),
   });
@@ -268,25 +270,27 @@ test("API workflow: analyze, async 202 generate, 409 lock, multi-turn chaining, 
   assert.equal(dlRes.status, 200);
   assert.match(dlRes.headers.get("content-disposition") ?? "", /attachment; filename="observatory-rain-v1\.mp3"/);
 
-  // 7. Cost Ledger check before and after deleting scene
+  // 7. Cost Ledger check before and after deleting scene (both estimated max and real cost)
   const costsBeforeRes = await resonare.app.request("/api/costs");
   assert.equal(costsBeforeRes.status, 200);
   const costsBefore = (await costsBeforeRes.json()) as {
+    totalEstimatedCostUsd: number;
     totalCostUsd: number;
     totalCalls: number;
-    byModel: Array<{ model: string; calls: number; costUsd: number }>;
+    byModel: Array<{ model: string; calls: number; estimatedCostUsd: number; costUsd: number }>;
     byScene: Array<{ sceneId: string | null; deleted: boolean; costUsd: number }>;
   };
   // 1 helium analyze (12k in * $1.50/1M = $0.018, 1k out+thought * $7.50/1M = $0.0075 -> $0.0255)
   // + 3 lyria songs ($0.30) = $0.3255
   assert.equal(costsBefore.totalCalls, 4);
   assert.equal(costsBefore.totalCostUsd, 0.3255);
+  assert.ok(costsBefore.totalEstimatedCostUsd > 0.3);
 
   const csvRes = await resonare.app.request("/api/costs?format=csv");
   assert.equal(csvRes.status, 200);
   assert.match(csvRes.headers.get("content-type") ?? "", /text\/csv/);
   const csvBody = await csvRes.text();
-  assert.match(csvBody, /created_at,scene_id,scene_title/);
+  assert.match(csvBody, /estimated_cost_usd,cost_usd/);
   assert.match(csvBody, /lyria-4/);
   assert.match(csvBody, /gemini-helium/);
 

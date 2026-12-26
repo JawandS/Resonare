@@ -74,7 +74,8 @@ export const api = {
     title?: string;
     sceneText: string;
     direction?: string;
-    targetSeconds: number;
+    minSeconds: number;
+    maxSeconds: number;
     vocalMode: VocalMode;
     musicalBrief?: MusicalBrief | null;
   }) =>
@@ -89,7 +90,8 @@ export const api = {
       title?: string;
       sceneText?: string;
       direction?: string;
-      targetSeconds?: number;
+      minSeconds?: number;
+      maxSeconds?: number;
       vocalMode?: VocalMode;
       musicalBrief?: MusicalBrief | null;
       activeTakeId?: string | null;
@@ -117,7 +119,8 @@ export const api = {
       title?: string;
       sceneText: string;
       direction: string;
-      targetSeconds: number;
+      minSeconds: number;
+      maxSeconds: number;
       vocalMode: VocalMode;
     },
   ) =>
@@ -135,7 +138,8 @@ export const api = {
       title?: string;
       sceneText: string;
       direction: string;
-      targetSeconds: number;
+      minSeconds: number;
+      maxSeconds: number;
       vocalMode: VocalMode;
       musicalBrief?: MusicalBrief | null;
     },

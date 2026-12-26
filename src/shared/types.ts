@@ -12,6 +12,7 @@ export interface MusicalBrief {
   mood: string;
   tempoBpm: string;
   instrumentation: string;
+  recommendedSeconds?: number;
   narrativeArc: NarrativeBeat[];
   promptBrief: string;
 }
@@ -34,6 +35,7 @@ export interface Take {
   audioFilename: string;
   mimeType: string;
   byteSize: number;
+  estimatedCostUsd: number;
   costUsd: number;
   createdAt: string;
 }
@@ -43,12 +45,14 @@ export interface Scene {
   title: string;
   sceneText: string;
   direction: string;
-  targetSeconds: number;
+  minSeconds: number;
+  maxSeconds: number;
   vocalMode: VocalMode;
   musicalBrief: MusicalBrief | null;
   status: SceneStatus;
   lastError: string | null;
   activeTakeId: string | null;
+  totalEstimatedCostUsd: number;
   totalCostUsd: number;
   createdAt: string;
   updatedAt: string;
@@ -58,11 +62,13 @@ export interface Scene {
 export interface SceneSummary {
   id: string;
   title: string;
-  targetSeconds: number;
+  minSeconds: number;
+  maxSeconds: number;
   vocalMode: VocalMode;
   status: SceneStatus;
   takeCount: number;
   activeTakeId: string | null;
+  totalEstimatedCostUsd: number;
   totalCostUsd: number;
   updatedAt: string;
 }
@@ -79,6 +85,7 @@ export interface CostEvent {
   cachedTokens: number;
   outputTokens: number;
   thoughtTokens: number;
+  estimatedCostUsd: number;
   costUsd: number;
   pricingNote: string;
   createdAt: string;
@@ -91,6 +98,7 @@ export interface ModelCostBreakdown {
   cachedTokens: number;
   outputTokens: number;
   thoughtTokens: number;
+  estimatedCostUsd: number;
   costUsd: number;
 }
 
@@ -99,6 +107,7 @@ export interface SceneCostBreakdown {
   sceneTitle: string;
   deleted: boolean;
   calls: number;
+  estimatedCostUsd: number;
   costUsd: number;
   lastActivityAt: string;
 }
@@ -111,6 +120,7 @@ export interface PricingSchedule {
 }
 
 export interface CostSummary {
+  totalEstimatedCostUsd: number;
   totalCostUsd: number;
   todayCostUsd: number;
   totalCalls: number;
@@ -133,7 +143,80 @@ export interface ApiKeyStatus {
 
 export const MIN_TARGET_SECONDS = 45;
 export const MAX_TARGET_SECONDS = 300;
-export const DEFAULT_TARGET_SECONDS = 120;
+export const DEFAULT_MIN_SECONDS = 60;
+export const DEFAULT_MAX_SECONDS = 240;
+
+export const PRICING_SCHEDULE: PricingSchedule = {
+  heliumInputPerMillionUsd: 1.5,
+  heliumCachedInputPerMillionUsd: 0.075,
+  heliumOutputPerMillionUsd: 7.5,
+  lyriaPerSongUsd: 0.1,
+};
+
+export function roundUsd(value: number): number {
+  return Math.round(value * 1_000_000) / 1_000_000;
+}
+
+export function normalizeLengthBounds(
+  minSeconds?: number,
+  maxSeconds?: number,
+): { minSeconds: number; maxSeconds: number } {
+  const rawMin =
+    typeof minSeconds === "number" && !Number.isNaN(minSeconds)
+      ? Math.round(minSeconds)
+      : DEFAULT_MIN_SECONDS;
+  const rawMax =
+    typeof maxSeconds === "number" && !Number.isNaN(maxSeconds)
+      ? Math.round(maxSeconds)
+      : DEFAULT_MAX_SECONDS;
+
+  const clampedMin = Math.min(MAX_TARGET_SECONDS, Math.max(MIN_TARGET_SECONDS, rawMin));
+  const clampedMax = Math.min(MAX_TARGET_SECONDS, Math.max(MIN_TARGET_SECONDS, rawMax));
+  return clampedMin <= clampedMax
+    ? { minSeconds: clampedMin, maxSeconds: clampedMax }
+    : { minSeconds: clampedMax, maxSeconds: clampedMin };
+}
+
+export interface MaxBoundCostEstimate {
+  previewMaxUsd: number;
+  musicMaxUsd: number;
+  combinedMaxUsd: number;
+  estimatedInputTokens: number;
+  estimatedMaxOutputTokens: number;
+}
+
+/**
+ * Conservative upper-bound estimate driven by pasted scene length and maxSeconds bound.
+ * - gemini-helium scales with input tokens and max-bound arc/thinking budget.
+ * - lyria-4 is flat $0.10 per generated or edited song across 45s-5:00.
+ */
+export function estimateMaxBoundCosts(params: {
+  sceneTextLength: number;
+  maxSeconds: number;
+}): MaxBoundCostEstimate {
+  const safeChars = Math.max(0, params.sceneTextLength);
+  const clampedMax = Math.min(
+    MAX_TARGET_SECONDS,
+    Math.max(MIN_TARGET_SECONDS, Math.round(params.maxSeconds || DEFAULT_MAX_SECONDS)),
+  );
+  const estimatedInputTokens = Math.ceil((safeChars + 700) / 3.5);
+  const estimatedMaxOutputTokens = Math.round(1400 + (clampedMax / MAX_TARGET_SECONDS) * 2600);
+
+  const previewMaxUsd = roundUsd(
+    (estimatedInputTokens / 1_000_000) * PRICING_SCHEDULE.heliumInputPerMillionUsd +
+      (estimatedMaxOutputTokens / 1_000_000) * PRICING_SCHEDULE.heliumOutputPerMillionUsd,
+  );
+  const musicMaxUsd = PRICING_SCHEDULE.lyriaPerSongUsd;
+  const combinedMaxUsd = roundUsd(previewMaxUsd + musicMaxUsd);
+
+  return {
+    previewMaxUsd,
+    musicMaxUsd,
+    combinedMaxUsd,
+    estimatedInputTokens,
+    estimatedMaxOutputTokens,
+  };
+}
 
 export function formatDuration(seconds: number): string {
   const clamped = Math.max(0, Math.round(seconds));

@@ -3,7 +3,13 @@ import { unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { Hono } from "hono";
-import type { CostEvent, MusicalBrief, VocalMode } from "../shared/types.ts";
+import {
+  estimateMaxBoundCosts,
+  formatDuration,
+  type CostEvent,
+  type MusicalBrief,
+  type VocalMode,
+} from "../shared/types.ts";
 import {
   clearSessionCookie,
   createAuthMiddleware,
@@ -100,6 +106,7 @@ function formatCostsCsv(events: CostEvent[]): string {
     "cached_tokens",
     "output_tokens",
     "thought_tokens",
+    "estimated_cost_usd",
     "cost_usd",
     "pricing_note",
   ].join(",");
@@ -117,6 +124,7 @@ function formatCostsCsv(events: CostEvent[]): string {
       csvCell(ev.cachedTokens),
       csvCell(ev.outputTokens),
       csvCell(ev.thoughtTokens),
+      csvCell(ev.estimatedCostUsd.toFixed(6)),
       csvCell(ev.costUsd.toFixed(6)),
       csvCell(ev.pricingNote),
     ].join(","),
@@ -290,6 +298,8 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       title?: string;
       sceneText?: string;
       direction?: string;
+      minSeconds?: number;
+      maxSeconds?: number;
       targetSeconds?: number;
       vocalMode?: VocalMode;
       musicalBrief?: MusicalBrief | null;
@@ -300,11 +310,25 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       return c.json({ error: "Scene text is required." }, 400);
     }
 
+    const minSeconds =
+      typeof body.minSeconds === "number"
+        ? body.minSeconds
+        : typeof body.targetSeconds === "number"
+          ? Math.max(45, body.targetSeconds - 30)
+          : undefined;
+    const maxSeconds =
+      typeof body.maxSeconds === "number"
+        ? body.maxSeconds
+        : typeof body.targetSeconds === "number"
+          ? body.targetSeconds
+          : undefined;
+
     const scene = store.createScene({
       title: typeof body.title === "string" ? body.title : undefined,
       sceneText,
       direction: typeof body.direction === "string" ? body.direction : "",
-      targetSeconds: typeof body.targetSeconds === "number" ? body.targetSeconds : undefined,
+      minSeconds,
+      maxSeconds,
       vocalMode: body.vocalMode,
       musicalBrief: body.musicalBrief ?? null,
     });
@@ -326,7 +350,8 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       title?: string;
       sceneText?: string;
       direction?: string;
-      targetSeconds?: number;
+      minSeconds?: number;
+      maxSeconds?: number;
       vocalMode?: VocalMode;
       musicalBrief?: MusicalBrief | null;
       activeTakeId?: string | null;
@@ -340,7 +365,8 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       title: body.title,
       sceneText: body.sceneText,
       direction: body.direction,
-      targetSeconds: body.targetSeconds,
+      minSeconds: body.minSeconds,
+      maxSeconds: body.maxSeconds,
       vocalMode: body.vocalMode,
       musicalBrief: body.musicalBrief,
       activeTakeId: body.activeTakeId,
@@ -391,14 +417,16 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       title?: string;
       sceneText?: string;
       direction?: string;
-      targetSeconds?: number;
+      minSeconds?: number;
+      maxSeconds?: number;
       vocalMode?: VocalMode;
     };
 
     if (
       body.sceneText !== undefined ||
       body.direction !== undefined ||
-      body.targetSeconds !== undefined ||
+      body.minSeconds !== undefined ||
+      body.maxSeconds !== undefined ||
       body.vocalMode !== undefined ||
       body.title !== undefined
     ) {
@@ -408,12 +436,18 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       scene = store.updateScene(id, body) ?? scene;
     }
 
+    const maxEstimate = estimateMaxBoundCosts({
+      sceneTextLength: scene.sceneText.length,
+      maxSeconds: scene.maxSeconds,
+    });
+
     try {
       const provider = getProvider();
       const result = await provider.analyzeScene({
         sceneText: scene.sceneText,
         direction: scene.direction,
-        targetSeconds: scene.targetSeconds,
+        minSeconds: scene.minSeconds,
+        maxSeconds: scene.maxSeconds,
         vocalMode: scene.vocalMode,
       });
 
@@ -424,8 +458,9 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
         model: ANALYSIS_MODEL,
         interactionId: result.interactionId,
         usage: result.usage,
+        estimatedCostUsd: maxEstimate.previewMaxUsd,
         costUsd: result.costUsd,
-        pricingNote: "$1.50/1M in, $0.075/1M cached, $7.50/1M out+thought",
+        pricingNote: `$1.50/1M in, $0.075/1M cached, $7.50/1M out+thought (max bound ${formatDuration(scene.maxSeconds)})`,
       });
 
       const updated = store.updateScene(id, {
@@ -446,7 +481,8 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       title?: string;
       sceneText?: string;
       direction?: string;
-      targetSeconds?: number;
+      minSeconds?: number;
+      maxSeconds?: number;
       vocalMode?: VocalMode;
       musicalBrief?: MusicalBrief | null;
     };
@@ -463,7 +499,8 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       body.title !== undefined ||
       body.sceneText !== undefined ||
       body.direction !== undefined ||
-      body.targetSeconds !== undefined ||
+      body.minSeconds !== undefined ||
+      body.maxSeconds !== undefined ||
       body.vocalMode !== undefined ||
       body.musicalBrief !== undefined
     ) {
@@ -479,6 +516,10 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
     const takeId = store.allocateTakeId();
     const audioFilename = `${id}-${takeId}.mp3`;
     const audioPath = path.join(config.audioDir, audioFilename);
+    const maxEstimate = estimateMaxBoundCosts({
+      sceneTextLength: sceneSnapshot.sceneText.length,
+      maxSeconds: sceneSnapshot.maxSeconds,
+    });
 
     const job = (async () => {
       try {
@@ -493,8 +534,9 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
           operation: "generate",
           model: MUSIC_MODEL,
           interactionId: result.interactionId,
+          estimatedCostUsd: maxEstimate.musicMaxUsd,
           costUsd: result.costUsd,
-          pricingNote: "$0.10 flat/song",
+          pricingNote: `$0.10 flat/song (${formatDuration(sceneSnapshot.minSeconds)}-${formatDuration(sceneSnapshot.maxSeconds)})`,
         });
 
         const saved = store.completeJob(id, {
@@ -506,6 +548,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
           audioFilename,
           mimeType: result.mimeType || "audio/mpeg",
           byteSize: result.audioBuffer.byteLength,
+          estimatedCostUsd: maxEstimate.musicMaxUsd,
           costUsd: result.costUsd,
         });
 
@@ -570,6 +613,10 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
     const takeId = store.allocateTakeId();
     const audioFilename = `${id}-${takeId}.mp3`;
     const audioPath = path.join(config.audioDir, audioFilename);
+    const maxEstimate = estimateMaxBoundCosts({
+      sceneTextLength: existing.sceneText.length,
+      maxSeconds: existing.maxSeconds,
+    });
 
     const job = (async () => {
       try {
@@ -587,8 +634,9 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
           operation: "edit",
           model: MUSIC_MODEL,
           interactionId: result.interactionId,
+          estimatedCostUsd: maxEstimate.musicMaxUsd,
           costUsd: result.costUsd,
-          pricingNote: "$0.10 flat/song",
+          pricingNote: `$0.10 flat/song edit (max ${formatDuration(existing.maxSeconds)})`,
         });
 
         const saved = store.completeJob(id, {
@@ -600,6 +648,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
           audioFilename,
           mimeType: result.mimeType || "audio/mpeg",
           byteSize: result.audioBuffer.byteLength,
+          estimatedCostUsd: maxEstimate.musicMaxUsd,
           costUsd: result.costUsd,
         });
 

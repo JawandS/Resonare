@@ -4,10 +4,14 @@ import { createSessionToken, verifyPassword, verifySessionToken } from "../src/s
 import { DEFAULT_PRODUCTION_PASSPHRASE, loadConfig } from "../src/server/config.ts";
 import { decryptSecret, encryptSecret, maskApiKey } from "../src/server/crypto.ts";
 import { buildInitialMusicPrompt } from "../src/server/gemini.ts";
-import { calculateHeliumCostUsd, calculateLyriaCostUsd } from "../src/server/pricing.ts";
-import type { Scene } from "../src/shared/types.ts";
+import {
+  calculateHeliumCostUsd,
+  calculateLyriaCostUsd,
+  estimateMaxBoundCosts,
+} from "../src/server/pricing.ts";
+import { normalizeLengthBounds, type Scene } from "../src/shared/types.ts";
 
-test("pricing: calculates gemini-helium token costs including implicit cache and thoughts", () => {
+test("pricing: calculates gemini-helium token costs and max-bound estimates", () => {
   // 1,000,000 input tokens of which 400,000 are cached -> 600k * $1.50 + 400k * $0.075 = $0.90 + $0.03 = $0.93
   // 200,000 output + 100,000 thought -> 300k * $7.50 = $2.25
   // Total = $3.18
@@ -19,9 +23,17 @@ test("pricing: calculates gemini-helium token costs including implicit cache and
   });
   assert.equal(cost, 3.18);
   assert.equal(calculateLyriaCostUsd(), 0.1);
+
+  const shortEst = estimateMaxBoundCosts({ sceneTextLength: 5000, maxSeconds: 90 });
+  const longEst = estimateMaxBoundCosts({ sceneTextLength: 5000, maxSeconds: 300 });
+  assert.ok(longEst.previewMaxUsd > shortEst.previewMaxUsd);
+  assert.equal(shortEst.musicMaxUsd, 0.1);
+  assert.equal(longEst.musicMaxUsd, 0.1);
+  assert.deepEqual(normalizeLengthBounds(200, 90), { minSeconds: 90, maxSeconds: 200 });
+  assert.deepEqual(normalizeLengthBounds(10, 999), { minSeconds: 45, maxSeconds: 300 });
 });
 
-test("auth: password verification and HMAC session tokens validate and expire properly", () => {
+test("auth: password verification, 90-day HMAC session tokens, and encrypted key storage", () => {
   assert.equal(verifyPassword("secret-pass", "secret-pass"), true);
   assert.equal(verifyPassword("wrong-pass", "secret-pass"), false);
 
@@ -30,7 +42,6 @@ test("auth: password verification and HMAC session tokens validate and expire pr
   assert.equal(verifySessionToken(token, "secret-pass", now + 1000), true);
   assert.equal(verifySessionToken(token, "other-pass", now + 1000), false);
   assert.equal(verifySessionToken(`${token}tampered`, "secret-pass", now + 1000), false);
-  // Valid at 89 days, expired after 91 days (90-day session)
   assert.equal(verifySessionToken(token, "secret-pass", now + 89 * 24 * 60 * 60 * 1000), true);
   assert.equal(verifySessionToken(token, "secret-pass", now + 91 * 24 * 60 * 60 * 1000), false);
 
@@ -71,18 +82,20 @@ test("config: resolves /data and default passphrase when RAILWAY_ENVIRONMENT_ID 
   }
 });
 
-test("gemini prompt builder: uses edited musical brief when present and raw scene otherwise", () => {
+test("gemini prompt builder: uses dynamic min/max bounds and edited brief", () => {
   const baseScene: Scene = {
     id: "scn_1",
     title: "Lantern Crossing",
     sceneText: "Fog curled over the harbor piers as the bells rang midnight.",
     direction: "Sparse solo cello",
-    targetSeconds: 90,
+    minSeconds: 60,
+    maxSeconds: 180,
     vocalMode: "instrumental",
     musicalBrief: null,
     status: "idle",
     lastError: null,
     activeTakeId: null,
+    totalEstimatedCostUsd: 0,
     totalCostUsd: 0,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
@@ -90,7 +103,7 @@ test("gemini prompt builder: uses edited musical brief when present and raw scen
   };
 
   const directPrompt = buildInitialMusicPrompt(baseScene);
-  assert.match(directPrompt, /90-second \(1:30\)/);
+  assert.match(directPrompt, /between 60s \(1:00\) and 180s \(3:00\)/);
   assert.match(directPrompt, /Strictly instrumental/);
   assert.match(directPrompt, /Fog curled over the harbor piers/);
 
@@ -102,11 +115,13 @@ test("gemini prompt builder: uses edited musical brief when present and raw scen
       mood: "Haunting nocturnal resolve",
       tempoBpm: "68 BPM",
       instrumentation: "Solo cello, low contralto voice",
+      recommendedSeconds: 135,
       narrativeArc: [{ timestamp: "0:00-0:45", cue: "Solo drone and whispered verse" }],
       promptBrief: "Slow atmospheric ballad with solo cello and breathy vocals.",
     },
   });
   assert.match(briefPrompt, /Include expressive vocals/);
+  assert.match(briefPrompt, /aiming around 135s \(2:15\)/);
   assert.match(briefPrompt, /Haunting nocturnal resolve/);
   assert.match(briefPrompt, /0:00-0:45: Solo drone/);
 });

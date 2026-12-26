@@ -8,9 +8,11 @@ import {
   type KeyboardEvent,
 } from "react";
 import {
-  DEFAULT_TARGET_SECONDS,
+  DEFAULT_MAX_SECONDS,
+  DEFAULT_MIN_SECONDS,
   MAX_TARGET_SECONDS,
   MIN_TARGET_SECONDS,
+  estimateMaxBoundCosts,
   formatDuration,
   formatUsd,
   type ApiKeyStatus,
@@ -204,10 +206,12 @@ export function App() {
   const [title, setTitle] = useState("");
   const [sceneText, setSceneText] = useState("");
   const [direction, setDirection] = useState("");
-  const [targetSeconds, setTargetSeconds] = useState(DEFAULT_TARGET_SECONDS);
+  const [minSeconds, setMinSeconds] = useState(DEFAULT_MIN_SECONDS);
+  const [maxSeconds, setMaxSeconds] = useState(DEFAULT_MAX_SECONDS);
   const [vocalMode, setVocalMode] = useState<VocalMode>("instrumental");
   const [musicalBrief, setMusicalBrief] = useState<MusicalBrief | null>(null);
   const [selectedTakeId, setSelectedTakeId] = useState<string | null>(null);
+  const [actualAudioSeconds, setActualAudioSeconds] = useState<number | null>(null);
   const [editInstruction, setEditInstruction] = useState("");
 
   const [analyzing, setAnalyzing] = useState(false);
@@ -220,15 +224,26 @@ export function App() {
   const costDialogRef = useRef<HTMLDialogElement | null>(null);
   const keyDialogRef = useRef<HTMLDialogElement | null>(null);
 
+  const maxEstimate = useMemo(
+    () =>
+      estimateMaxBoundCosts({
+        sceneTextLength: sceneText.trim().length,
+        maxSeconds,
+      }),
+    [sceneText, maxSeconds],
+  );
+
   const hydrateScene = useCallback((scene: Scene) => {
     setActiveScene(scene);
     setTitle(scene.title);
     setSceneText(scene.sceneText);
     setDirection(scene.direction);
-    setTargetSeconds(scene.targetSeconds);
+    setMinSeconds(scene.minSeconds);
+    setMaxSeconds(scene.maxSeconds);
     setVocalMode(scene.vocalMode);
     setMusicalBrief(scene.musicalBrief);
     setSelectedTakeId(scene.activeTakeId ?? scene.takes.at(-1)?.id ?? null);
+    setActualAudioSeconds(null);
   }, []);
 
   const resetDraft = useCallback(() => {
@@ -236,10 +251,12 @@ export function App() {
     setTitle("");
     setSceneText("");
     setDirection("");
-    setTargetSeconds(DEFAULT_TARGET_SECONDS);
+    setMinSeconds(DEFAULT_MIN_SECONDS);
+    setMaxSeconds(DEFAULT_MAX_SECONDS);
     setVocalMode("instrumental");
     setMusicalBrief(null);
     setSelectedTakeId(null);
+    setActualAudioSeconds(null);
     setEditInstruction("");
     setErrorMessage(null);
     setNotice(null);
@@ -271,7 +288,6 @@ export function App() {
     [hydrateScene],
   );
 
-  // Initial auth check + library + cost load
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -296,7 +312,6 @@ export function App() {
     };
   }, [openScene, refreshCosts, refreshLibrary]);
 
-  // Poll active scene while generating
   const isGenerating = activeScene?.status === "generating";
   const activeSceneId = activeScene?.id ?? null;
   const knownTakeCount = activeScene?.takes.length ?? 0;
@@ -317,7 +332,10 @@ export function App() {
           if (next.status === "idle" && next.takes.length > knownTakeCount) {
             const latest = next.takes[next.takes.length - 1];
             setSelectedTakeId(latest.id);
-            setNotice(`Take v${latest.version} ready (${formatUsd(latest.costUsd)}).`);
+            setActualAudioSeconds(null);
+            setNotice(
+              `Take v${latest.version} ready (Est. ${formatUsd(latest.estimatedCostUsd)} · Real ${formatUsd(latest.costUsd)}).`,
+            );
           } else if (next.status === "failed") {
             setErrorMessage(next.lastError || "Music generation failed.");
           }
@@ -333,10 +351,9 @@ export function App() {
     };
   }, [activeSceneId, isGenerating, knownTakeCount, refreshCosts, refreshLibrary]);
 
-  // Light-dismiss fallback for closedby="any" dialogs where unsupported
   useEffect(() => {
     if ("closedBy" in HTMLDialogElement.prototype) return;
-    const dialogs = [drawerDialogRef.current, costDialogRef.current].filter(
+    const dialogs = [drawerDialogRef.current, costDialogRef.current, keyDialogRef.current].filter(
       (d): d is HTMLDialogElement => d !== null,
     );
     const cleanups = dialogs.map((dialog) => {
@@ -411,6 +428,20 @@ export function App() {
     }
   };
 
+  const handleMinChange = (nextMin: number) => {
+    setMinSeconds(nextMin);
+    if (nextMin > maxSeconds) {
+      setMaxSeconds(nextMin);
+    }
+  };
+
+  const handleMaxChange = (nextMax: number) => {
+    setMaxSeconds(nextMax);
+    if (nextMax < minSeconds) {
+      setMinSeconds(nextMax);
+    }
+  };
+
   const ensureSavedScene = async (): Promise<Scene> => {
     const trimmed = sceneText.trim();
     if (!trimmed) {
@@ -421,7 +452,8 @@ export function App() {
         title: title.trim() || undefined,
         sceneText: trimmed,
         direction,
-        targetSeconds,
+        minSeconds,
+        maxSeconds,
         vocalMode,
         musicalBrief,
       });
@@ -433,7 +465,8 @@ export function App() {
       title: title.trim() || undefined,
       sceneText: trimmed,
       direction,
-      targetSeconds,
+      minSeconds,
+      maxSeconds,
       vocalMode,
       musicalBrief,
     });
@@ -457,7 +490,8 @@ export function App() {
         title: title.trim() || undefined,
         sceneText: sceneText.trim(),
         direction,
-        targetSeconds,
+        minSeconds,
+        maxSeconds,
         vocalMode,
       });
       hydrateScene(res.scene);
@@ -466,7 +500,9 @@ export function App() {
       }
       void refreshLibrary();
       void refreshCosts();
-      setNotice(`Direction brief ready (${formatUsd(res.costEvent.costUsd)}).`);
+      setNotice(
+        `Brief ready (Est. <= ${formatUsd(res.costEvent.estimatedCostUsd)} · Real ${formatUsd(res.costEvent.costUsd)}).`,
+      );
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setAuth({ authRequired: true, authenticated: false });
@@ -494,13 +530,16 @@ export function App() {
         title: title.trim() || undefined,
         sceneText: sceneText.trim(),
         direction,
-        targetSeconds,
+        minSeconds,
+        maxSeconds,
         vocalMode,
         musicalBrief,
       });
       setActiveScene(res.scene);
       void refreshLibrary();
-      setNotice("Composing theme music with Lyria 4...");
+      setNotice(
+        `Composing (${formatDuration(minSeconds)}-${formatDuration(maxSeconds)}, est. ${formatUsd(maxEstimate.musicMaxUsd)})...`,
+      );
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setAuth({ authRequired: true, authenticated: false });
@@ -537,7 +576,7 @@ export function App() {
       setActiveScene(res.scene);
       setEditInstruction("");
       void refreshLibrary();
-      setNotice(`Refining from v${selectedTake.version}...`);
+      setNotice(`Refining from v${selectedTake.version} (est. ${formatUsd(maxEstimate.musicMaxUsd)})...`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setAuth({ authRequired: true, authenticated: false });
@@ -585,7 +624,10 @@ export function App() {
     }
   };
 
-  const handleBriefField = (field: keyof Omit<MusicalBrief, "narrativeArc">, value: string) => {
+  const handleBriefField = (
+    field: keyof Omit<MusicalBrief, "narrativeArc" | "recommendedSeconds">,
+    value: string,
+  ) => {
     setMusicalBrief((prev) => (prev ? { ...prev, [field]: value } : prev));
   };
 
@@ -657,7 +699,9 @@ export function App() {
               >
                 <span className="scene-item-name">{item.title}</span>
                 <span className="scene-item-meta tabular">
-                  <span>{formatDuration(item.targetSeconds)}</span>
+                  <span>
+                    {formatDuration(item.minSeconds)}-{formatDuration(item.maxSeconds)}
+                  </span>
                   <span>
                     {item.takeCount} {item.takeCount === 1 ? "take" : "takes"}
                   </span>
@@ -710,10 +754,10 @@ export function App() {
           <button
             type="button"
             className="spend-btn tabular"
-            aria-label={`View cost ledger, total spend ${totalSpendLabel}`}
+            aria-label={`View cost ledger, real total spend ${totalSpendLabel}`}
             onClick={() => void openCostLedger()}
           >
-            <span>Spend</span>
+            <span>Real Spend</span>
             <span className="spend-amount">{totalSpendLabel}</span>
           </button>
           <button
@@ -767,8 +811,8 @@ export function App() {
         </span>
         <span className="tabular">
           {activeScene
-            ? `${activeScene.takes.length} takes · ${formatUsd(activeScene.totalCostUsd)}`
-            : "Draft"}
+            ? `${activeScene.takes.length} takes · Real ${formatUsd(activeScene.totalCostUsd)}`
+            : `Est. max ${formatUsd(maxEstimate.combinedMaxUsd)}`}
         </span>
       </div>
 
@@ -812,19 +856,45 @@ export function App() {
             <div className="controls-grid">
               <div className="field">
                 <div className="range-header">
-                  <label htmlFor="target-length">Target Length</label>
-                  <span className="range-value tabular">{formatDuration(targetSeconds)}</span>
+                  <span className="field-legend">Dynamic Length Bounds</span>
+                  <span className="range-value tabular">
+                    {formatDuration(minSeconds)} - {formatDuration(maxSeconds)}
+                  </span>
                 </div>
-                <input
-                  id="target-length"
-                  name="targetSeconds"
-                  type="range"
-                  min={MIN_TARGET_SECONDS}
-                  max={MAX_TARGET_SECONDS}
-                  step={15}
-                  value={targetSeconds}
-                  onChange={(e) => setTargetSeconds(Number(e.target.value))}
-                />
+                <div className="bounds-grid">
+                  <div className="bound-field">
+                    <label htmlFor="min-length" className="bound-label tabular">
+                      <span>Min</span>
+                      <span>{formatDuration(minSeconds)}</span>
+                    </label>
+                    <input
+                      id="min-length"
+                      name="minSeconds"
+                      type="range"
+                      min={MIN_TARGET_SECONDS}
+                      max={MAX_TARGET_SECONDS}
+                      step={15}
+                      value={minSeconds}
+                      onChange={(e) => handleMinChange(Number(e.target.value))}
+                    />
+                  </div>
+                  <div className="bound-field">
+                    <label htmlFor="max-length" className="bound-label tabular">
+                      <span>Max</span>
+                      <span>{formatDuration(maxSeconds)}</span>
+                    </label>
+                    <input
+                      id="max-length"
+                      name="maxSeconds"
+                      type="range"
+                      min={MIN_TARGET_SECONDS}
+                      max={MAX_TARGET_SECONDS}
+                      step={15}
+                      value={maxSeconds}
+                      onChange={(e) => handleMaxChange(Number(e.target.value))}
+                    />
+                  </div>
+                </div>
               </div>
 
               <fieldset className="radio-fieldset">
@@ -867,28 +937,51 @@ export function App() {
               />
             </div>
 
+            <div className="cost-preview-bar tabular">
+              <span>
+                Est. max ({formatDuration(maxSeconds)}):{" "}
+                <strong>Preview &le; {formatUsd(maxEstimate.previewMaxUsd)}</strong> ·{" "}
+                <strong>Theme {formatUsd(maxEstimate.musicMaxUsd)}</strong>
+              </span>
+              {activeScene && activeScene.totalCostUsd > 0 && (
+                <span className="cost-preview-real">
+                  Scene real: {formatUsd(activeScene.totalCostUsd)} (est.{" "}
+                  {formatUsd(activeScene.totalEstimatedCostUsd)})
+                </span>
+              )}
+            </div>
+
             <div className="action-row">
               <button
                 type="button"
-                className="btn"
+                className="btn tabular"
                 disabled={analyzing || isGenerating || submittingJob}
                 onClick={() => void handleAnalyze()}
               >
-                {analyzing ? "Analyzing..." : "Preview Direction"}
+                {analyzing
+                  ? "Analyzing..."
+                  : `Preview Direction (<= ${formatUsd(maxEstimate.previewMaxUsd)})`}
               </button>
               <button
                 type="submit"
                 className="btn btn-primary tabular"
                 disabled={isGenerating || submittingJob || analyzing}
               >
-                {isGenerating ? "Generating..." : "Generate Theme ($0.10)"}
+                {isGenerating
+                  ? "Generating..."
+                  : `Generate Theme (${formatUsd(maxEstimate.musicMaxUsd)})`}
               </button>
             </div>
 
             {musicalBrief && (
               <div className="brief-section">
                 <div className="section-header">
-                  <h2>Musical Brief</h2>
+                  <h2>
+                    Musical Brief
+                    {musicalBrief.recommendedSeconds
+                      ? ` (${formatDuration(musicalBrief.recommendedSeconds)})`
+                      : ""}
+                  </h2>
                   <button
                     type="button"
                     className="btn"
@@ -1008,7 +1101,10 @@ export function App() {
                       type="button"
                       className="take-tab tabular"
                       aria-pressed={selectedTake?.id === take.id}
-                      onClick={() => setSelectedTakeId(take.id)}
+                      onClick={() => {
+                        setSelectedTakeId(take.id);
+                        setActualAudioSeconds(null);
+                      }}
                     >
                       <span>v{take.version}</span>
                       {parentVersion !== undefined && (
@@ -1029,6 +1125,12 @@ export function App() {
                         controls
                         preload="metadata"
                         src={api.audioUrl(activeScene.id, selectedTake.id)}
+                        onLoadedMetadata={(e) => {
+                          const dur = e.currentTarget.duration;
+                          if (Number.isFinite(dur) && dur > 0) {
+                            setActualAudioSeconds(dur);
+                          }
+                        }}
                       />
                       <a
                         className="icon-btn"
@@ -1042,7 +1144,12 @@ export function App() {
                     </div>
                     <div className="meta-line tabular">
                       <span>
-                        v{selectedTake.version} · {formatUsd(selectedTake.costUsd)} ·{" "}
+                        v{selectedTake.version}
+                        {actualAudioSeconds !== null
+                          ? ` · ${formatDuration(actualAudioSeconds)}`
+                          : ""}{" "}
+                        · Est. {formatUsd(selectedTake.estimatedCostUsd)} · Real{" "}
+                        {formatUsd(selectedTake.costUsd)} ·{" "}
                         {(selectedTake.byteSize / 1024 / 1024).toFixed(2)} MB
                       </span>
                       <span>{new Date(selectedTake.createdAt).toLocaleString()}</span>
@@ -1070,7 +1177,7 @@ export function App() {
                     >
                       {isGenerating
                         ? "Refining..."
-                        : `Refine from v${selectedTake.version} ($0.10)`}
+                        : `Refine from v${selectedTake.version} (${formatUsd(maxEstimate.musicMaxUsd)})`}
                     </button>
                   </form>
 
@@ -1137,11 +1244,17 @@ export function App() {
         <div className="cost-dialog-content">
           <div className="cost-metrics tabular">
             <div className="cost-metric">
-              <span className="cost-metric-label">Lifetime Spend</span>
+              <span className="cost-metric-label">Real Spend</span>
               <span className="cost-metric-value">{formatUsd(costs?.totalCostUsd ?? 0)}</span>
             </div>
             <div className="cost-metric">
-              <span className="cost-metric-label">Last 24h</span>
+              <span className="cost-metric-label">Est. (Max Bound)</span>
+              <span className="cost-metric-value">
+                {formatUsd(costs?.totalEstimatedCostUsd ?? 0)}
+              </span>
+            </div>
+            <div className="cost-metric">
+              <span className="cost-metric-label">Last 24h Real</span>
               <span className="cost-metric-value">{formatUsd(costs?.todayCostUsd ?? 0)}</span>
             </div>
             <div className="cost-metric">
@@ -1163,7 +1276,8 @@ export function App() {
                       <th className="num">Calls</th>
                       <th className="num">Input Tokens</th>
                       <th className="num">Output Tokens</th>
-                      <th className="num">Cost</th>
+                      <th className="num">Est. Max</th>
+                      <th className="num">Real</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1175,6 +1289,7 @@ export function App() {
                         <td className="num">
                           {formatTokenCount(row.outputTokens + row.thoughtTokens)}
                         </td>
+                        <td className="num">{formatUsd(row.estimatedCostUsd)}</td>
                         <td className="num">{formatUsd(row.costUsd)}</td>
                       </tr>
                     ))}
@@ -1193,7 +1308,8 @@ export function App() {
                     <tr>
                       <th>Scene</th>
                       <th className="num">Calls</th>
-                      <th className="num">Cost</th>
+                      <th className="num">Est. Max</th>
+                      <th className="num">Real</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1204,6 +1320,7 @@ export function App() {
                           {row.deleted ? " (deleted)" : ""}
                         </td>
                         <td className="num">{row.calls}</td>
+                        <td className="num">{formatUsd(row.estimatedCostUsd)}</td>
                         <td className="num">{formatUsd(row.costUsd)}</td>
                       </tr>
                     ))}
@@ -1225,7 +1342,8 @@ export function App() {
                       <th>Action</th>
                       <th>Model</th>
                       <th className="num">Tokens</th>
-                      <th className="num">Cost</th>
+                      <th className="num">Est. Max</th>
+                      <th className="num">Real</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1241,6 +1359,7 @@ export function App() {
                           <td className="num">
                             {totalTokens > 0 ? formatTokenCount(totalTokens) : "flat"}
                           </td>
+                          <td className="num">{formatUsd(ev.estimatedCostUsd)}</td>
                           <td className="num">{formatUsd(ev.costUsd)}</td>
                         </tr>
                       );
@@ -1252,8 +1371,8 @@ export function App() {
           )}
 
           <p className="cost-footnote tabular">
-            Rates: lyria-4 $0.10/song · gemini-helium $1.50/1M input ($0.075/1M cached), $7.50/1M
-            output+thought. Deleted scenes remain in the ledger.
+            Rates: lyria-4 $0.10 flat/song (45s-5:00) · gemini-helium $1.50/1M input ($0.075/1M
+            cached), $7.50/1M output+thought. Deleted scenes remain in the ledger.
           </p>
         </div>
       </dialog>

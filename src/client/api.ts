@@ -1,0 +1,158 @@
+import type {
+  ApiKeyStatus,
+  AuthStatus,
+  CostEvent,
+  CostSummary,
+  MusicalBrief,
+  Scene,
+  SceneSummary,
+  VocalMode,
+} from "../shared/types";
+
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    credentials: "same-origin",
+    headers: {
+      "Content-Type": "application/json",
+      ...(init?.headers ?? {}),
+    },
+    ...init,
+  });
+
+  const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
+  if (!res.ok) {
+    throw new ApiError(data.error || `Request failed (${res.status})`, res.status);
+  }
+  return data;
+}
+
+export const api = {
+  authStatus: () => requestJson<AuthStatus>("/api/auth/status"),
+
+  login: (password: string) =>
+    requestJson<AuthStatus>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    }),
+
+  logout: () =>
+    requestJson<AuthStatus>("/api/auth/logout", {
+      method: "POST",
+    }),
+
+  getApiKeyStatus: () => requestJson<ApiKeyStatus>("/api/settings/api-key"),
+
+  saveApiKey: (apiKey: string) =>
+    requestJson<ApiKeyStatus>("/api/settings/api-key", {
+      method: "PUT",
+      body: JSON.stringify({ apiKey }),
+    }),
+
+  clearApiKey: () =>
+    requestJson<ApiKeyStatus>("/api/settings/api-key", {
+      method: "DELETE",
+    }),
+
+  getCosts: () => requestJson<CostSummary>("/api/costs"),
+
+  costsCsvUrl: () => "/api/costs?format=csv",
+
+  listScenes: () => requestJson<{ scenes: SceneSummary[] }>("/api/scenes"),
+
+  getScene: (id: string) => requestJson<{ scene: Scene }>(`/api/scenes/${encodeURIComponent(id)}`),
+
+  createScene: (payload: {
+    title?: string;
+    sceneText: string;
+    direction?: string;
+    targetSeconds: number;
+    vocalMode: VocalMode;
+    musicalBrief?: MusicalBrief | null;
+  }) =>
+    requestJson<{ scene: Scene }>("/api/scenes", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  updateScene: (
+    id: string,
+    payload: {
+      title?: string;
+      sceneText?: string;
+      direction?: string;
+      targetSeconds?: number;
+      vocalMode?: VocalMode;
+      musicalBrief?: MusicalBrief | null;
+      activeTakeId?: string | null;
+    },
+  ) =>
+    requestJson<{ scene: Scene }>(`/api/scenes/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+
+  deleteScene: (id: string) =>
+    requestJson<{ deleted: boolean }>(`/api/scenes/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+
+  deleteTake: (sceneId: string, takeId: string) =>
+    requestJson<{ deleted: boolean; scene: Scene }>(
+      `/api/scenes/${encodeURIComponent(sceneId)}/takes/${encodeURIComponent(takeId)}`,
+      { method: "DELETE" },
+    ),
+
+  analyzeScene: (
+    id: string,
+    payload: {
+      title?: string;
+      sceneText: string;
+      direction: string;
+      targetSeconds: number;
+      vocalMode: VocalMode;
+    },
+  ) =>
+    requestJson<{ scene: Scene; musicalBrief: MusicalBrief; costEvent: CostEvent }>(
+      `/api/scenes/${encodeURIComponent(id)}/analyze`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  generateMusic: (
+    id: string,
+    payload: {
+      title?: string;
+      sceneText: string;
+      direction: string;
+      targetSeconds: number;
+      vocalMode: VocalMode;
+      musicalBrief?: MusicalBrief | null;
+    },
+  ) =>
+    requestJson<{ scene: Scene }>(`/api/scenes/${encodeURIComponent(id)}/generate`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  editTrack: (id: string, payload: { instruction: string; baseTakeId?: string }) =>
+    requestJson<{ scene: Scene }>(`/api/scenes/${encodeURIComponent(id)}/edit`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  audioUrl: (sceneId: string, takeId: string, download = false) =>
+    `/api/scenes/${encodeURIComponent(sceneId)}/takes/${encodeURIComponent(takeId)}/audio${
+      download ? "?download=1" : ""
+    }`,
+};

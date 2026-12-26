@@ -1,0 +1,717 @@
+import { randomBytes } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import {
+  DEFAULT_TARGET_SECONDS,
+  MAX_TARGET_SECONDS,
+  MIN_TARGET_SECONDS,
+  type CostEvent,
+  type CostOperation,
+  type CostSummary,
+  type ModelCostBreakdown,
+  type MusicalBrief,
+  type Scene,
+  type SceneCostBreakdown,
+  type SceneStatus,
+  type SceneSummary,
+  type Take,
+  type TokenUsage,
+  type VocalMode,
+} from "../shared/types.ts";
+import { PRICING_SCHEDULE, roundUsd } from "./pricing.ts";
+
+interface SceneRow {
+  id: string;
+  title: string;
+  scene_text: string;
+  direction: string;
+  target_seconds: number;
+  vocal_mode: string;
+  musical_brief_json: string | null;
+  status: string;
+  last_error: string | null;
+  active_take_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface SceneSummaryRow {
+  id: string;
+  title: string;
+  target_seconds: number;
+  vocal_mode: string;
+  status: string;
+  active_take_id: string | null;
+  updated_at: string;
+  take_count: number;
+  total_cost_usd: number;
+}
+
+interface TakeRow {
+  id: string;
+  scene_id: string;
+  version: number;
+  parent_take_id: string | null;
+  interaction_id: string;
+  prompt: string;
+  song_plan: string;
+  audio_filename: string;
+  mime_type: string;
+  byte_size: number;
+  cost_usd: number;
+  created_at: string;
+}
+
+interface CostEventRow {
+  id: string;
+  scene_id: string | null;
+  scene_title: string;
+  take_id: string | null;
+  operation: string;
+  model: string;
+  interaction_id: string | null;
+  input_tokens: number;
+  cached_tokens: number;
+  output_tokens: number;
+  thought_tokens: number;
+  cost_usd: number;
+  pricing_note: string;
+  created_at: string;
+}
+
+export interface CreateSceneInput {
+  title?: string;
+  sceneText: string;
+  direction?: string;
+  targetSeconds?: number;
+  vocalMode?: VocalMode;
+  musicalBrief?: MusicalBrief | null;
+}
+
+export interface UpdateSceneInput {
+  title?: string;
+  sceneText?: string;
+  direction?: string;
+  targetSeconds?: number;
+  vocalMode?: VocalMode;
+  musicalBrief?: MusicalBrief | null;
+  activeTakeId?: string | null;
+}
+
+export interface CompleteTakeInput {
+  takeId?: string;
+  parentTakeId: string | null;
+  interactionId: string;
+  prompt: string;
+  songPlan: string;
+  audioFilename: string;
+  mimeType: string;
+  byteSize: number;
+  costUsd: number;
+}
+
+export interface RecordCostEventInput {
+  sceneId: string | null;
+  sceneTitle: string;
+  takeId?: string | null;
+  operation: CostOperation;
+  model: string;
+  interactionId?: string | null;
+  usage?: Partial<TokenUsage>;
+  costUsd: number;
+  pricingNote: string;
+}
+
+function makeId(prefix: string): string {
+  return `${prefix}_${randomBytes(8).toString("hex")}`;
+}
+
+export function clampTargetSeconds(value: number | undefined): number {
+  if (typeof value !== "number" || Number.isNaN(value)) {
+    return DEFAULT_TARGET_SECONDS;
+  }
+  return Math.min(MAX_TARGET_SECONDS, Math.max(MIN_TARGET_SECONDS, Math.round(value)));
+}
+
+export function normalizeVocalMode(value: string | undefined): VocalMode {
+  return value === "vocal" ? "vocal" : "instrumental";
+}
+
+function deriveTitle(sceneText: string, explicitTitle?: string): string {
+  const trimmed = (explicitTitle ?? "").trim();
+  if (trimmed.length > 0) {
+    return trimmed.slice(0, 120);
+  }
+  const firstLine = sceneText
+    .trim()
+    .split(/\r?\n/)
+    .find((line) => line.trim().length > 0);
+  if (!firstLine) {
+    return "Untitled Scene";
+  }
+  const compact = firstLine.trim().replace(/\s+/g, " ");
+  return compact.length > 64 ? `${compact.slice(0, 61)}...` : compact;
+}
+
+function rowToTake(row: TakeRow): Take {
+  return {
+    id: row.id,
+    sceneId: row.scene_id,
+    version: row.version,
+    parentTakeId: row.parent_take_id,
+    interactionId: row.interaction_id,
+    prompt: row.prompt,
+    songPlan: row.song_plan,
+    audioFilename: row.audio_filename,
+    mimeType: row.mime_type,
+    byteSize: row.byte_size,
+    costUsd: roundUsd(Number(row.cost_usd ?? 0)),
+    createdAt: row.created_at,
+  };
+}
+
+function rowToCostEvent(row: CostEventRow): CostEvent {
+  return {
+    id: row.id,
+    sceneId: row.scene_id,
+    sceneTitle: row.scene_title,
+    takeId: row.take_id,
+    operation: row.operation as CostOperation,
+    model: row.model,
+    interactionId: row.interaction_id,
+    inputTokens: Number(row.input_tokens),
+    cachedTokens: Number(row.cached_tokens),
+    outputTokens: Number(row.output_tokens),
+    thoughtTokens: Number(row.thought_tokens),
+    costUsd: roundUsd(Number(row.cost_usd)),
+    pricingNote: row.pricing_note,
+    createdAt: row.created_at,
+  };
+}
+
+function parseMusicalBrief(raw: string | null): MusicalBrief | null {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as MusicalBrief;
+  } catch {
+    return null;
+  }
+}
+
+export class ResonareStore {
+  private readonly db: DatabaseSync;
+
+  constructor(dbPath: string, audioDir: string) {
+    mkdirSync(path.dirname(dbPath), { recursive: true });
+    mkdirSync(audioDir, { recursive: true });
+
+    this.db = new DatabaseSync(dbPath);
+    this.db.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA foreign_keys = ON;
+      PRAGMA busy_timeout = 5000;
+
+      CREATE TABLE IF NOT EXISTS scenes (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        scene_text TEXT NOT NULL,
+        direction TEXT NOT NULL DEFAULT '',
+        target_seconds INTEGER NOT NULL DEFAULT 120,
+        vocal_mode TEXT NOT NULL DEFAULT 'instrumental',
+        musical_brief_json TEXT,
+        status TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('idle', 'generating', 'failed')),
+        last_error TEXT,
+        active_take_id TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS takes (
+        id TEXT PRIMARY KEY,
+        scene_id TEXT NOT NULL REFERENCES scenes(id) ON DELETE CASCADE,
+        version INTEGER NOT NULL,
+        parent_take_id TEXT,
+        interaction_id TEXT NOT NULL,
+        prompt TEXT NOT NULL,
+        song_plan TEXT NOT NULL DEFAULT '',
+        audio_filename TEXT NOT NULL,
+        mime_type TEXT NOT NULL DEFAULT 'audio/mpeg',
+        byte_size INTEGER NOT NULL DEFAULT 0,
+        cost_usd REAL NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        UNIQUE(scene_id, version)
+      );
+
+      -- Append-only billing ledger (intentionally no FK cascade so deleting scenes preserves spend history)
+      CREATE TABLE IF NOT EXISTS cost_events (
+        id TEXT PRIMARY KEY,
+        scene_id TEXT,
+        scene_title TEXT NOT NULL,
+        take_id TEXT,
+        operation TEXT NOT NULL CHECK (operation IN ('analyze', 'generate', 'edit')),
+        model TEXT NOT NULL,
+        interaction_id TEXT,
+        input_tokens INTEGER NOT NULL DEFAULT 0,
+        cached_tokens INTEGER NOT NULL DEFAULT 0,
+        output_tokens INTEGER NOT NULL DEFAULT 0,
+        thought_tokens INTEGER NOT NULL DEFAULT 0,
+        cost_usd REAL NOT NULL,
+        pricing_note TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_takes_scene_id ON takes(scene_id, version);
+      CREATE INDEX IF NOT EXISTS idx_scenes_updated_at ON scenes(updated_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_cost_events_created_at ON cost_events(created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_cost_events_scene_id ON cost_events(scene_id);
+
+      CREATE TABLE IF NOT EXISTS app_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `);
+
+    this.ensureMigrations();
+    this.recoverInterruptedJobs();
+  }
+
+  private ensureMigrations(): void {
+    const columns = this.db
+      .prepare(`PRAGMA table_info(takes)`)
+      .all() as unknown as Array<{ name: string }>;
+    if (!columns.some((col) => col.name === "cost_usd")) {
+      this.db.exec(`ALTER TABLE takes ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0`);
+    }
+  }
+
+  /**
+   * Marks any in-flight 'generating' rows as 'failed' on server startup.
+   */
+  recoverInterruptedJobs(): number {
+    const now = new Date().toISOString();
+    const stmt = this.db.prepare(`
+      UPDATE scenes
+      SET status = 'failed',
+          last_error = 'Generation interrupted by server restart.',
+          updated_at = ?
+      WHERE status = 'generating'
+    `);
+    const result = stmt.run(now);
+    return Number(result.changes);
+  }
+
+  listScenes(): SceneSummary[] {
+    const stmt = this.db.prepare(`
+      SELECT s.id, s.title, s.target_seconds, s.vocal_mode, s.status, s.active_take_id, s.updated_at,
+             (SELECT COUNT(*) FROM takes t WHERE t.scene_id = s.id) AS take_count,
+             (SELECT COALESCE(SUM(ce.cost_usd), 0) FROM cost_events ce WHERE ce.scene_id = s.id) AS total_cost_usd
+      FROM scenes s
+      ORDER BY s.updated_at DESC
+    `);
+    const rows = stmt.all() as unknown as SceneSummaryRow[];
+    return rows.map((row) => ({
+      id: row.id,
+      title: row.title,
+      targetSeconds: row.target_seconds,
+      vocalMode: normalizeVocalMode(row.vocal_mode),
+      status: row.status as SceneStatus,
+      takeCount: Number(row.take_count),
+      activeTakeId: row.active_take_id,
+      totalCostUsd: roundUsd(Number(row.total_cost_usd ?? 0)),
+      updatedAt: row.updated_at,
+    }));
+  }
+
+  getScene(id: string): Scene | null {
+    const sceneRow = this.db
+      .prepare(`SELECT * FROM scenes WHERE id = ?`)
+      .get(id) as unknown as SceneRow | undefined;
+    if (!sceneRow) return null;
+
+    const takeRows = this.db
+      .prepare(`SELECT * FROM takes WHERE scene_id = ? ORDER BY version ASC`)
+      .all(id) as unknown as TakeRow[];
+
+    const costRow = this.db
+      .prepare(`SELECT COALESCE(SUM(cost_usd), 0) AS total_cost_usd FROM cost_events WHERE scene_id = ?`)
+      .get(id) as unknown as { total_cost_usd: number };
+
+    return {
+      id: sceneRow.id,
+      title: sceneRow.title,
+      sceneText: sceneRow.scene_text,
+      direction: sceneRow.direction,
+      targetSeconds: sceneRow.target_seconds,
+      vocalMode: normalizeVocalMode(sceneRow.vocal_mode),
+      musicalBrief: parseMusicalBrief(sceneRow.musical_brief_json),
+      status: sceneRow.status as SceneStatus,
+      lastError: sceneRow.last_error,
+      activeTakeId: sceneRow.active_take_id,
+      totalCostUsd: roundUsd(Number(costRow?.total_cost_usd ?? 0)),
+      createdAt: sceneRow.created_at,
+      updatedAt: sceneRow.updated_at,
+      takes: takeRows.map(rowToTake),
+    };
+  }
+
+  createScene(input: CreateSceneInput): Scene {
+    const id = makeId("scn");
+    const now = new Date().toISOString();
+    const title = deriveTitle(input.sceneText, input.title);
+    const direction = (input.direction ?? "").trim();
+    const targetSeconds = clampTargetSeconds(input.targetSeconds);
+    const vocalMode = normalizeVocalMode(input.vocalMode);
+    const briefJson = input.musicalBrief ? JSON.stringify(input.musicalBrief) : null;
+
+    this.db
+      .prepare(`
+        INSERT INTO scenes (
+          id, title, scene_text, direction, target_seconds, vocal_mode,
+          musical_brief_json, status, last_error, active_take_id, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'idle', NULL, NULL, ?, ?)
+      `)
+      .run(id, title, input.sceneText, direction, targetSeconds, vocalMode, briefJson, now, now);
+
+    return this.getScene(id)!;
+  }
+
+  updateScene(id: string, patch: UpdateSceneInput): Scene | null {
+    const existing = this.getScene(id);
+    if (!existing) return null;
+
+    const now = new Date().toISOString();
+    const title =
+      patch.title !== undefined
+        ? deriveTitle(patch.sceneText ?? existing.sceneText, patch.title)
+        : existing.title;
+    const sceneText = patch.sceneText !== undefined ? patch.sceneText : existing.sceneText;
+    const direction = patch.direction !== undefined ? patch.direction.trim() : existing.direction;
+    const targetSeconds =
+      patch.targetSeconds !== undefined
+        ? clampTargetSeconds(patch.targetSeconds)
+        : existing.targetSeconds;
+    const vocalMode =
+      patch.vocalMode !== undefined ? normalizeVocalMode(patch.vocalMode) : existing.vocalMode;
+    const briefJson =
+      patch.musicalBrief !== undefined
+        ? patch.musicalBrief
+          ? JSON.stringify(patch.musicalBrief)
+          : null
+        : existing.musicalBrief
+          ? JSON.stringify(existing.musicalBrief)
+          : null;
+    const activeTakeId =
+      patch.activeTakeId !== undefined ? patch.activeTakeId : existing.activeTakeId;
+
+    this.db
+      .prepare(`
+        UPDATE scenes
+        SET title = ?,
+            scene_text = ?,
+            direction = ?,
+            target_seconds = ?,
+            vocal_mode = ?,
+            musical_brief_json = ?,
+            active_take_id = ?,
+            updated_at = ?
+        WHERE id = ?
+      `)
+      .run(title, sceneText, direction, targetSeconds, vocalMode, briefJson, activeTakeId, now, id);
+
+    return this.getScene(id);
+  }
+
+  deleteScene(id: string): { deleted: boolean; audioFilenames: string[] } {
+    const takeRows = this.db
+      .prepare(`SELECT audio_filename FROM takes WHERE scene_id = ?`)
+      .all(id) as unknown as Array<{ audio_filename: string }>;
+
+    const result = this.db.prepare(`DELETE FROM scenes WHERE id = ?`).run(id);
+    return {
+      deleted: Number(result.changes) > 0,
+      audioFilenames: takeRows.map((r) => r.audio_filename),
+    };
+  }
+
+  getTake(sceneId: string, takeId: string): Take | null {
+    const row = this.db
+      .prepare(`SELECT * FROM takes WHERE scene_id = ? AND id = ?`)
+      .get(sceneId, takeId) as unknown as TakeRow | undefined;
+    return row ? rowToTake(row) : null;
+  }
+
+  deleteTake(sceneId: string, takeId: string): { deleted: boolean; audioFilename: string | null } {
+    const take = this.getTake(sceneId, takeId);
+    if (!take) {
+      return { deleted: false, audioFilename: null };
+    }
+    this.db.prepare(`DELETE FROM takes WHERE scene_id = ? AND id = ?`).run(sceneId, takeId);
+
+    const remaining = this.db
+      .prepare(`SELECT id FROM takes WHERE scene_id = ? ORDER BY version DESC LIMIT 1`)
+      .get(sceneId) as unknown as { id: string } | undefined;
+
+    const scene = this.getScene(sceneId);
+    if (scene && scene.activeTakeId === takeId) {
+      this.db
+        .prepare(`UPDATE scenes SET active_take_id = ?, updated_at = ? WHERE id = ?`)
+        .run(remaining?.id ?? null, new Date().toISOString(), sceneId);
+    }
+
+    return { deleted: true, audioFilename: take.audioFilename };
+  }
+
+  /**
+   * Atomically transitions a scene into 'generating' if it is not already generating.
+   */
+  tryBeginJob(sceneId: string): "started" | "not_found" | "conflict" {
+    const exists = this.db
+      .prepare(`SELECT status FROM scenes WHERE id = ?`)
+      .get(sceneId) as unknown as { status: string } | undefined;
+    if (!exists) return "not_found";
+
+    const now = new Date().toISOString();
+    const result = this.db
+      .prepare(`
+        UPDATE scenes
+        SET status = 'generating',
+            last_error = NULL,
+            updated_at = ?
+        WHERE id = ? AND status != 'generating'
+      `)
+      .run(now, sceneId);
+
+    return Number(result.changes) > 0 ? "started" : "conflict";
+  }
+
+  allocateTakeId(): string {
+    return makeId("tk");
+  }
+
+  completeJob(sceneId: string, input: CompleteTakeInput): Take | null {
+    const exists = this.db
+      .prepare(`SELECT id FROM scenes WHERE id = ?`)
+      .get(sceneId) as unknown as { id: string } | undefined;
+    if (!exists) return null;
+
+    const takeId = input.takeId ?? makeId("tk");
+    const now = new Date().toISOString();
+    const versionRow = this.db
+      .prepare(`SELECT COALESCE(MAX(version), 0) + 1 AS next_version FROM takes WHERE scene_id = ?`)
+      .get(sceneId) as unknown as { next_version: number };
+    const nextVersion = Number(versionRow.next_version);
+
+    this.db.exec("BEGIN");
+    try {
+      this.db
+        .prepare(`
+          INSERT INTO takes (
+            id, scene_id, version, parent_take_id, interaction_id,
+            prompt, song_plan, audio_filename, mime_type, byte_size, cost_usd, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          takeId,
+          sceneId,
+          nextVersion,
+          input.parentTakeId,
+          input.interactionId,
+          input.prompt,
+          input.songPlan,
+          input.audioFilename,
+          input.mimeType,
+          input.byteSize,
+          roundUsd(input.costUsd),
+          now,
+        );
+
+      this.db
+        .prepare(`
+          UPDATE scenes
+          SET status = 'idle',
+              last_error = NULL,
+              active_take_id = ?,
+              updated_at = ?
+          WHERE id = ?
+        `)
+        .run(takeId, now, sceneId);
+
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+
+    return this.getTake(sceneId, takeId);
+  }
+
+  failJob(sceneId: string, errorMessage: string): void {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(`
+        UPDATE scenes
+        SET status = 'failed',
+            last_error = ?,
+            updated_at = ?
+        WHERE id = ?
+      `)
+      .run(errorMessage.slice(0, 1000), now, sceneId);
+  }
+
+  recordCostEvent(input: RecordCostEventInput): CostEvent {
+    const id = makeId("cst");
+    const now = new Date().toISOString();
+    const inputTokens = Math.max(0, Math.round(input.usage?.inputTokens ?? 0));
+    const cachedTokens = Math.max(0, Math.round(input.usage?.cachedTokens ?? 0));
+    const outputTokens = Math.max(0, Math.round(input.usage?.outputTokens ?? 0));
+    const thoughtTokens = Math.max(0, Math.round(input.usage?.thoughtTokens ?? 0));
+    const costUsd = roundUsd(input.costUsd);
+
+    this.db
+      .prepare(`
+        INSERT INTO cost_events (
+          id, scene_id, scene_title, take_id, operation, model, interaction_id,
+          input_tokens, cached_tokens, output_tokens, thought_tokens,
+          cost_usd, pricing_note, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(
+        id,
+        input.sceneId,
+        input.sceneTitle,
+        input.takeId ?? null,
+        input.operation,
+        input.model,
+        input.interactionId ?? null,
+        inputTokens,
+        cachedTokens,
+        outputTokens,
+        thoughtTokens,
+        costUsd,
+        input.pricingNote,
+        now,
+      );
+
+    const row = this.db
+      .prepare(`SELECT * FROM cost_events WHERE id = ?`)
+      .get(id) as unknown as CostEventRow;
+    return rowToCostEvent(row);
+  }
+
+  getCostSummary(limit = 200): CostSummary {
+    const totalRow = this.db
+      .prepare(`SELECT COALESCE(SUM(cost_usd), 0) AS total, COUNT(*) AS calls FROM cost_events`)
+      .get() as unknown as { total: number; calls: number };
+
+    const dayAgoIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const todayRow = this.db
+      .prepare(`SELECT COALESCE(SUM(cost_usd), 0) AS total FROM cost_events WHERE created_at >= ?`)
+      .get(dayAgoIso) as unknown as { total: number };
+
+    const modelRows = this.db
+      .prepare(`
+        SELECT model,
+               COUNT(*) AS calls,
+               COALESCE(SUM(input_tokens), 0) AS input_tokens,
+               COALESCE(SUM(cached_tokens), 0) AS cached_tokens,
+               COALESCE(SUM(output_tokens), 0) AS output_tokens,
+               COALESCE(SUM(thought_tokens), 0) AS thought_tokens,
+               COALESCE(SUM(cost_usd), 0) AS cost_usd
+        FROM cost_events
+        GROUP BY model
+        ORDER BY cost_usd DESC, model ASC
+      `)
+      .all() as unknown as Array<{
+      model: string;
+      calls: number;
+      input_tokens: number;
+      cached_tokens: number;
+      output_tokens: number;
+      thought_tokens: number;
+      cost_usd: number;
+    }>;
+
+    const byModel: ModelCostBreakdown[] = modelRows.map((row) => ({
+      model: row.model,
+      calls: Number(row.calls),
+      inputTokens: Number(row.input_tokens),
+      cachedTokens: Number(row.cached_tokens),
+      outputTokens: Number(row.output_tokens),
+      thoughtTokens: Number(row.thought_tokens),
+      costUsd: roundUsd(Number(row.cost_usd)),
+    }));
+
+    const sceneRows = this.db
+      .prepare(`
+        SELECT ce.scene_id,
+               COALESCE(s.title, MAX(ce.scene_title)) AS scene_title,
+               CASE WHEN s.id IS NULL THEN 1 ELSE 0 END AS deleted,
+               COUNT(*) AS calls,
+               COALESCE(SUM(ce.cost_usd), 0) AS cost_usd,
+               MAX(ce.created_at) AS last_activity_at
+        FROM cost_events ce
+        LEFT JOIN scenes s ON s.id = ce.scene_id
+        GROUP BY ce.scene_id
+        ORDER BY cost_usd DESC, last_activity_at DESC
+      `)
+      .all() as unknown as Array<{
+      scene_id: string | null;
+      scene_title: string;
+      deleted: number;
+      calls: number;
+      cost_usd: number;
+      last_activity_at: string;
+    }>;
+
+    const byScene: SceneCostBreakdown[] = sceneRows.map((row) => ({
+      sceneId: row.scene_id,
+      sceneTitle: row.scene_title,
+      deleted: Number(row.deleted) === 1,
+      calls: Number(row.calls),
+      costUsd: roundUsd(Number(row.cost_usd)),
+      lastActivityAt: row.last_activity_at,
+    }));
+
+    const eventRows = this.db
+      .prepare(`SELECT * FROM cost_events ORDER BY created_at DESC LIMIT ?`)
+      .all(Math.max(1, Math.min(1000, limit))) as unknown as CostEventRow[];
+
+    return {
+      totalCostUsd: roundUsd(Number(totalRow.total)),
+      todayCostUsd: roundUsd(Number(todayRow.total)),
+      totalCalls: Number(totalRow.calls),
+      byModel,
+      byScene,
+      events: eventRows.map(rowToCostEvent),
+      pricing: PRICING_SCHEDULE,
+    };
+  }
+
+  getSetting(key: string): string | null {
+    const row = this.db
+      .prepare(`SELECT value FROM app_settings WHERE key = ?`)
+      .get(key) as unknown as { value: string } | undefined;
+    return row?.value ?? null;
+  }
+
+  setSetting(key: string, value: string): void {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(`
+        INSERT INTO app_settings (key, value, updated_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+      `)
+      .run(key, value, now);
+  }
+
+  deleteSetting(key: string): void {
+    this.db.prepare(`DELETE FROM app_settings WHERE key = ?`).run(key);
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}

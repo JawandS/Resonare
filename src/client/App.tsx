@@ -1,0 +1,1353 @@
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react";
+import {
+  DEFAULT_TARGET_SECONDS,
+  MAX_TARGET_SECONDS,
+  MIN_TARGET_SECONDS,
+  formatDuration,
+  formatUsd,
+  type ApiKeyStatus,
+  type AuthStatus,
+  type CostSummary,
+  type MusicalBrief,
+  type Scene,
+  type SceneSummary,
+  type Take,
+  type VocalMode,
+} from "../shared/types";
+import { ApiError, api } from "./api";
+
+function IconMenu() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" strokeWidth="1.75" />
+    </svg>
+  );
+}
+
+function IconPlus() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d="M10 4v12M4 10h12" stroke="currentColor" strokeWidth="1.75" />
+    </svg>
+  );
+}
+
+function IconTrash() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M4 6h12M8 6V4h4v2M6 6l1 10h6l1-10"
+        stroke="currentColor"
+        strokeWidth="1.6"
+      />
+    </svg>
+  );
+}
+
+function IconDownload() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M10 3v10m0 0-3.5-3.5M10 13l3.5-3.5M4 16h12"
+        stroke="currentColor"
+        strokeWidth="1.6"
+      />
+    </svg>
+  );
+}
+
+function IconLogout() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M8 4H4v12h4M12 6l4 4-4 4M8 10h8"
+        stroke="currentColor"
+        strokeWidth="1.6"
+      />
+    </svg>
+  );
+}
+
+function IconClose() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d="M5 5l10 10M15 5 5 15" stroke="currentColor" strokeWidth="1.75" />
+    </svg>
+  );
+}
+
+function IconKey() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <circle cx="7" cy="10" r="3.2" stroke="currentColor" strokeWidth="1.6" />
+      <path d="M10.2 10H17M14.5 10v2.8M17 10v2" stroke="currentColor" strokeWidth="1.6" />
+    </svg>
+  );
+}
+
+function IconEye({ shown }: { shown: boolean }) {
+  return shown ? (
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M3 10s2.5-5 7-5 7 5 7 5-2.5 5-7 5-7-5-7-5Zm7 2a2 2 0 1 0 0-4 2 2 0 0 0 0 4Z"
+        stroke="currentColor"
+        strokeWidth="1.5"
+      />
+    </svg>
+  ) : (
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M3 3l14 14M6.5 6.8C4.4 8 3 10 3 10s2.5 5 7 5c1.5 0 2.8-.4 3.9-1.1M9.1 5.1c.3-.1.6-.1.9-.1 4.5 0 7 5 7 5a12 12 0 0 1-1.9 2.6"
+        stroke="currentColor"
+        strokeWidth="1.5"
+      />
+    </svg>
+  );
+}
+
+function operationLabel(op: "analyze" | "generate" | "edit"): string {
+  if (op === "analyze") return "Preview";
+  if (op === "generate") return "Generate";
+  return "Edit";
+}
+
+function formatTokenCount(count: number): string {
+  if (count <= 0) return "0";
+  return count.toLocaleString();
+}
+
+function AuthGate({ onAuthenticated }: { onAuthenticated: () => void }) {
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!password.trim() || submitting) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      await api.login(password);
+      onAuthenticated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Sign in failed.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <main className="auth-shell">
+      <form className="auth-card" onSubmit={handleSubmit} aria-labelledby="auth-heading">
+        <h1 id="auth-heading" className="brand">
+          Resonare<span className="brand-mark">.</span>
+        </h1>
+        <div className="field">
+          <label htmlFor="app-password">Passphrase</label>
+          <div className="password-row">
+            <input
+              id="app-password"
+              name="password"
+              type={showPassword ? "text" : "password"}
+              className="input"
+              autoComplete="current-password"
+              required
+              value={password}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (error) setError(null);
+              }}
+            />
+            <button
+              type="button"
+              className="icon-btn"
+              aria-pressed={showPassword}
+              aria-label={showPassword ? "Hide passphrase" : "Show passphrase"}
+              onClick={() => setShowPassword((prev) => !prev)}
+            >
+              <IconEye shown={showPassword} />
+            </button>
+          </div>
+        </div>
+        {error && (
+          <p className="error-text" role="alert">
+            {error}
+          </p>
+        )}
+        <button type="submit" className="btn btn-primary" disabled={submitting}>
+          {submitting ? "Signing in..." : "Enter"}
+        </button>
+      </form>
+    </main>
+  );
+}
+
+export function App() {
+  const [auth, setAuth] = useState<AuthStatus | null>(null);
+  const [scenes, setScenes] = useState<SceneSummary[]>([]);
+  const [activeScene, setActiveScene] = useState<Scene | null>(null);
+  const [costs, setCosts] = useState<CostSummary | null>(null);
+  const [apiKeyStatus, setApiKeyStatus] = useState<ApiKeyStatus | null>(null);
+  const [apiKeyInput, setApiKeyInput] = useState("");
+  const [savingKey, setSavingKey] = useState(false);
+
+  // Form state for active scene (or draft new scene when activeScene is null)
+  const [title, setTitle] = useState("");
+  const [sceneText, setSceneText] = useState("");
+  const [direction, setDirection] = useState("");
+  const [targetSeconds, setTargetSeconds] = useState(DEFAULT_TARGET_SECONDS);
+  const [vocalMode, setVocalMode] = useState<VocalMode>("instrumental");
+  const [musicalBrief, setMusicalBrief] = useState<MusicalBrief | null>(null);
+  const [selectedTakeId, setSelectedTakeId] = useState<string | null>(null);
+  const [editInstruction, setEditInstruction] = useState("");
+
+  const [analyzing, setAnalyzing] = useState(false);
+  const [submittingJob, setSubmittingJob] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const deleteDialogRef = useRef<HTMLDialogElement | null>(null);
+  const drawerDialogRef = useRef<HTMLDialogElement | null>(null);
+  const costDialogRef = useRef<HTMLDialogElement | null>(null);
+  const keyDialogRef = useRef<HTMLDialogElement | null>(null);
+
+  const hydrateScene = useCallback((scene: Scene) => {
+    setActiveScene(scene);
+    setTitle(scene.title);
+    setSceneText(scene.sceneText);
+    setDirection(scene.direction);
+    setTargetSeconds(scene.targetSeconds);
+    setVocalMode(scene.vocalMode);
+    setMusicalBrief(scene.musicalBrief);
+    setSelectedTakeId(scene.activeTakeId ?? scene.takes.at(-1)?.id ?? null);
+  }, []);
+
+  const resetDraft = useCallback(() => {
+    setActiveScene(null);
+    setTitle("");
+    setSceneText("");
+    setDirection("");
+    setTargetSeconds(DEFAULT_TARGET_SECONDS);
+    setVocalMode("instrumental");
+    setMusicalBrief(null);
+    setSelectedTakeId(null);
+    setEditInstruction("");
+    setErrorMessage(null);
+    setNotice(null);
+  }, []);
+
+  const refreshCosts = useCallback(async () => {
+    try {
+      const summary = await api.getCosts();
+      setCosts(summary);
+    } catch {
+      // Non-blocking refresh
+    }
+  }, []);
+
+  const refreshLibrary = useCallback(async () => {
+    const res = await api.listScenes();
+    setScenes(res.scenes);
+    return res.scenes;
+  }, []);
+
+  const openScene = useCallback(
+    async (id: string) => {
+      setErrorMessage(null);
+      setNotice(null);
+      const res = await api.getScene(id);
+      hydrateScene(res.scene);
+      drawerDialogRef.current?.close();
+    },
+    [hydrateScene],
+  );
+
+  // Initial auth check + library + cost load
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const status = await api.authStatus();
+        if (cancelled) return;
+        setAuth(status);
+        if (status.authenticated) {
+          const [list] = await Promise.all([refreshLibrary(), refreshCosts()]);
+          if (!cancelled && list.length > 0) {
+            await openScene(list[0].id);
+          }
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setErrorMessage(err instanceof Error ? err.message : "Failed to load application.");
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [openScene, refreshCosts, refreshLibrary]);
+
+  // Poll active scene while generating
+  const isGenerating = activeScene?.status === "generating";
+  const activeSceneId = activeScene?.id ?? null;
+  const knownTakeCount = activeScene?.takes.length ?? 0;
+
+  useEffect(() => {
+    if (!isGenerating || !activeSceneId) return;
+    let stopped = false;
+
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await api.getScene(activeSceneId);
+        if (stopped) return;
+        const next = res.scene;
+        setActiveScene(next);
+        if (next.status !== "generating") {
+          void refreshLibrary();
+          void refreshCosts();
+          if (next.status === "idle" && next.takes.length > knownTakeCount) {
+            const latest = next.takes[next.takes.length - 1];
+            setSelectedTakeId(latest.id);
+            setNotice(`Take v${latest.version} ready (${formatUsd(latest.costUsd)}).`);
+          } else if (next.status === "failed") {
+            setErrorMessage(next.lastError || "Music generation failed.");
+          }
+        }
+      } catch {
+        // Keep polling on transient network blips
+      }
+    }, 2000);
+
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [activeSceneId, isGenerating, knownTakeCount, refreshCosts, refreshLibrary]);
+
+  // Light-dismiss fallback for closedby="any" dialogs where unsupported
+  useEffect(() => {
+    if ("closedBy" in HTMLDialogElement.prototype) return;
+    const dialogs = [drawerDialogRef.current, costDialogRef.current].filter(
+      (d): d is HTMLDialogElement => d !== null,
+    );
+    const cleanups = dialogs.map((dialog) => {
+      const isOutside = (e: PointerEvent) => {
+        const r = dialog.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      let pressedOutside = false;
+      const onDown = (e: PointerEvent) => {
+        pressedOutside = isOutside(e);
+      };
+      const onUp = (e: PointerEvent) => {
+        if (pressedOutside && isOutside(e)) dialog.close();
+      };
+      dialog.addEventListener("pointerdown", onDown);
+      dialog.addEventListener("pointerup", onUp);
+      return () => {
+        dialog.removeEventListener("pointerdown", onDown);
+        dialog.removeEventListener("pointerup", onUp);
+      };
+    });
+    return () => {
+      for (const cleanup of cleanups) cleanup();
+    };
+  }, [auth?.authenticated]);
+
+  const openCostLedger = async () => {
+    await refreshCosts();
+    costDialogRef.current?.showModal();
+  };
+
+  const openApiKeyModal = async () => {
+    try {
+      const status = await api.getApiKeyStatus();
+      setApiKeyStatus(status);
+    } catch {
+      // Non-blocking
+    }
+    setApiKeyInput("");
+    keyDialogRef.current?.showModal();
+  };
+
+  const handleSaveApiKey = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!apiKeyInput.trim() || savingKey) return;
+    setSavingKey(true);
+    setErrorMessage(null);
+    try {
+      const status = await api.saveApiKey(apiKeyInput.trim());
+      setApiKeyStatus(status);
+      setApiKeyInput("");
+      keyDialogRef.current?.close();
+      setNotice("Gemini API key saved.");
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to save API key.");
+    } finally {
+      setSavingKey(false);
+    }
+  };
+
+  const handleClearApiKey = async () => {
+    if (savingKey) return;
+    setSavingKey(true);
+    try {
+      const status = await api.clearApiKey();
+      setApiKeyStatus(status);
+      setNotice("Custom API key removed.");
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to clear API key.");
+    } finally {
+      setSavingKey(false);
+    }
+  };
+
+  const ensureSavedScene = async (): Promise<Scene> => {
+    const trimmed = sceneText.trim();
+    if (!trimmed) {
+      throw new Error("Paste a book scene or chapter first.");
+    }
+    if (activeScene) {
+      const res = await api.updateScene(activeScene.id, {
+        title: title.trim() || undefined,
+        sceneText: trimmed,
+        direction,
+        targetSeconds,
+        vocalMode,
+        musicalBrief,
+      });
+      setActiveScene(res.scene);
+      void refreshLibrary();
+      return res.scene;
+    }
+    const res = await api.createScene({
+      title: title.trim() || undefined,
+      sceneText: trimmed,
+      direction,
+      targetSeconds,
+      vocalMode,
+      musicalBrief,
+    });
+    hydrateScene(res.scene);
+    void refreshLibrary();
+    return res.scene;
+  };
+
+  const handleAnalyze = async () => {
+    if (analyzing || isGenerating) return;
+    setErrorMessage(null);
+    setNotice(null);
+    if (!sceneText.trim()) {
+      setErrorMessage("Paste a book scene or chapter first.");
+      return;
+    }
+    setAnalyzing(true);
+    try {
+      const saved = await ensureSavedScene();
+      const res = await api.analyzeScene(saved.id, {
+        title: title.trim() || undefined,
+        sceneText: sceneText.trim(),
+        direction,
+        targetSeconds,
+        vocalMode,
+      });
+      hydrateScene(res.scene);
+      if (!title.trim() && res.musicalBrief.title) {
+        setTitle(res.musicalBrief.title);
+      }
+      void refreshLibrary();
+      void refreshCosts();
+      setNotice(`Direction brief ready (${formatUsd(res.costEvent.costUsd)}).`);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setAuth({ authRequired: true, authenticated: false });
+        return;
+      }
+      setErrorMessage(err instanceof Error ? err.message : "Direction analysis failed.");
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  const handleGenerate = async (e: FormEvent) => {
+    e.preventDefault();
+    if (submittingJob || isGenerating) return;
+    setErrorMessage(null);
+    setNotice(null);
+    if (!sceneText.trim()) {
+      setErrorMessage("Paste a book scene or chapter first.");
+      return;
+    }
+    setSubmittingJob(true);
+    try {
+      const saved = await ensureSavedScene();
+      const res = await api.generateMusic(saved.id, {
+        title: title.trim() || undefined,
+        sceneText: sceneText.trim(),
+        direction,
+        targetSeconds,
+        vocalMode,
+        musicalBrief,
+      });
+      setActiveScene(res.scene);
+      void refreshLibrary();
+      setNotice("Composing theme music with Lyria 4...");
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setAuth({ authRequired: true, authenticated: false });
+        return;
+      }
+      setErrorMessage(err instanceof Error ? err.message : "Failed to start generation.");
+    } finally {
+      setSubmittingJob(false);
+    }
+  };
+
+  const selectedTake: Take | null = useMemo(() => {
+    if (!activeScene || activeScene.takes.length === 0) return null;
+    return (
+      activeScene.takes.find((t) => t.id === selectedTakeId) ??
+      activeScene.takes[activeScene.takes.length - 1]
+    );
+  }, [activeScene, selectedTakeId]);
+
+  const handleRefine = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!activeScene || !selectedTake || submittingJob || isGenerating) return;
+    const instruction = editInstruction.trim();
+    if (!instruction) return;
+
+    setErrorMessage(null);
+    setNotice(null);
+    setSubmittingJob(true);
+    try {
+      const res = await api.editTrack(activeScene.id, {
+        instruction,
+        baseTakeId: selectedTake.id,
+      });
+      setActiveScene(res.scene);
+      setEditInstruction("");
+      void refreshLibrary();
+      setNotice(`Refining from v${selectedTake.version}...`);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setAuth({ authRequired: true, authenticated: false });
+        return;
+      }
+      setErrorMessage(err instanceof Error ? err.message : "Failed to start refinement.");
+    } finally {
+      setSubmittingJob(false);
+    }
+  };
+
+  const handleRefineKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      e.currentTarget.form?.requestSubmit();
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!activeScene) return;
+    const deletedId = activeScene.id;
+    try {
+      await api.deleteScene(deletedId);
+      const [list] = await Promise.all([refreshLibrary(), refreshCosts()]);
+      if (list.length > 0) {
+        await openScene(list[0].id);
+      } else {
+        resetDraft();
+      }
+      setNotice("Scene deleted.");
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to delete scene.");
+    }
+  };
+
+  const handleDeleteTake = async (take: Take) => {
+    if (!activeScene || isGenerating) return;
+    try {
+      const res = await api.deleteTake(activeScene.id, take.id);
+      hydrateScene(res.scene);
+      void refreshLibrary();
+      setNotice(`Deleted v${take.version}.`);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to delete take.");
+    }
+  };
+
+  const handleBriefField = (field: keyof Omit<MusicalBrief, "narrativeArc">, value: string) => {
+    setMusicalBrief((prev) => (prev ? { ...prev, [field]: value } : prev));
+  };
+
+  const handleArcField = (index: number, key: "timestamp" | "cue", value: string) => {
+    setMusicalBrief((prev) => {
+      if (!prev) return prev;
+      const nextArc = prev.narrativeArc.map((beat, idx) =>
+        idx === index ? { ...beat, [key]: value } : beat,
+      );
+      return { ...prev, narrativeArc: nextArc };
+    });
+  };
+
+  const handleLogout = async () => {
+    await api.logout();
+    setAuth({ authRequired: true, authenticated: false });
+  };
+
+  if (!auth) {
+    return <main className="auth-shell" aria-busy="true" />;
+  }
+
+  if (auth.authRequired && !auth.authenticated) {
+    return (
+      <AuthGate
+        onAuthenticated={async () => {
+          setAuth({ authRequired: true, authenticated: true });
+          const [list] = await Promise.all([refreshLibrary(), refreshCosts()]);
+          if (list.length > 0) {
+            await openScene(list[0].id);
+          }
+        }}
+      />
+    );
+  }
+
+  const parentVersionMap = new Map<string, number>();
+  for (const t of activeScene?.takes ?? []) {
+    parentVersionMap.set(t.id, t.version);
+  }
+
+  const libraryList = (
+    <>
+      <div className="library-head">
+        <span className="library-title">Library ({scenes.length})</span>
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="New scene"
+          onClick={() => {
+            resetDraft();
+            drawerDialogRef.current?.close();
+          }}
+        >
+          <IconPlus />
+        </button>
+      </div>
+      {scenes.length === 0 ? (
+        <p className="empty-state">No saved scenes.</p>
+      ) : (
+        <ul className="scene-list">
+          {scenes.map((item) => (
+            <li key={item.id}>
+              <button
+                type="button"
+                className="scene-item-btn"
+                aria-current={activeScene?.id === item.id ? "true" : undefined}
+                onClick={() => void openScene(item.id)}
+              >
+                <span className="scene-item-name">{item.title}</span>
+                <span className="scene-item-meta tabular">
+                  <span>{formatDuration(item.targetSeconds)}</span>
+                  <span>
+                    {item.takeCount} {item.takeCount === 1 ? "take" : "takes"}
+                  </span>
+                  {item.totalCostUsd > 0 && <span>{formatUsd(item.totalCostUsd)}</span>}
+                  {item.status === "generating" && (
+                    <span className="status-live">Generating</span>
+                  )}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
+
+  const statusText = isGenerating
+    ? "Composing audio with Lyria 4..."
+    : errorMessage ||
+      (activeScene?.status === "failed" ? activeScene.lastError : null) ||
+      notice ||
+      "Ready";
+
+  const statusTone = isGenerating
+    ? "status-live"
+    : errorMessage || activeScene?.status === "failed"
+      ? "status-error"
+      : "";
+
+  const totalSpendLabel = formatUsd(costs?.totalCostUsd ?? 0);
+
+  return (
+    <>
+      <header className="masthead">
+        <div className="masthead-left">
+          <button
+            type="button"
+            className="icon-btn mobile-only"
+            aria-label="Open scene library"
+            onClick={() => drawerDialogRef.current?.showModal()}
+          >
+            <IconMenu />
+          </button>
+          <h1 className="brand">
+            Resonare<span className="brand-mark">.</span>
+          </h1>
+        </div>
+
+        <div className="masthead-actions">
+          <button
+            type="button"
+            className="spend-btn tabular"
+            aria-label={`View cost ledger, total spend ${totalSpendLabel}`}
+            onClick={() => void openCostLedger()}
+          >
+            <span>Spend</span>
+            <span className="spend-amount">{totalSpendLabel}</span>
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Configure Gemini API key"
+            title="Gemini API key"
+            onClick={() => void openApiKeyModal()}
+          >
+            <IconKey />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="New scene"
+            title="New scene"
+            onClick={resetDraft}
+          >
+            <IconPlus />
+          </button>
+          {activeScene && (
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Delete scene"
+              title="Delete scene"
+              disabled={isGenerating}
+              onClick={() => deleteDialogRef.current?.showModal()}
+            >
+              <IconTrash />
+            </button>
+          )}
+          {auth.authRequired && (
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Sign out"
+              title="Sign out"
+              onClick={() => void handleLogout()}
+            >
+              <IconLogout />
+            </button>
+          )}
+        </div>
+      </header>
+
+      <div className="status-strip" role="status" aria-live="polite">
+        <span className={`status-label ${statusTone}`}>
+          {isGenerating && <span className="status-dot" aria-hidden="true" />}
+          {statusText}
+        </span>
+        <span className="tabular">
+          {activeScene
+            ? `${activeScene.takes.length} takes · ${formatUsd(activeScene.totalCostUsd)}`
+            : "Draft"}
+        </span>
+      </div>
+
+      <div className="workbench">
+        <aside className="library-rail" aria-label="Saved scenes">
+          {libraryList}
+        </aside>
+
+        <section className="editor-pane" aria-labelledby="scene-heading">
+          <form className="stack" onSubmit={handleGenerate}>
+            <h2 id="scene-heading" className="visually-hidden">
+              Scene composition
+            </h2>
+
+            <div className="field">
+              <label htmlFor="scene-title">Title</label>
+              <input
+                id="scene-title"
+                name="title"
+                type="text"
+                className="input"
+                placeholder="Chapter title or scene label"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+              />
+            </div>
+
+            <div className="field">
+              <label htmlFor="scene-text">Book Scene or Chapter</label>
+              <textarea
+                id="scene-text"
+                name="sceneText"
+                className="textarea"
+                required
+                placeholder="Paste a scene or complete chapter..."
+                value={sceneText}
+                onChange={(e) => setSceneText(e.target.value)}
+              />
+            </div>
+
+            <div className="controls-grid">
+              <div className="field">
+                <div className="range-header">
+                  <label htmlFor="target-length">Target Length</label>
+                  <span className="range-value tabular">{formatDuration(targetSeconds)}</span>
+                </div>
+                <input
+                  id="target-length"
+                  name="targetSeconds"
+                  type="range"
+                  min={MIN_TARGET_SECONDS}
+                  max={MAX_TARGET_SECONDS}
+                  step={15}
+                  value={targetSeconds}
+                  onChange={(e) => setTargetSeconds(Number(e.target.value))}
+                />
+              </div>
+
+              <fieldset className="radio-fieldset">
+                <legend className="field-legend">Arrangement</legend>
+                <div className="radio-row">
+                  <label className="radio-option">
+                    <input
+                      type="radio"
+                      name="vocalMode"
+                      value="instrumental"
+                      checked={vocalMode === "instrumental"}
+                      onChange={() => setVocalMode("instrumental")}
+                    />
+                    <span>Instrumental</span>
+                  </label>
+                  <label className="radio-option">
+                    <input
+                      type="radio"
+                      name="vocalMode"
+                      value="vocal"
+                      checked={vocalMode === "vocal"}
+                      onChange={() => setVocalMode("vocal")}
+                    />
+                    <span>Vocal</span>
+                  </label>
+                </div>
+              </fieldset>
+            </div>
+
+            <div className="field">
+              <label htmlFor="musical-direction">Musical Direction (optional)</label>
+              <input
+                id="musical-direction"
+                name="direction"
+                type="text"
+                className="input"
+                placeholder="Chamber strings, sparse piano, restrained crescendo..."
+                value={direction}
+                onChange={(e) => setDirection(e.target.value)}
+              />
+            </div>
+
+            <div className="action-row">
+              <button
+                type="button"
+                className="btn"
+                disabled={analyzing || isGenerating || submittingJob}
+                onClick={() => void handleAnalyze()}
+              >
+                {analyzing ? "Analyzing..." : "Preview Direction"}
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary tabular"
+                disabled={isGenerating || submittingJob || analyzing}
+              >
+                {isGenerating ? "Generating..." : "Generate Theme ($0.10)"}
+              </button>
+            </div>
+
+            {musicalBrief && (
+              <div className="brief-section">
+                <div className="section-header">
+                  <h2>Musical Brief</h2>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => setMusicalBrief(null)}
+                  >
+                    Clear Brief
+                  </button>
+                </div>
+
+                <div className="brief-grid">
+                  <div className="field">
+                    <label htmlFor="brief-mood">Mood</label>
+                    <input
+                      id="brief-mood"
+                      type="text"
+                      className="input"
+                      value={musicalBrief.mood}
+                      onChange={(e) => handleBriefField("mood", e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="brief-tempo">Tempo</label>
+                    <input
+                      id="brief-tempo"
+                      type="text"
+                      className="input"
+                      value={musicalBrief.tempoBpm}
+                      onChange={(e) => handleBriefField("tempoBpm", e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="field">
+                  <label htmlFor="brief-instrumentation">Instrumentation</label>
+                  <input
+                    id="brief-instrumentation"
+                    type="text"
+                    className="input"
+                    value={musicalBrief.instrumentation}
+                    onChange={(e) => handleBriefField("instrumentation", e.target.value)}
+                  />
+                </div>
+
+                {musicalBrief.narrativeArc.length > 0 && (
+                  <div className="field">
+                    <span className="field-legend">Narrative Arc</span>
+                    <div className="arc-list">
+                      {musicalBrief.narrativeArc.map((beat, idx) => (
+                        <div className="arc-row" key={idx}>
+                          <input
+                            type="text"
+                            className="input tabular"
+                            aria-label={`Timestamp ${idx + 1}`}
+                            value={beat.timestamp}
+                            onChange={(e) => handleArcField(idx, "timestamp", e.target.value)}
+                          />
+                          <input
+                            type="text"
+                            className="input"
+                            aria-label={`Cue ${idx + 1}`}
+                            value={beat.cue}
+                            onChange={(e) => handleArcField(idx, "cue", e.target.value)}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="field">
+                  <label htmlFor="brief-prompt">Production Brief</label>
+                  <textarea
+                    id="brief-prompt"
+                    className="textarea textarea-compact"
+                    value={musicalBrief.promptBrief}
+                    onChange={(e) => handleBriefField("promptBrief", e.target.value)}
+                  />
+                </div>
+              </div>
+            )}
+          </form>
+        </section>
+
+        <section className="studio-pane stack" aria-labelledby="takes-heading">
+          <div className="section-header">
+            <h2 id="takes-heading">Takes</h2>
+            {selectedTake && activeScene && (
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={`Delete take v${selectedTake.version}`}
+                title={`Delete take v${selectedTake.version}`}
+                disabled={isGenerating}
+                onClick={() => void handleDeleteTake(selectedTake)}
+              >
+                <IconTrash />
+              </button>
+            )}
+          </div>
+
+          {!activeScene || activeScene.takes.length === 0 ? (
+            <p className="empty-state">
+              {isGenerating
+                ? "Generating first take..."
+                : "Generate a theme to audition takes and refine sections."}
+            </p>
+          ) : (
+            <>
+              <div className="takes-list" role="group" aria-label="Track versions">
+                {activeScene.takes.map((take) => {
+                  const parentVersion = take.parentTakeId
+                    ? parentVersionMap.get(take.parentTakeId)
+                    : undefined;
+                  return (
+                    <button
+                      key={take.id}
+                      type="button"
+                      className="take-tab tabular"
+                      aria-pressed={selectedTake?.id === take.id}
+                      onClick={() => setSelectedTakeId(take.id)}
+                    >
+                      <span>v{take.version}</span>
+                      {parentVersion !== undefined && (
+                        <span className="take-lineage">from v{parentVersion}</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {selectedTake && (
+                <>
+                  <div className="player-block">
+                    <div className="player-controls">
+                      <audio
+                        key={selectedTake.id}
+                        className="audio-el"
+                        controls
+                        preload="metadata"
+                        src={api.audioUrl(activeScene.id, selectedTake.id)}
+                      />
+                      <a
+                        className="icon-btn"
+                        href={api.audioUrl(activeScene.id, selectedTake.id, true)}
+                        download
+                        aria-label={`Download take v${selectedTake.version} MP3`}
+                        title="Download MP3"
+                      >
+                        <IconDownload />
+                      </a>
+                    </div>
+                    <div className="meta-line tabular">
+                      <span>
+                        v{selectedTake.version} · {formatUsd(selectedTake.costUsd)} ·{" "}
+                        {(selectedTake.byteSize / 1024 / 1024).toFixed(2)} MB
+                      </span>
+                      <span>{new Date(selectedTake.createdAt).toLocaleString()}</span>
+                    </div>
+                  </div>
+
+                  <form className="refine-form" onSubmit={handleRefine}>
+                    <div className="field">
+                      <label htmlFor="refine-input">Refine v{selectedTake.version}</label>
+                      <textarea
+                        id="refine-input"
+                        name="instruction"
+                        className="textarea textarea-compact"
+                        required
+                        placeholder="From 0:45 to 1:10, drop percussion and bring in solo cello"
+                        value={editInstruction}
+                        onChange={(e) => setEditInstruction(e.target.value)}
+                        onKeyDown={handleRefineKeyDown}
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="btn btn-primary tabular"
+                      disabled={isGenerating || submittingJob || !editInstruction.trim()}
+                    >
+                      {isGenerating
+                        ? "Refining..."
+                        : `Refine from v${selectedTake.version} ($0.10)`}
+                    </button>
+                  </form>
+
+                  {selectedTake.songPlan && (
+                    <div className="field">
+                      <span className="field-legend">Song Plan</span>
+                      <pre className="song-plan">{selectedTake.songPlan}</pre>
+                    </div>
+                  )}
+                </>
+              )}
+            </>
+          )}
+        </section>
+      </div>
+
+      {/* Mobile library drawer */}
+      <dialog
+        ref={drawerDialogRef}
+        className="drawer-dialog"
+        aria-label="Saved scenes"
+        {...({ closedby: "any" } as Record<string, string>)}
+      >
+        <div className="masthead">
+          <span className="brand">
+            Resonare<span className="brand-mark">.</span>
+          </span>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Close library"
+            onClick={() => drawerDialogRef.current?.close()}
+          >
+            <IconClose />
+          </button>
+        </div>
+        <div style={{ overflowY: "auto", flex: 1 }}>{libraryList}</div>
+      </dialog>
+
+      {/* Cost Ledger dialog */}
+      <dialog
+        ref={costDialogRef}
+        className="cost-dialog"
+        aria-labelledby="cost-dialog-title"
+        {...({ closedby: "any" } as Record<string, string>)}
+      >
+        <div className="cost-dialog-head">
+          <h1 id="cost-dialog-title">Cost Ledger</h1>
+          <div className="cost-dialog-actions">
+            <a className="btn" href={api.costsCsvUrl()} download="resonare-costs.csv">
+              Export CSV
+            </a>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Close cost ledger"
+              onClick={() => costDialogRef.current?.close()}
+            >
+              <IconClose />
+            </button>
+          </div>
+        </div>
+
+        <div className="cost-dialog-content">
+          <div className="cost-metrics tabular">
+            <div className="cost-metric">
+              <span className="cost-metric-label">Lifetime Spend</span>
+              <span className="cost-metric-value">{formatUsd(costs?.totalCostUsd ?? 0)}</span>
+            </div>
+            <div className="cost-metric">
+              <span className="cost-metric-label">Last 24h</span>
+              <span className="cost-metric-value">{formatUsd(costs?.todayCostUsd ?? 0)}</span>
+            </div>
+            <div className="cost-metric">
+              <span className="cost-metric-label">API Calls</span>
+              <span className="cost-metric-value">{costs?.totalCalls ?? 0}</span>
+            </div>
+          </div>
+
+          <section className="field">
+            <h2>By Model</h2>
+            {!costs || costs.byModel.length === 0 ? (
+              <p className="empty-state">No API calls recorded yet.</p>
+            ) : (
+              <div className="cost-table-wrap">
+                <table className="cost-table tabular">
+                  <thead>
+                    <tr>
+                      <th>Model</th>
+                      <th className="num">Calls</th>
+                      <th className="num">Input Tokens</th>
+                      <th className="num">Output Tokens</th>
+                      <th className="num">Cost</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {costs.byModel.map((row) => (
+                      <tr key={row.model}>
+                        <td>{row.model}</td>
+                        <td className="num">{row.calls}</td>
+                        <td className="num">{formatTokenCount(row.inputTokens)}</td>
+                        <td className="num">
+                          {formatTokenCount(row.outputTokens + row.thoughtTokens)}
+                        </td>
+                        <td className="num">{formatUsd(row.costUsd)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {costs && costs.byScene.length > 0 && (
+            <section className="field">
+              <h2>By Scene</h2>
+              <div className="cost-table-wrap">
+                <table className="cost-table tabular">
+                  <thead>
+                    <tr>
+                      <th>Scene</th>
+                      <th className="num">Calls</th>
+                      <th className="num">Cost</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {costs.byScene.map((row, idx) => (
+                      <tr key={`${row.sceneId ?? "deleted"}-${idx}`}>
+                        <td>
+                          {row.sceneTitle}
+                          {row.deleted ? " (deleted)" : ""}
+                        </td>
+                        <td className="num">{row.calls}</td>
+                        <td className="num">{formatUsd(row.costUsd)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
+          {costs && costs.events.length > 0 && (
+            <section className="field">
+              <h2>History</h2>
+              <div className="cost-table-wrap">
+                <table className="cost-table tabular">
+                  <thead>
+                    <tr>
+                      <th>Time</th>
+                      <th>Scene</th>
+                      <th>Action</th>
+                      <th>Model</th>
+                      <th className="num">Tokens</th>
+                      <th className="num">Cost</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {costs.events.map((ev) => {
+                      const totalTokens =
+                        ev.inputTokens + ev.outputTokens + ev.thoughtTokens;
+                      return (
+                        <tr key={ev.id}>
+                          <td>{new Date(ev.createdAt).toLocaleString()}</td>
+                          <td>{ev.sceneTitle}</td>
+                          <td>{operationLabel(ev.operation)}</td>
+                          <td>{ev.model}</td>
+                          <td className="num">
+                            {totalTokens > 0 ? formatTokenCount(totalTokens) : "flat"}
+                          </td>
+                          <td className="num">{formatUsd(ev.costUsd)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
+          <p className="cost-footnote tabular">
+            Rates: lyria-4 $0.10/song · gemini-helium $1.50/1M input ($0.075/1M cached), $7.50/1M
+            output+thought. Deleted scenes remain in the ledger.
+          </p>
+        </div>
+      </dialog>
+
+      {/* API key dialog */}
+      <dialog
+        ref={keyDialogRef}
+        aria-labelledby="key-dialog-title"
+        {...({ closedby: "any" } as Record<string, string>)}
+      >
+        <form className="dialog-body" onSubmit={handleSaveApiKey}>
+          <div className="section-header">
+            <h1 id="key-dialog-title">Gemini API Key</h1>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Close API key settings"
+              onClick={() => keyDialogRef.current?.close()}
+            >
+              <IconClose />
+            </button>
+          </div>
+          <p className="meta-line tabular" style={{ margin: 0 }}>
+            <span>
+              Status:{" "}
+              {apiKeyStatus?.source === "custom"
+                ? `Custom key (${apiKeyStatus.maskedKey})`
+                : apiKeyStatus?.source === "env"
+                  ? `Server env (${apiKeyStatus.maskedKey})`
+                  : "Not configured"}
+            </span>
+          </p>
+          <div className="field">
+            <label htmlFor="gemini-key-input">New or Replacement Key</label>
+            <input
+              id="gemini-key-input"
+              name="apiKey"
+              type="password"
+              className="input"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder="AIza..."
+              required
+              value={apiKeyInput}
+              onChange={(e) => setApiKeyInput(e.target.value)}
+            />
+          </div>
+          <div className="dialog-actions">
+            {apiKeyStatus?.source === "custom" && (
+              <button
+                type="button"
+                className="btn"
+                disabled={savingKey}
+                onClick={() => void handleClearApiKey()}
+              >
+                Use Env Key
+              </button>
+            )}
+            <button type="submit" className="btn btn-primary" disabled={savingKey}>
+              {savingKey ? "Saving..." : "Save Key"}
+            </button>
+          </div>
+        </form>
+      </dialog>
+
+      {/* Delete confirmation dialog */}
+      <dialog
+        ref={deleteDialogRef}
+        aria-labelledby="delete-dialog-title"
+        onClose={(e) => {
+          const dialog = e.currentTarget;
+          const choice = dialog.returnValue;
+          dialog.returnValue = "";
+          if (choice === "delete") {
+            void handleConfirmDelete();
+          }
+        }}
+      >
+        <div className="dialog-body">
+          <h1 id="delete-dialog-title">Delete scene?</h1>
+          <p style={{ margin: 0 }}>
+            Removes &ldquo;{activeScene?.title}&rdquo; and all saved audio takes from disk. Cost
+            history is preserved.
+          </p>
+          <form method="dialog" className="dialog-actions">
+            <button type="submit" value="cancel" className="btn" autoFocus>
+              Cancel
+            </button>
+            <button type="submit" value="delete" className="btn btn-danger">
+              Delete
+            </button>
+          </form>
+        </div>
+      </dialog>
+    </>
+  );
+}

@@ -1,0 +1,350 @@
+import { GoogleGenAI } from "@google/genai";
+import {
+  formatDuration,
+  type MusicalBrief,
+  type Scene,
+  type TokenUsage,
+  type VocalMode,
+} from "../shared/types.ts";
+import { calculateHeliumCostUsd, calculateLyriaCostUsd } from "./pricing.ts";
+
+export const ANALYSIS_MODEL = "gemini-helium";
+export const MUSIC_MODEL = "lyria-4";
+export const LYRIA_TIMEOUT_MS = 300_000;
+
+export interface AnalyzeSceneParams {
+  sceneText: string;
+  direction?: string;
+  targetSeconds: number;
+  vocalMode: VocalMode;
+}
+
+export interface AnalyzeSceneResult {
+  brief: MusicalBrief;
+  interactionId: string | null;
+  usage: TokenUsage;
+  costUsd: number;
+}
+
+export interface GenerateMusicParams {
+  prompt: string;
+  previousInteractionId?: string;
+}
+
+export interface GeneratedMusicResult {
+  interactionId: string;
+  audioBuffer: Buffer;
+  mimeType: string;
+  songPlan: string;
+  costUsd: number;
+}
+
+export interface GeminiProvider {
+  analyzeScene(params: AnalyzeSceneParams): Promise<AnalyzeSceneResult>;
+  generateMusic(params: GenerateMusicParams): Promise<GeneratedMusicResult>;
+}
+
+const MUSICAL_BRIEF_SCHEMA = {
+  type: "object",
+  properties: {
+    title: {
+      type: "string",
+      description: "Evocative short title for the scene's theme track (2 to 6 words).",
+    },
+    mood: {
+      type: "string",
+      description: "Concise emotional arc and tonal mood (1 sentence).",
+    },
+    tempoBpm: {
+      type: "string",
+      description: "Tempo and rhythmic feel, e.g. '76 BPM, sparse rubato building to steady pulse'.",
+    },
+    instrumentation: {
+      type: "string",
+      description: "Specific instruments, timbres, and vocal treatment matching the requested mode.",
+    },
+    narrativeArc: {
+      type: "array",
+      description: "3 to 5 timestamped musical cues spanning 0:00 to the target duration.",
+      items: {
+        type: "object",
+        properties: {
+          timestamp: {
+            type: "string",
+            description: "Timestamp range such as '0:00-0:30'.",
+          },
+          cue: {
+            type: "string",
+            description: "Concrete musical shift tied to the scene's emotional turn.",
+          },
+        },
+        required: ["timestamp", "cue"],
+      },
+    },
+    promptBrief: {
+      type: "string",
+      description: "Concise, production-ready musical brief suitable for direct music generation.",
+    },
+  },
+  required: ["title", "mood", "tempoBpm", "instrumentation", "narrativeArc", "promptBrief"],
+};
+
+function buildAnalysisPrompt(params: AnalyzeSceneParams): string {
+  const durationLabel = formatDuration(params.targetSeconds);
+  const vocalLabel =
+    params.vocalMode === "vocal"
+      ? "Vocal track (include appropriate vocal style and lyrical motifs inspired by the scene)"
+      : "Strictly instrumental (no vocals, no lyrics, no singing)";
+  const directionLine = params.direction?.trim()
+    ? `User musical direction: ${params.direction.trim()}`
+    : "User musical direction: None specified (derive organically from the prose).";
+
+  return [
+    "You are a film and literary score music supervisor.",
+    "Analyze the complete book scene or chapter below and produce a concise, concrete musical brief for generating custom theme music.",
+    `Target duration: approximately ${params.targetSeconds} seconds (${durationLabel}).`,
+    `Vocal setting: ${vocalLabel}.`,
+    directionLine,
+    "Ensure narrativeArc timestamps span from 0:00 up to the target duration, and keep every field tight, specific, and immediately editable.",
+    "",
+    "<scene>",
+    params.sceneText,
+    "</scene>",
+  ].join("\n");
+}
+
+export function buildInitialMusicPrompt(scene: Scene): string {
+  const durationLabel = formatDuration(scene.targetSeconds);
+  const vocalDirective =
+    scene.vocalMode === "vocal"
+      ? "Include expressive vocals and lyrics drawn from the scene's themes."
+      : "Strictly instrumental only: no vocals, no lyrics, no singing, no spoken word.";
+
+  const lines: string[] = [
+    `Compose a custom ${scene.targetSeconds}-second (${durationLabel}) theme track inspired by the book scene below.`,
+    vocalDirective,
+  ];
+
+  if (scene.direction.trim()) {
+    lines.push(`Musical direction: ${scene.direction.trim()}`);
+  }
+
+  if (scene.musicalBrief) {
+    const b = scene.musicalBrief;
+    lines.push("");
+    lines.push("Musical Brief:");
+    if (b.title) lines.push(`Title: ${b.title}`);
+    if (b.mood) lines.push(`Mood: ${b.mood}`);
+    if (b.tempoBpm) lines.push(`Tempo: ${b.tempoBpm}`);
+    if (b.instrumentation) lines.push(`Instrumentation: ${b.instrumentation}`);
+    if (b.narrativeArc.length > 0) {
+      lines.push("Narrative Arc:");
+      for (const beat of b.narrativeArc) {
+        lines.push(`- ${beat.timestamp}: ${beat.cue}`);
+      }
+    }
+    if (b.promptBrief) {
+      lines.push(`Production brief: ${b.promptBrief}`);
+    }
+  } else {
+    lines.push("");
+    lines.push("Book scene:");
+    lines.push(scene.sceneText);
+  }
+
+  return lines.join("\n");
+}
+
+interface RawInteractionStep {
+  type?: string;
+  content?: Array<{
+    type?: string;
+    data?: string;
+    mime_type?: string;
+    text?: string;
+  }>;
+}
+
+interface RawInteractionUsage {
+  total_input_tokens?: number;
+  total_cached_tokens?: number;
+  total_output_tokens?: number;
+  total_thought_tokens?: number;
+}
+
+interface RawInteraction {
+  id?: string;
+  output_text?: string | null;
+  output_audio?: {
+    data?: string;
+    mime_type?: string;
+  } | null;
+  usage?: RawInteractionUsage | null;
+  steps?: RawInteractionStep[];
+}
+
+function extractUsage(interaction: RawInteraction): TokenUsage {
+  const u = interaction.usage;
+  return {
+    inputTokens: Math.max(0, Number(u?.total_input_tokens ?? 0)),
+    cachedTokens: Math.max(0, Number(u?.total_cached_tokens ?? 0)),
+    outputTokens: Math.max(0, Number(u?.total_output_tokens ?? 0)),
+    thoughtTokens: Math.max(0, Number(u?.total_thought_tokens ?? 0)),
+  };
+}
+
+function extractAudioFromInteraction(interaction: RawInteraction): {
+  data: string;
+  mimeType: string;
+} | null {
+  if (interaction.output_audio?.data) {
+    return {
+      data: interaction.output_audio.data,
+      mimeType: interaction.output_audio.mime_type || "audio/mpeg",
+    };
+  }
+  for (const step of interaction.steps ?? []) {
+    if (step.type !== "model_output") continue;
+    for (const part of step.content ?? []) {
+      if (part.type === "audio" && part.data) {
+        return {
+          data: part.data,
+          mimeType: part.mime_type || "audio/mpeg",
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function extractTextFromInteraction(interaction: RawInteraction): string {
+  if (typeof interaction.output_text === "string" && interaction.output_text.trim().length > 0) {
+    return interaction.output_text.trim();
+  }
+  const chunks: string[] = [];
+  for (const step of interaction.steps ?? []) {
+    if (step.type !== "model_output") continue;
+    for (const part of step.content ?? []) {
+      if (part.type === "text" && part.text) {
+        chunks.push(part.text);
+      }
+    }
+  }
+  return chunks.join("\n").trim();
+}
+
+function formatGeminiError(error: unknown, context: string): Error {
+  const raw = error instanceof Error ? error.message : String(error);
+  const lower = raw.toLowerCase();
+  if (lower.includes("403") || lower.includes("billing") || lower.includes("paid")) {
+    return new Error(
+      `${context} failed: Lyria 4 requires a paid-tier GEMINI_API_KEY. (${raw})`,
+    );
+  }
+  return new Error(`${context} failed: ${raw}`);
+}
+
+export class LiveGeminiProvider implements GeminiProvider {
+  private readonly textClient: GoogleGenAI;
+  private readonly musicClient: GoogleGenAI;
+
+  constructor(apiKey: string | null) {
+    if (!apiKey) {
+      throw new Error("GEMINI_API_KEY is not configured in .env or environment.");
+    }
+    this.textClient = new GoogleGenAI({ apiKey });
+    this.musicClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        apiVersion: "v1beta",
+        timeout: LYRIA_TIMEOUT_MS,
+      },
+    });
+  }
+
+  async analyzeScene(params: AnalyzeSceneParams): Promise<AnalyzeSceneResult> {
+    try {
+      const interaction = (await this.textClient.interactions.create({
+        model: ANALYSIS_MODEL,
+        input: buildAnalysisPrompt(params),
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: MUSICAL_BRIEF_SCHEMA,
+        },
+      })) as unknown as RawInteraction;
+
+      const text = extractTextFromInteraction(interaction);
+      if (!text) {
+        throw new Error("Empty structured response from gemini-helium.");
+      }
+      const parsed = JSON.parse(text) as Partial<MusicalBrief>;
+      const brief: MusicalBrief = {
+        title: String(parsed.title ?? "Untitled Theme").trim(),
+        mood: String(parsed.mood ?? "").trim(),
+        tempoBpm: String(parsed.tempoBpm ?? "").trim(),
+        instrumentation: String(parsed.instrumentation ?? "").trim(),
+        narrativeArc: Array.isArray(parsed.narrativeArc)
+          ? parsed.narrativeArc.map((beat) => ({
+              timestamp: String(beat?.timestamp ?? "").trim(),
+              cue: String(beat?.cue ?? "").trim(),
+            }))
+          : [],
+        promptBrief: String(parsed.promptBrief ?? "").trim(),
+      };
+
+      const usage = extractUsage(interaction);
+      const costUsd = calculateHeliumCostUsd(usage);
+
+      return {
+        brief,
+        interactionId: interaction.id ?? null,
+        usage,
+        costUsd,
+      };
+    } catch (error) {
+      throw formatGeminiError(error, "Direction analysis");
+    }
+  }
+
+  async generateMusic(params: GenerateMusicParams): Promise<GeneratedMusicResult> {
+    try {
+      // Strictly omit system_instruction, thinking_config, tools, and image inputs for lyria-4.
+      const request: {
+        model: string;
+        input: string;
+        store: boolean;
+        previous_interaction_id?: string;
+      } = {
+        model: MUSIC_MODEL,
+        input: params.prompt,
+        store: true,
+      };
+      if (params.previousInteractionId) {
+        request.previous_interaction_id = params.previousInteractionId;
+      }
+
+      const interaction = (await this.musicClient.interactions.create(
+        request,
+      )) as unknown as RawInteraction;
+
+      const audio = extractAudioFromInteraction(interaction);
+      if (!audio) {
+        throw new Error("lyria-4 returned no audio payload.");
+      }
+      if (!interaction.id) {
+        throw new Error("lyria-4 returned no interaction id.");
+      }
+
+      return {
+        interactionId: interaction.id,
+        audioBuffer: Buffer.from(audio.data, "base64"),
+        mimeType: audio.mimeType,
+        songPlan: extractTextFromInteraction(interaction),
+        costUsd: calculateLyriaCostUsd(),
+      };
+    } catch (error) {
+      throw formatGeminiError(error, "Music generation");
+    }
+  }
+}

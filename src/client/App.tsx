@@ -42,18 +42,6 @@ function IconPlus() {
   );
 }
 
-function IconTrash() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-      <path
-        d="M4 6h12M8 6V4h4v2M6 6l1 10h6l1-10"
-        stroke="currentColor"
-        strokeWidth="1.6"
-      />
-    </svg>
-  );
-}
-
 function IconDownload() {
   return (
     <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
@@ -95,6 +83,42 @@ function IconKey() {
   );
 }
 
+function IconPlay() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <path d="M4 2.5v11l9-5.5-9-5.5Z" />
+    </svg>
+  );
+}
+
+function IconPause() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <path d="M3.5 2.5h3v11h-3v-11Zm6 0h3v11h-3v-11Z" />
+    </svg>
+  );
+}
+
+function IconVolume({ muted }: { muted: boolean }) {
+  return muted ? (
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M3 8h3.5L11 4.5v11L6.5 12H3V8Zm10.5 0 4 4m0-4-4 4"
+        stroke="currentColor"
+        strokeWidth="1.6"
+      />
+    </svg>
+  ) : (
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M3 8h3.5L11 4.5v11L6.5 12H3V8Zm10.5-1a4.5 4.5 0 0 1 0 6m2.2-8.2a7.5 7.5 0 0 1 0 10.4"
+        stroke="currentColor"
+        strokeWidth="1.6"
+      />
+    </svg>
+  );
+}
+
 function IconEye({ shown }: { shown: boolean }) {
   return shown ? (
     <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
@@ -124,6 +148,197 @@ function operationLabel(op: "analyze" | "generate" | "edit"): string {
 function formatTokenCount(count: number): string {
   if (count <= 0) return "0";
   return count.toLocaleString();
+}
+
+function pluralTakes(count: number): string {
+  return `${count} ${count === 1 ? "take" : "takes"}`;
+}
+
+function renderInlineBold(text: string) {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, i) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return <strong key={i}>{part.slice(2, -2)}</strong>;
+    }
+    return <span key={i}>{part}</span>;
+  });
+}
+
+function SongPlanView({ plan }: { plan: string }) {
+  const blocks = useMemo(() => {
+    const lines = plan.split(/\r?\n/);
+    const items: Array<
+      | { kind: "heading"; text: string }
+      | { kind: "quote"; text: string }
+      | { kind: "cue"; text: string }
+      | { kind: "paragraph"; text: string }
+    > = [];
+
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line) continue;
+      if (/^#{1,6}\s+/.test(line)) {
+        items.push({ kind: "heading", text: line.replace(/^#{1,6}\s+/, "") });
+      } else if (line.startsWith(">")) {
+        const text = line.replace(/^>\s?/, "");
+        const prev = items[items.length - 1];
+        if (prev?.kind === "quote") {
+          prev.text = `${prev.text} ${text}`;
+        } else {
+          items.push({ kind: "quote", text });
+        }
+      } else if (/^\[[^\]]+\]/.test(line)) {
+        items.push({ kind: "cue", text: line });
+      } else {
+        items.push({ kind: "paragraph", text: line.replace(/^[-*]\s+/, "") });
+      }
+    }
+    return items;
+  }, [plan]);
+
+  return (
+    <div className="song-plan-card">
+      {blocks.map((block, idx) => {
+        if (block.kind === "heading") {
+          return <h3 key={idx}>{block.text}</h3>;
+        }
+        if (block.kind === "quote") {
+          return (
+            <blockquote key={idx} className="song-plan-quote">
+              {renderInlineBold(block.text)}
+            </blockquote>
+          );
+        }
+        if (block.kind === "cue") {
+          const match = /^(\[[^\]]+\])\s*(.*)$/.exec(block.text);
+          if (match) {
+            return (
+              <p key={idx}>
+                <span className="song-plan-cue tabular">{match[1]}</span>
+                {match[2] ? ` ${match[2]}` : ""}
+              </p>
+            );
+          }
+        }
+        return <p key={idx}>{renderInlineBold(block.text)}</p>;
+      })}
+    </div>
+  );
+}
+
+function BroadsheetPlayer({
+  src,
+  downloadUrl,
+  version,
+  onDuration,
+}: {
+  src: string;
+  downloadUrl: string;
+  version: number;
+  onDuration: (seconds: number) => void;
+}) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+
+  useEffect(() => {
+    setPlaying(false);
+    setCurrentTime(0);
+    setDuration(0);
+  }, [src]);
+
+  const togglePlay = async () => {
+    const el = audioRef.current;
+    if (!el) return;
+    if (el.paused) {
+      await el.play().catch(() => {});
+    } else {
+      el.pause();
+    }
+  };
+
+  const toggleMute = () => {
+    const el = audioRef.current;
+    if (!el) return;
+    el.muted = !el.muted;
+    setMuted(el.muted);
+  };
+
+  const handleSeek = (value: number) => {
+    const el = audioRef.current;
+    if (!el) return;
+    el.currentTime = value;
+    setCurrentTime(value);
+  };
+
+  return (
+    <div className="transport-bar">
+      <audio
+        ref={audioRef}
+        src={src}
+        preload="metadata"
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => setPlaying(false)}
+        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+        onLoadedMetadata={(e) => {
+          const dur = e.currentTarget.duration;
+          if (Number.isFinite(dur) && dur > 0) {
+            setDuration(dur);
+            onDuration(dur);
+          }
+        }}
+      />
+      <button
+        type="button"
+        className="transport-btn transport-play"
+        aria-label={playing ? `Pause take v${version}` : `Play take v${version}`}
+        onClick={() => void togglePlay()}
+      >
+        {playing ? <IconPause /> : <IconPlay />}
+      </button>
+
+      <span className="transport-time tabular">
+        {formatDuration(currentTime)}
+        <span className="transport-time-muted"> / {duration > 0 ? formatDuration(duration) : "--:--"}</span>
+      </span>
+
+      <div className="transport-scrub">
+        <input
+          type="range"
+          min={0}
+          max={duration > 0 ? duration : 100}
+          step={0.1}
+          value={Math.min(currentTime, duration > 0 ? duration : 100)}
+          aria-label={`Seek take v${version}`}
+          disabled={duration <= 0}
+          onChange={(e) => handleSeek(Number(e.target.value))}
+        />
+      </div>
+
+      <button
+        type="button"
+        className="transport-btn transport-divider"
+        aria-label={muted ? "Unmute audio" : "Mute audio"}
+        aria-pressed={muted}
+        onClick={toggleMute}
+      >
+        <IconVolume muted={muted} />
+      </button>
+
+      <a
+        className="transport-btn transport-divider"
+        href={downloadUrl}
+        download
+        aria-label={`Download take v${version} MP3`}
+        title="Download MP3"
+      >
+        <IconDownload />
+      </a>
+    </div>
+  );
 }
 
 function AuthGate({ onAuthenticated }: { onAuthenticated: () => void }) {
@@ -202,7 +417,6 @@ export function App() {
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [savingKey, setSavingKey] = useState(false);
 
-  // Form state for active scene (or draft new scene when activeScene is null)
   const [title, setTitle] = useState("");
   const [sceneText, setSceneText] = useState("");
   const [direction, setDirection] = useState("");
@@ -333,9 +547,7 @@ export function App() {
             const latest = next.takes[next.takes.length - 1];
             setSelectedTakeId(latest.id);
             setActualAudioSeconds(null);
-            setNotice(
-              `Take v${latest.version} ready (Est. ${formatUsd(latest.estimatedCostUsd)} · Real ${formatUsd(latest.costUsd)}).`,
-            );
+            setNotice(`Take v${latest.version} ready (${formatUsd(latest.costUsd)}).`);
           } else if (next.status === "failed") {
             setErrorMessage(next.lastError || "Music generation failed.");
           }
@@ -501,7 +713,7 @@ export function App() {
       void refreshLibrary();
       void refreshCosts();
       setNotice(
-        `Brief ready (Est. <= ${formatUsd(res.costEvent.estimatedCostUsd)} · Real ${formatUsd(res.costEvent.costUsd)}).`,
+        `Brief ready (Est. ≤ ${formatUsd(res.costEvent.estimatedCostUsd)} · Real ${formatUsd(res.costEvent.costUsd)}).`,
       );
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -538,7 +750,7 @@ export function App() {
       setActiveScene(res.scene);
       void refreshLibrary();
       setNotice(
-        `Composing (${formatDuration(minSeconds)}-${formatDuration(maxSeconds)}, est. ${formatUsd(maxEstimate.musicMaxUsd)})...`,
+        `Composing (${formatDuration(minSeconds)}–${formatDuration(maxSeconds)}, est. ${formatUsd(maxEstimate.musicMaxUsd)})...`,
       );
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -576,7 +788,9 @@ export function App() {
       setActiveScene(res.scene);
       setEditInstruction("");
       void refreshLibrary();
-      setNotice(`Refining from v${selectedTake.version} (est. ${formatUsd(maxEstimate.musicMaxUsd)})...`);
+      setNotice(
+        `Refining from v${selectedTake.version} (est. ${formatUsd(maxEstimate.musicMaxUsd)})...`,
+      );
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setAuth({ authRequired: true, authenticated: false });
@@ -677,6 +891,7 @@ export function App() {
           type="button"
           className="icon-btn"
           aria-label="New scene"
+          title="New scene"
           onClick={() => {
             resetDraft();
             drawerDialogRef.current?.close();
@@ -700,12 +915,16 @@ export function App() {
                 <span className="scene-item-name">{item.title}</span>
                 <span className="scene-item-meta tabular">
                   <span>
-                    {formatDuration(item.minSeconds)}-{formatDuration(item.maxSeconds)}
+                    {formatDuration(item.minSeconds)}–{formatDuration(item.maxSeconds)}
                   </span>
-                  <span>
-                    {item.takeCount} {item.takeCount === 1 ? "take" : "takes"}
-                  </span>
-                  {item.totalCostUsd > 0 && <span>{formatUsd(item.totalCostUsd)}</span>}
+                  <span aria-hidden="true">·</span>
+                  <span>{pluralTakes(item.takeCount)}</span>
+                  {item.totalCostUsd > 0 && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>{formatUsd(item.totalCostUsd)}</span>
+                    </>
+                  )}
                   {item.status === "generating" && (
                     <span className="status-live">Generating</span>
                   )}
@@ -762,6 +981,15 @@ export function App() {
           </button>
           <button
             type="button"
+            className="icon-btn mobile-only"
+            aria-label="New scene"
+            title="New scene"
+            onClick={resetDraft}
+          >
+            <IconPlus />
+          </button>
+          <button
+            type="button"
             className="icon-btn"
             aria-label="Configure Gemini API key"
             title="Gemini API key"
@@ -769,27 +997,6 @@ export function App() {
           >
             <IconKey />
           </button>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="New scene"
-            title="New scene"
-            onClick={resetDraft}
-          >
-            <IconPlus />
-          </button>
-          {activeScene && (
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Delete scene"
-              title="Delete scene"
-              disabled={isGenerating}
-              onClick={() => deleteDialogRef.current?.showModal()}
-            >
-              <IconTrash />
-            </button>
-          )}
           {auth.authRequired && (
             <button
               type="button"
@@ -811,7 +1018,7 @@ export function App() {
         </span>
         <span className="tabular">
           {activeScene
-            ? `${activeScene.takes.length} takes · Real ${formatUsd(activeScene.totalCostUsd)}`
+            ? `${pluralTakes(activeScene.takes.length)} · Real ${formatUsd(activeScene.totalCostUsd)}`
             : `Est. max ${formatUsd(maxEstimate.combinedMaxUsd)}`}
         </span>
       </div>
@@ -828,7 +1035,19 @@ export function App() {
             </h2>
 
             <div className="field">
-              <label htmlFor="scene-title">Title</label>
+              <div className="field-row-header">
+                <label htmlFor="scene-title">Title</label>
+                {activeScene && (
+                  <button
+                    type="button"
+                    className="btn-quiet btn-quiet-danger"
+                    disabled={isGenerating}
+                    onClick={() => deleteDialogRef.current?.showModal()}
+                  >
+                    Delete Scene
+                  </button>
+                )}
+              </div>
               <input
                 id="scene-title"
                 name="title"
@@ -858,7 +1077,7 @@ export function App() {
                 <div className="range-header">
                   <span className="field-legend">Dynamic Length Bounds</span>
                   <span className="range-value tabular">
-                    {formatDuration(minSeconds)} - {formatDuration(maxSeconds)}
+                    {formatDuration(minSeconds)} – {formatDuration(maxSeconds)}
                   </span>
                 </div>
                 <div className="bounds-grid">
@@ -905,6 +1124,7 @@ export function App() {
                       type="radio"
                       name="vocalMode"
                       value="instrumental"
+                      className="visually-hidden"
                       checked={vocalMode === "instrumental"}
                       onChange={() => setVocalMode("instrumental")}
                     />
@@ -915,6 +1135,7 @@ export function App() {
                       type="radio"
                       name="vocalMode"
                       value="vocal"
+                      className="visually-hidden"
                       checked={vocalMode === "vocal"}
                       onChange={() => setVocalMode("vocal")}
                     />
@@ -940,7 +1161,7 @@ export function App() {
             <div className="cost-preview-bar tabular">
               <span>
                 Est. max ({formatDuration(maxSeconds)}):{" "}
-                <strong>Preview &le; {formatUsd(maxEstimate.previewMaxUsd)}</strong> ·{" "}
+                <strong>Preview ≤ {formatUsd(maxEstimate.previewMaxUsd)}</strong> ·{" "}
                 <strong>Theme {formatUsd(maxEstimate.musicMaxUsd)}</strong>
               </span>
               {activeScene && activeScene.totalCostUsd > 0 && (
@@ -960,7 +1181,7 @@ export function App() {
               >
                 {analyzing
                   ? "Analyzing..."
-                  : `Preview Direction (<= ${formatUsd(maxEstimate.previewMaxUsd)})`}
+                  : `Preview Direction (≤ ${formatUsd(maxEstimate.previewMaxUsd)})`}
               </button>
               <button
                 type="submit"
@@ -984,7 +1205,7 @@ export function App() {
                   </h2>
                   <button
                     type="button"
-                    className="btn"
+                    className="btn-quiet"
                     onClick={() => setMusicalBrief(null)}
                   >
                     Clear Brief
@@ -1071,13 +1292,11 @@ export function App() {
             {selectedTake && activeScene && (
               <button
                 type="button"
-                className="icon-btn"
-                aria-label={`Delete take v${selectedTake.version}`}
-                title={`Delete take v${selectedTake.version}`}
+                className="btn-quiet btn-quiet-danger tabular"
                 disabled={isGenerating}
                 onClick={() => void handleDeleteTake(selectedTake)}
               >
-                <IconTrash />
+                Delete v{selectedTake.version}
               </button>
             )}
           </div>
@@ -1118,38 +1337,20 @@ export function App() {
               {selectedTake && (
                 <>
                   <div className="player-block">
-                    <div className="player-controls">
-                      <audio
-                        key={selectedTake.id}
-                        className="audio-el"
-                        controls
-                        preload="metadata"
-                        src={api.audioUrl(activeScene.id, selectedTake.id)}
-                        onLoadedMetadata={(e) => {
-                          const dur = e.currentTarget.duration;
-                          if (Number.isFinite(dur) && dur > 0) {
-                            setActualAudioSeconds(dur);
-                          }
-                        }}
-                      />
-                      <a
-                        className="icon-btn"
-                        href={api.audioUrl(activeScene.id, selectedTake.id, true)}
-                        download
-                        aria-label={`Download take v${selectedTake.version} MP3`}
-                        title="Download MP3"
-                      >
-                        <IconDownload />
-                      </a>
-                    </div>
+                    <BroadsheetPlayer
+                      key={selectedTake.id}
+                      src={api.audioUrl(activeScene.id, selectedTake.id)}
+                      downloadUrl={api.audioUrl(activeScene.id, selectedTake.id, true)}
+                      version={selectedTake.version}
+                      onDuration={(dur) => setActualAudioSeconds(dur)}
+                    />
                     <div className="meta-line tabular">
                       <span>
                         v{selectedTake.version}
                         {actualAudioSeconds !== null
                           ? ` · ${formatDuration(actualAudioSeconds)}`
                           : ""}{" "}
-                        · Est. {formatUsd(selectedTake.estimatedCostUsd)} · Real{" "}
-                        {formatUsd(selectedTake.costUsd)} ·{" "}
+                        · {formatUsd(selectedTake.costUsd)} ·{" "}
                         {(selectedTake.byteSize / 1024 / 1024).toFixed(2)} MB
                       </span>
                       <span>{new Date(selectedTake.createdAt).toLocaleString()}</span>
@@ -1184,7 +1385,7 @@ export function App() {
                   {selectedTake.songPlan && (
                     <div className="field">
                       <span className="field-legend">Song Plan</span>
-                      <pre className="song-plan">{selectedTake.songPlan}</pre>
+                      <SongPlanView plan={selectedTake.songPlan} />
                     </div>
                   )}
                 </>
@@ -1371,7 +1572,7 @@ export function App() {
           )}
 
           <p className="cost-footnote tabular">
-            Rates: lyria-4 $0.10 flat/song (45s-5:00) · gemini-helium $1.50/1M input ($0.075/1M
+            Rates: lyria-4 $0.10 flat/song (45s–5:00) · gemini-helium $1.50/1M input ($0.075/1M
             cached), $7.50/1M output+thought. Deleted scenes remain in the ledger.
           </p>
         </div>

@@ -14,4 +14,6 @@ RUN npm run build && npm prune --omit=dev
 ENV NODE_ENV=production
 EXPOSE 3000
 
-CMD ["npm", "start"]
+# Run node directly as PID 1 so SIGTERM is handled gracefully with exit code 0
+# instead of npm exiting non-zero and triggering Railway crash alerts.
+CMD ["node", "dist/server/index.js"]

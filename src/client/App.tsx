@@ -83,6 +83,31 @@ function IconKey() {
   );
 }
 
+function IconSun() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <circle cx="10" cy="10" r="3.5" stroke="currentColor" strokeWidth="1.6" />
+      <path
+        d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4"
+        stroke="currentColor"
+        strokeWidth="1.6"
+      />
+    </svg>
+  );
+}
+
+function IconMoon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M15.8 12.6A6.5 6.5 0 0 1 7.4 4.2a6.5 6.5 0 1 0 8.4 8.4Z"
+        stroke="currentColor"
+        strokeWidth="1.6"
+      />
+    </svg>
+  );
+}
+
 function IconPlay() {
   return (
     <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -408,7 +433,17 @@ function AuthGate({ onAuthenticated }: { onAuthenticated: () => void }) {
   );
 }
 
+type ThemeMode = "dark" | "light";
+
+function getInitialTheme(): ThemeMode {
+  if (typeof document !== "undefined" && document.documentElement.dataset.theme === "light") {
+    return "light";
+  }
+  return "dark";
+}
+
 export function App() {
+  const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [scenes, setScenes] = useState<SceneSummary[]>([]);
   const [activeScene, setActiveScene] = useState<Scene | null>(null);
@@ -591,6 +626,19 @@ export function App() {
       for (const cleanup of cleanups) cleanup();
     };
   }, [auth?.authenticated]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next: ThemeMode = prev === "dark" ? "light" : "dark";
+      document.documentElement.dataset.theme = next;
+      try {
+        localStorage.setItem("resonare-theme", next);
+      } catch {
+        // Ignore storage restrictions
+      }
+      return next;
+    });
+  }, []);
 
   const openCostLedger = async () => {
     await refreshCosts();
@@ -987,6 +1035,15 @@ export function App() {
             onClick={resetDraft}
           >
             <IconPlus />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+            title={theme === "dark" ? "Light theme" : "Dark theme"}
+            onClick={toggleTheme}
+          >
+            {theme === "dark" ? <IconSun /> : <IconMoon />}
           </button>
           <button
             type="button"

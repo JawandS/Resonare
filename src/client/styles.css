@@ -265,6 +265,12 @@ select {
   cursor: not-allowed;
 }
 
+.icon-btn-danger:hover:not(:disabled) {
+  color: var(--rs-danger);
+  border-color: var(--rs-danger);
+  background: transparent;
+}
+
 /* Status bar (fixed height to avoid layout shift) */
 .status-strip {
   display: flex;

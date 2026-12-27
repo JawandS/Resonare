@@ -46,6 +46,18 @@ function IconPlus() {
   );
 }
 
+function IconTrash() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M4 6h12M8 6V4h4v2M6 6l1 10h6l1-10"
+        stroke="currentColor"
+        strokeWidth="1.6"
+      />
+    </svg>
+  );
+}
+
 function IconDownload() {
   return (
     <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
@@ -1219,11 +1231,13 @@ export function App() {
                 {activeScene && (
                   <button
                     type="button"
-                    className="btn-quiet btn-quiet-danger"
+                    className="icon-btn icon-btn-danger"
+                    aria-label="Delete scene"
+                    title="Delete scene"
                     disabled={isGenerating}
                     onClick={() => deleteDialogRef.current?.showModal()}
                   >
-                    Delete Scene
+                    <IconTrash />
                   </button>
                 )}
               </div>
@@ -1526,11 +1540,13 @@ export function App() {
                     </a>
                     <button
                       type="button"
-                      className="btn-quiet btn-quiet-danger"
+                      className="icon-btn icon-btn-danger"
+                      aria-label="Delete artwork"
+                      title="Delete artwork"
                       disabled={generatingImage}
                       onClick={() => void handleDeleteImage()}
                     >
-                      Remove
+                      <IconTrash />
                     </button>
                   </>
                 )}
@@ -1559,11 +1575,13 @@ export function App() {
             {selectedTake && activeScene && (
               <button
                 type="button"
-                className="btn-quiet btn-quiet-danger tabular"
+                className="icon-btn icon-btn-danger"
+                aria-label={`Delete take v${selectedTake.version}`}
+                title={`Delete take v${selectedTake.version}`}
                 disabled={isGenerating}
                 onClick={() => void handleDeleteTake(selectedTake)}
               >
-                Delete v{selectedTake.version}
+                <IconTrash />
               </button>
             )}
           </div>

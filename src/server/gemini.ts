@@ -478,10 +478,9 @@ export class LiveGeminiProvider implements GeminiProvider {
 
   async generateImage(params: GenerateImageParams): Promise<GeneratedImageResult> {
     try {
-      const interaction = (await this.textClient.interactions.create({
+      const interaction = (await this.musicClient.interactions.create({
         model: IMAGE_MODEL,
         input: params.prompt,
-        response_modalities: ["text", "image"],
         response_format: {
           type: "image",
           aspect_ratio: "16:9",

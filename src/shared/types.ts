@@ -47,6 +47,7 @@ export interface Scene {
   direction: string;
   minSeconds: number;
   maxSeconds: number;
+  readingWpm: number;
   vocalMode: VocalMode;
   musicalBrief: MusicalBrief | null;
   status: SceneStatus;
@@ -64,6 +65,7 @@ export interface SceneSummary {
   title: string;
   minSeconds: number;
   maxSeconds: number;
+  readingWpm: number;
   vocalMode: VocalMode;
   status: SceneStatus;
   takeCount: number;
@@ -143,8 +145,84 @@ export interface ApiKeyStatus {
 
 export const MIN_TARGET_SECONDS = 45;
 export const MAX_TARGET_SECONDS = 300;
-export const DEFAULT_MIN_SECONDS = 60;
+export const DEFAULT_MIN_SECONDS = 45;
 export const DEFAULT_MAX_SECONDS = 240;
+export const MIN_READING_WPM = 120;
+export const MAX_READING_WPM = 450;
+export const DEFAULT_READING_WPM = 250; // Average high school silent reading speed
+
+export function normalizeReadingWpm(value?: number): number {
+  if (typeof value !== "number" || Number.isNaN(value)) {
+    return DEFAULT_READING_WPM;
+  }
+  return Math.min(MAX_READING_WPM, Math.max(MIN_READING_WPM, Math.round(value)));
+}
+
+export function countWords(text: string): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  return trimmed.split(/\s+/).length;
+}
+
+export interface ReadingAlignment {
+  wordCount: number;
+  readingWpm: number;
+  rawReadingSeconds: number;
+  targetSeconds: number;
+  clampedTo: "min" | "max" | null;
+}
+
+export function computeReadingAlignment(params: {
+  sceneText: string;
+  readingWpm?: number;
+  minSeconds?: number;
+  maxSeconds?: number;
+}): ReadingAlignment {
+  const wordCount = countWords(params.sceneText);
+  const readingWpm = normalizeReadingWpm(params.readingWpm);
+  const { minSeconds, maxSeconds } = normalizeLengthBounds(
+    params.minSeconds,
+    params.maxSeconds,
+  );
+  const rawReadingSeconds =
+    wordCount > 0 ? Math.max(1, Math.round((wordCount / readingWpm) * 60)) : minSeconds;
+
+  if (wordCount === 0) {
+    return {
+      wordCount: 0,
+      readingWpm,
+      rawReadingSeconds: 0,
+      targetSeconds: Math.min(maxSeconds, Math.max(minSeconds, Math.round((minSeconds + maxSeconds) / 2))),
+      clampedTo: null,
+    };
+  }
+
+  if (rawReadingSeconds < minSeconds) {
+    return {
+      wordCount,
+      readingWpm,
+      rawReadingSeconds,
+      targetSeconds: minSeconds,
+      clampedTo: "min",
+    };
+  }
+  if (rawReadingSeconds > maxSeconds) {
+    return {
+      wordCount,
+      readingWpm,
+      rawReadingSeconds,
+      targetSeconds: maxSeconds,
+      clampedTo: "max",
+    };
+  }
+  return {
+    wordCount,
+    readingWpm,
+    rawReadingSeconds,
+    targetSeconds: rawReadingSeconds,
+    clampedTo: null,
+  };
+}
 
 export const PRICING_SCHEDULE: PricingSchedule = {
   heliumInputPerMillionUsd: 1.5,

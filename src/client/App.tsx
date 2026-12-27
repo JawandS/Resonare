@@ -10,8 +10,12 @@ import {
 import {
   DEFAULT_MAX_SECONDS,
   DEFAULT_MIN_SECONDS,
+  DEFAULT_READING_WPM,
+  MAX_READING_WPM,
   MAX_TARGET_SECONDS,
+  MIN_READING_WPM,
   MIN_TARGET_SECONDS,
+  computeReadingAlignment,
   estimateMaxBoundCosts,
   formatDuration,
   formatUsd,
@@ -457,6 +461,7 @@ export function App() {
   const [direction, setDirection] = useState("");
   const [minSeconds, setMinSeconds] = useState(DEFAULT_MIN_SECONDS);
   const [maxSeconds, setMaxSeconds] = useState(DEFAULT_MAX_SECONDS);
+  const [readingWpm, setReadingWpm] = useState(DEFAULT_READING_WPM);
   const [vocalMode, setVocalMode] = useState<VocalMode>("instrumental");
   const [musicalBrief, setMusicalBrief] = useState<MusicalBrief | null>(null);
   const [selectedTakeId, setSelectedTakeId] = useState<string | null>(null);
@@ -482,6 +487,17 @@ export function App() {
     [sceneText, maxSeconds],
   );
 
+  const readingAlignment = useMemo(
+    () =>
+      computeReadingAlignment({
+        sceneText,
+        readingWpm,
+        minSeconds,
+        maxSeconds,
+      }),
+    [sceneText, readingWpm, minSeconds, maxSeconds],
+  );
+
   const hydrateScene = useCallback((scene: Scene) => {
     setActiveScene(scene);
     setTitle(scene.title);
@@ -489,6 +505,7 @@ export function App() {
     setDirection(scene.direction);
     setMinSeconds(scene.minSeconds);
     setMaxSeconds(scene.maxSeconds);
+    setReadingWpm(scene.readingWpm);
     setVocalMode(scene.vocalMode);
     setMusicalBrief(scene.musicalBrief);
     setSelectedTakeId(scene.activeTakeId ?? scene.takes.at(-1)?.id ?? null);
@@ -502,6 +519,7 @@ export function App() {
     setDirection("");
     setMinSeconds(DEFAULT_MIN_SECONDS);
     setMaxSeconds(DEFAULT_MAX_SECONDS);
+    setReadingWpm(DEFAULT_READING_WPM);
     setVocalMode("instrumental");
     setMusicalBrief(null);
     setSelectedTakeId(null);
@@ -714,6 +732,7 @@ export function App() {
         direction,
         minSeconds,
         maxSeconds,
+        readingWpm,
         vocalMode,
         musicalBrief,
       });
@@ -727,6 +746,7 @@ export function App() {
       direction,
       minSeconds,
       maxSeconds,
+      readingWpm,
       vocalMode,
       musicalBrief,
     });
@@ -752,6 +772,7 @@ export function App() {
         direction,
         minSeconds,
         maxSeconds,
+        readingWpm,
         vocalMode,
       });
       hydrateScene(res.scene);
@@ -792,13 +813,14 @@ export function App() {
         direction,
         minSeconds,
         maxSeconds,
+        readingWpm,
         vocalMode,
         musicalBrief,
       });
       setActiveScene(res.scene);
       void refreshLibrary();
       setNotice(
-        `Composing (${formatDuration(minSeconds)}–${formatDuration(maxSeconds)}, est. ${formatUsd(maxEstimate.musicMaxUsd)})...`,
+        `Composing (~${formatDuration(readingAlignment.targetSeconds)} at ${readingWpm} WPM, est. ${formatUsd(maxEstimate.musicMaxUsd)})...`,
       );
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -1132,9 +1154,13 @@ export function App() {
             <div className="controls-grid">
               <div className="field">
                 <div className="range-header">
-                  <span className="field-legend">Dynamic Length Bounds</span>
+                  <span className="field-legend">Dynamic Length</span>
                   <span className="range-value tabular">
-                    {formatDuration(minSeconds)} – {formatDuration(maxSeconds)}
+                    {readingAlignment.wordCount > 0
+                      ? readingAlignment.clampedTo
+                        ? `${readingAlignment.wordCount}w · ~${formatDuration(readingAlignment.rawReadingSeconds)} → ${formatDuration(readingAlignment.targetSeconds)}`
+                        : `${readingAlignment.wordCount}w · ${formatDuration(readingAlignment.targetSeconds)} target`
+                      : `${formatDuration(minSeconds)} – ${formatDuration(maxSeconds)}`}
                   </span>
                 </div>
                 <div className="bounds-grid">
@@ -1168,6 +1194,22 @@ export function App() {
                       step={15}
                       value={maxSeconds}
                       onChange={(e) => handleMaxChange(Number(e.target.value))}
+                    />
+                  </div>
+                  <div className="bound-field bound-field-wide">
+                    <label htmlFor="reading-wpm" className="bound-label tabular">
+                      <span>Reading Speed</span>
+                      <span>{readingWpm} WPM</span>
+                    </label>
+                    <input
+                      id="reading-wpm"
+                      name="readingWpm"
+                      type="range"
+                      min={MIN_READING_WPM}
+                      max={MAX_READING_WPM}
+                      step={10}
+                      value={readingWpm}
+                      onChange={(e) => setReadingWpm(Number(e.target.value))}
                     />
                   </div>
                 </div>

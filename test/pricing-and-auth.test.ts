@@ -9,12 +9,14 @@ import {
   calculateLyriaCostUsd,
   estimateMaxBoundCosts,
 } from "../src/server/pricing.ts";
-import { normalizeLengthBounds, type Scene } from "../src/shared/types.ts";
+import {
+  DEFAULT_READING_WPM,
+  computeReadingAlignment,
+  normalizeLengthBounds,
+  type Scene,
+} from "../src/shared/types.ts";
 
 test("pricing: calculates gemini-helium token costs and max-bound estimates", () => {
-  // 1,000,000 input tokens of which 400,000 are cached -> 600k * $1.50 + 400k * $0.075 = $0.90 + $0.03 = $0.93
-  // 200,000 output + 100,000 thought -> 300k * $7.50 = $2.25
-  // Total = $3.18
   const cost = calculateHeliumCostUsd({
     inputTokens: 1_000_000,
     cachedTokens: 400_000,
@@ -82,14 +84,44 @@ test("config: resolves /data and default passphrase when RAILWAY_ENVIRONMENT_ID 
   }
 });
 
-test("gemini prompt builder: uses dynamic min/max bounds and edited brief", () => {
+test("gemini prompt builder: aligns duration to WPM reading speed inside min/max bounds", () => {
+  const words500 = Array.from({ length: 500 }, () => "harbor").join(" ");
+  const midAlign = computeReadingAlignment({
+    sceneText: words500,
+    readingWpm: DEFAULT_READING_WPM,
+    minSeconds: 60,
+    maxSeconds: 240,
+  });
+  assert.equal(midAlign.wordCount, 500);
+  assert.equal(midAlign.rawReadingSeconds, 120);
+  assert.equal(midAlign.targetSeconds, 120);
+  assert.equal(midAlign.clampedTo, null);
+
+  const fastAlign = computeReadingAlignment({
+    sceneText: words500,
+    readingWpm: 400,
+    minSeconds: 45,
+    maxSeconds: 240,
+  });
+  assert.equal(fastAlign.targetSeconds, 75);
+
+  const shortAlign = computeReadingAlignment({
+    sceneText: "Fog curled over the harbor piers.",
+    readingWpm: 250,
+    minSeconds: 60,
+    maxSeconds: 180,
+  });
+  assert.equal(shortAlign.targetSeconds, 60);
+  assert.equal(shortAlign.clampedTo, "min");
+
   const baseScene: Scene = {
     id: "scn_1",
     title: "Lantern Crossing",
-    sceneText: "Fog curled over the harbor piers as the bells rang midnight.",
+    sceneText: words500,
     direction: "Sparse solo cello",
     minSeconds: 60,
     maxSeconds: 180,
+    readingWpm: 250,
     vocalMode: "instrumental",
     musicalBrief: null,
     status: "idle",
@@ -103,9 +135,11 @@ test("gemini prompt builder: uses dynamic min/max bounds and edited brief", () =
   };
 
   const directPrompt = buildInitialMusicPrompt(baseScene);
-  assert.match(directPrompt, /between 60s \(1:00\) and 180s \(3:00\)/);
+  assert.match(
+    directPrompt,
+    /approximately 120 seconds \(2:00\), aligned to reading 500 words at 250 WPM/,
+  );
   assert.match(directPrompt, /Strictly instrumental/);
-  assert.match(directPrompt, /Fog curled over the harbor piers/);
 
   const briefPrompt = buildInitialMusicPrompt({
     ...baseScene,
@@ -121,7 +155,7 @@ test("gemini prompt builder: uses dynamic min/max bounds and edited brief", () =
     },
   });
   assert.match(briefPrompt, /Include expressive vocals/);
-  assert.match(briefPrompt, /aiming around 135s \(2:15\)/);
+  assert.match(briefPrompt, /approximately 135 seconds \(2:15\)/);
   assert.match(briefPrompt, /Haunting nocturnal resolve/);
   assert.match(briefPrompt, /0:00-0:45: Solo drone/);
 });

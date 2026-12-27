@@ -5,7 +5,9 @@ import { DatabaseSync } from "node:sqlite";
 import {
   DEFAULT_MAX_SECONDS,
   DEFAULT_MIN_SECONDS,
+  DEFAULT_READING_WPM,
   normalizeLengthBounds,
+  normalizeReadingWpm,
   type CostEvent,
   type CostOperation,
   type CostSummary,
@@ -28,6 +30,7 @@ interface SceneRow {
   direction: string;
   min_seconds: number;
   max_seconds: number;
+  reading_wpm: number;
   vocal_mode: string;
   musical_brief_json: string | null;
   status: string;
@@ -42,6 +45,7 @@ interface SceneSummaryRow {
   title: string;
   min_seconds: number;
   max_seconds: number;
+  reading_wpm: number;
   vocal_mode: string;
   status: string;
   active_take_id: string | null;
@@ -91,6 +95,7 @@ export interface CreateSceneInput {
   direction?: string;
   minSeconds?: number;
   maxSeconds?: number;
+  readingWpm?: number;
   vocalMode?: VocalMode;
   musicalBrief?: MusicalBrief | null;
 }
@@ -101,6 +106,7 @@ export interface UpdateSceneInput {
   direction?: string;
   minSeconds?: number;
   maxSeconds?: number;
+  readingWpm?: number;
   vocalMode?: VocalMode;
   musicalBrief?: MusicalBrief | null;
   activeTakeId?: string | null;
@@ -223,6 +229,7 @@ export class ResonareStore {
         direction TEXT NOT NULL DEFAULT '',
         min_seconds INTEGER NOT NULL DEFAULT ${DEFAULT_MIN_SECONDS},
         max_seconds INTEGER NOT NULL DEFAULT ${DEFAULT_MAX_SECONDS},
+        reading_wpm INTEGER NOT NULL DEFAULT ${DEFAULT_READING_WPM},
         vocal_mode TEXT NOT NULL DEFAULT 'instrumental',
         musical_brief_json TEXT,
         status TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('idle', 'generating', 'failed')),
@@ -305,6 +312,9 @@ export class ResonareStore {
         `);
       }
     }
+    if (!this.hasColumn("scenes", "reading_wpm")) {
+      this.db.exec(`ALTER TABLE scenes ADD COLUMN reading_wpm INTEGER NOT NULL DEFAULT ${DEFAULT_READING_WPM}`);
+    }
     if (!this.hasColumn("takes", "cost_usd")) {
       this.db.exec(`ALTER TABLE takes ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0`);
     }
@@ -336,7 +346,7 @@ export class ResonareStore {
 
   listScenes(): SceneSummary[] {
     const stmt = this.db.prepare(`
-      SELECT s.id, s.title, s.min_seconds, s.max_seconds, s.vocal_mode, s.status, s.active_take_id, s.updated_at,
+      SELECT s.id, s.title, s.min_seconds, s.max_seconds, s.reading_wpm, s.vocal_mode, s.status, s.active_take_id, s.updated_at,
              (SELECT COUNT(*) FROM takes t WHERE t.scene_id = s.id) AS take_count,
              (SELECT COALESCE(SUM(ce.estimated_cost_usd), 0) FROM cost_events ce WHERE ce.scene_id = s.id) AS total_estimated_cost_usd,
              (SELECT COALESCE(SUM(ce.cost_usd), 0) FROM cost_events ce WHERE ce.scene_id = s.id) AS total_cost_usd
@@ -349,6 +359,7 @@ export class ResonareStore {
       title: row.title,
       minSeconds: row.min_seconds,
       maxSeconds: row.max_seconds,
+      readingWpm: normalizeReadingWpm(row.reading_wpm),
       vocalMode: normalizeVocalMode(row.vocal_mode),
       status: row.status as SceneStatus,
       takeCount: Number(row.take_count),
@@ -385,6 +396,7 @@ export class ResonareStore {
       direction: sceneRow.direction,
       minSeconds: sceneRow.min_seconds,
       maxSeconds: sceneRow.max_seconds,
+      readingWpm: normalizeReadingWpm(sceneRow.reading_wpm),
       vocalMode: normalizeVocalMode(sceneRow.vocal_mode),
       musicalBrief: parseMusicalBrief(sceneRow.musical_brief_json),
       status: sceneRow.status as SceneStatus,
@@ -404,15 +416,16 @@ export class ResonareStore {
     const title = deriveTitle(input.sceneText, input.title);
     const direction = (input.direction ?? "").trim();
     const { minSeconds, maxSeconds } = normalizeLengthBounds(input.minSeconds, input.maxSeconds);
+    const readingWpm = normalizeReadingWpm(input.readingWpm);
     const vocalMode = normalizeVocalMode(input.vocalMode);
     const briefJson = input.musicalBrief ? JSON.stringify(input.musicalBrief) : null;
 
     this.db
       .prepare(`
         INSERT INTO scenes (
-          id, title, scene_text, direction, min_seconds, max_seconds, vocal_mode,
+          id, title, scene_text, direction, min_seconds, max_seconds, reading_wpm, vocal_mode,
           musical_brief_json, status, last_error, active_take_id, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'idle', NULL, NULL, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'idle', NULL, NULL, ?, ?)
       `)
       .run(
         id,
@@ -421,6 +434,7 @@ export class ResonareStore {
         direction,
         minSeconds,
         maxSeconds,
+        readingWpm,
         vocalMode,
         briefJson,
         now,
@@ -445,6 +459,8 @@ export class ResonareStore {
       patch.minSeconds !== undefined ? patch.minSeconds : existing.minSeconds,
       patch.maxSeconds !== undefined ? patch.maxSeconds : existing.maxSeconds,
     );
+    const readingWpm =
+      patch.readingWpm !== undefined ? normalizeReadingWpm(patch.readingWpm) : existing.readingWpm;
     const vocalMode =
       patch.vocalMode !== undefined ? normalizeVocalMode(patch.vocalMode) : existing.vocalMode;
     const briefJson =
@@ -466,6 +482,7 @@ export class ResonareStore {
             direction = ?,
             min_seconds = ?,
             max_seconds = ?,
+            reading_wpm = ?,
             vocal_mode = ?,
             musical_brief_json = ?,
             active_take_id = ?,
@@ -478,6 +495,7 @@ export class ResonareStore {
         direction,
         minSeconds,
         maxSeconds,
+        readingWpm,
         vocalMode,
         briefJson,
         activeTakeId,

@@ -1,5 +1,6 @@
 import { GoogleGenAI } from "@google/genai";
 import {
+  computeReadingAlignment,
   formatDuration,
   type MusicalBrief,
   type Scene,
@@ -17,6 +18,7 @@ export interface AnalyzeSceneParams {
   direction?: string;
   minSeconds: number;
   maxSeconds: number;
+  readingWpm: number;
   vocalMode: VocalMode;
 }
 
@@ -106,6 +108,12 @@ const MUSICAL_BRIEF_SCHEMA = {
 function buildAnalysisPrompt(params: AnalyzeSceneParams): string {
   const minLabel = formatDuration(params.minSeconds);
   const maxLabel = formatDuration(params.maxSeconds);
+  const alignment = computeReadingAlignment({
+    sceneText: params.sceneText,
+    readingWpm: params.readingWpm,
+    minSeconds: params.minSeconds,
+    maxSeconds: params.maxSeconds,
+  });
   const vocalLabel =
     params.vocalMode === "vocal"
       ? "Vocal track (include appropriate vocal style and lyrical motifs inspired by the scene)"
@@ -117,10 +125,11 @@ function buildAnalysisPrompt(params: AnalyzeSceneParams): string {
   return [
     "You are a film and literary score music supervisor.",
     "Analyze the complete book scene or chapter below and produce a concise, concrete musical brief for generating custom theme music.",
-    `Dynamic length bounds: choose an organic recommendedSeconds between ${params.minSeconds}s (${minLabel}) and ${params.maxSeconds}s (${maxLabel}) based on the scene's emotional scope and pacing.`,
+    `Reading-speed alignment: the text has ${alignment.wordCount} words (~${formatDuration(alignment.rawReadingSeconds)} silent reading at ${alignment.readingWpm} WPM).`,
+    `Dynamic length bounds: ${params.minSeconds}s (${minLabel}) to ${params.maxSeconds}s (${maxLabel}). Target recommendedSeconds closely around ${alignment.targetSeconds}s (${formatDuration(alignment.targetSeconds)}) so the music paces with the reader.`,
     `Vocal setting: ${vocalLabel}.`,
     directionLine,
-    "Ensure narrativeArc timestamps span from 0:00 up to recommendedSeconds, and keep every field tight, specific, and immediately editable.",
+    "Map narrativeArc timestamps proportionally to the reader's progress through the prose from 0:00 up to recommendedSeconds, and keep every field tight, specific, and immediately editable.",
     "",
     "<scene>",
     params.sceneText,
@@ -131,26 +140,27 @@ function buildAnalysisPrompt(params: AnalyzeSceneParams): string {
 export function buildInitialMusicPrompt(scene: Scene): string {
   const minLabel = formatDuration(scene.minSeconds);
   const maxLabel = formatDuration(scene.maxSeconds);
+  const alignment = computeReadingAlignment({
+    sceneText: scene.sceneText,
+    readingWpm: scene.readingWpm,
+    minSeconds: scene.minSeconds,
+    maxSeconds: scene.maxSeconds,
+  });
   const vocalDirective =
     scene.vocalMode === "vocal"
       ? "Include expressive vocals and lyrics drawn from the scene's themes."
       : "Strictly instrumental only: no vocals, no lyrics, no singing, no spoken word.";
 
   const rec = scene.musicalBrief?.recommendedSeconds;
-  const clampedRec =
+  const targetSec =
     typeof rec === "number" && Number.isFinite(rec)
       ? Math.min(scene.maxSeconds, Math.max(scene.minSeconds, Math.round(rec)))
-      : null;
+      : alignment.targetSeconds;
 
-  const lengthDirective =
-    scene.minSeconds === scene.maxSeconds
-      ? `Target duration: approximately ${scene.maxSeconds} seconds (${maxLabel}).`
-      : clampedRec
-        ? `Dynamic length bounds: between ${scene.minSeconds}s (${minLabel}) and ${scene.maxSeconds}s (${maxLabel}), aiming around ${clampedRec}s (${formatDuration(clampedRec)}) to fit the scene's natural arc.`
-        : `Dynamic length bounds: compose a naturally paced track between ${scene.minSeconds}s (${minLabel}) and ${scene.maxSeconds}s (${maxLabel}) that fits the scene's emotional arc without rushing or padding.`;
+  const lengthDirective = `Target duration: approximately ${targetSec} seconds (${formatDuration(targetSec)}), aligned to reading ${alignment.wordCount} words at ${alignment.readingWpm} WPM within bounds ${scene.minSeconds}s (${minLabel}) to ${scene.maxSeconds}s (${maxLabel}).`;
 
   const lines: string[] = [
-    "Compose a custom theme track inspired by the book scene below.",
+    "Compose a custom theme track inspired by the book scene below, paced so musical transitions align with reading through the passage.",
     lengthDirective,
     vocalDirective,
   ];
@@ -309,10 +319,16 @@ export class LiveGeminiProvider implements GeminiProvider {
         throw new Error("Empty structured response from gemini-helium.");
       }
       const parsed = JSON.parse(text) as Partial<MusicalBrief>;
+      const fallbackAlignment = computeReadingAlignment({
+        sceneText: params.sceneText,
+        readingWpm: params.readingWpm,
+        minSeconds: params.minSeconds,
+        maxSeconds: params.maxSeconds,
+      });
       const rawRec = Number(parsed.recommendedSeconds);
       const recommendedSeconds = Number.isFinite(rawRec)
         ? Math.min(params.maxSeconds, Math.max(params.minSeconds, Math.round(rawRec)))
-        : Math.round((params.minSeconds + params.maxSeconds) / 2);
+        : fallbackAlignment.targetSeconds;
 
       const brief: MusicalBrief = {
         title: String(parsed.title ?? "Untitled Theme").trim(),

@@ -300,6 +300,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       direction?: string;
       minSeconds?: number;
       maxSeconds?: number;
+      readingWpm?: number;
       targetSeconds?: number;
       vocalMode?: VocalMode;
       musicalBrief?: MusicalBrief | null;
@@ -329,6 +330,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       direction: typeof body.direction === "string" ? body.direction : "",
       minSeconds,
       maxSeconds,
+      readingWpm: typeof body.readingWpm === "number" ? body.readingWpm : undefined,
       vocalMode: body.vocalMode,
       musicalBrief: body.musicalBrief ?? null,
     });
@@ -352,6 +354,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       direction?: string;
       minSeconds?: number;
       maxSeconds?: number;
+      readingWpm?: number;
       vocalMode?: VocalMode;
       musicalBrief?: MusicalBrief | null;
       activeTakeId?: string | null;
@@ -367,6 +370,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       direction: body.direction,
       minSeconds: body.minSeconds,
       maxSeconds: body.maxSeconds,
+      readingWpm: body.readingWpm,
       vocalMode: body.vocalMode,
       musicalBrief: body.musicalBrief,
       activeTakeId: body.activeTakeId,
@@ -419,6 +423,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       direction?: string;
       minSeconds?: number;
       maxSeconds?: number;
+      readingWpm?: number;
       vocalMode?: VocalMode;
     };
 
@@ -427,6 +432,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       body.direction !== undefined ||
       body.minSeconds !== undefined ||
       body.maxSeconds !== undefined ||
+      body.readingWpm !== undefined ||
       body.vocalMode !== undefined ||
       body.title !== undefined
     ) {
@@ -448,6 +454,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
         direction: scene.direction,
         minSeconds: scene.minSeconds,
         maxSeconds: scene.maxSeconds,
+        readingWpm: scene.readingWpm,
         vocalMode: scene.vocalMode,
       });
 
@@ -483,6 +490,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       direction?: string;
       minSeconds?: number;
       maxSeconds?: number;
+      readingWpm?: number;
       vocalMode?: VocalMode;
       musicalBrief?: MusicalBrief | null;
     };
@@ -501,6 +509,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       body.direction !== undefined ||
       body.minSeconds !== undefined ||
       body.maxSeconds !== undefined ||
+      body.readingWpm !== undefined ||
       body.vocalMode !== undefined ||
       body.musicalBrief !== undefined
     ) {

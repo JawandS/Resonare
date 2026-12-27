@@ -1160,17 +1160,8 @@ export function App() {
             aria-label={`View cost ledger, real total spend ${totalSpendLabel}`}
             onClick={() => void openCostLedger()}
           >
-            <span>Real Spend</span>
+            <span className="spend-label">Real Spend</span>
             <span className="spend-amount">{totalSpendLabel}</span>
-          </button>
-          <button
-            type="button"
-            className="icon-btn mobile-only"
-            aria-label="New scene"
-            title="New scene"
-            onClick={resetDraft}
-          >
-            <IconPlus />
           </button>
           <button
             type="button"
@@ -1690,9 +1681,12 @@ export function App() {
         {...({ closedby: "any" } as Record<string, string>)}
       >
         <div className="masthead">
-          <span className="brand">
-            Resonare<span className="brand-mark">.</span>
-          </span>
+          <div className="masthead-left">
+            <span className="brand">
+              Resonare<span className="brand-mark">.</span>
+            </span>
+            <span className="app-version tabular">v{__APP_VERSION__}</span>
+          </div>
           <button
             type="button"
             className="icon-btn"

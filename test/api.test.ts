@@ -174,13 +174,29 @@ test("API workflow: analyze, async 202 generate, 409 lock, multi-turn chaining, 
   const genBody = (await genRes.json()) as { scene: { status: string } };
   assert.equal(genBody.scene.status, "generating");
 
-  // Concurrent duplicate rejected with 409
+  // Concurrent duplicate generate rejected with 409, while parallel artwork call succeeds!
   const dupRes = await resonare.app.request(`/api/scenes/${created.id}/generate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({}),
   });
   assert.equal(dupRes.status, 409);
+
+  // Parallel artwork generation while music generation is still in flight
+  const imgGenRes = await resonare.app.request(`/api/scenes/${created.id}/image`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  assert.equal(imgGenRes.status, 200);
+  const { scene: sceneWithImg } = (await imgGenRes.json()) as {
+    scene: { status: string; image: { filename: string; costUsd: number } | null };
+  };
+  assert.equal(sceneWithImg.status, "generating");
+  assert.ok(sceneWithImg.image);
+  assert.equal(sceneWithImg.image.costUsd, 0.0381);
+  const imgDiskPath = path.join(dir, "images", sceneWithImg.image.filename);
+  assert.equal(existsSync(imgDiskPath), true);
 
   // Finish take v1
   gate.resolve();
@@ -296,21 +312,7 @@ test("API workflow: analyze, async 202 generate, 409 lock, multi-turn chaining, 
   assert.equal(dlRes.status, 200);
   assert.match(dlRes.headers.get("content-disposition") ?? "", /attachment; filename="observatory-rain-v1\.mp3"/);
 
-  // 6b. Scene artwork generation, serving, and cost tracking
-  const imgGenRes = await resonare.app.request(`/api/scenes/${created.id}/image`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({}),
-  });
-  assert.equal(imgGenRes.status, 200);
-  const { scene: sceneWithImg } = (await imgGenRes.json()) as {
-    scene: { image: { filename: string; costUsd: number } | null };
-  };
-  assert.ok(sceneWithImg.image);
-  assert.equal(sceneWithImg.image.costUsd, 0.0381);
-  const imgDiskPath = path.join(dir, "images", sceneWithImg.image.filename);
-  assert.equal(existsSync(imgDiskPath), true);
-
+  // 6b. Scene artwork serving (generated in parallel during take v1)
   const imgFetchRes = await resonare.app.request(`/api/scenes/${created.id}/image`);
   assert.equal(imgFetchRes.status, 200);
   assert.equal(imgFetchRes.headers.get("content-type"), "image/png");

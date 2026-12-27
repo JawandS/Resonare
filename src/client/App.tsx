@@ -797,17 +797,16 @@ export function App() {
     }
   };
 
-  const handleGenerateImage = async () => {
-    if (generatingImage || isGenerating) return;
+  const handleGenerateImage = async (existingScene?: Scene) => {
+    if (generatingImage) return;
     setErrorMessage(null);
-    setNotice(null);
     if (!sceneText.trim()) {
       setErrorMessage("Paste a book scene or chapter first.");
       return;
     }
     setGeneratingImage(true);
     try {
-      const saved = await ensureSavedScene();
+      const saved = existingScene ?? (await ensureSavedScene());
       const res = await api.generateImage(saved.id, {
         title: title.trim() || undefined,
         sceneText: sceneText.trim(),
@@ -817,7 +816,17 @@ export function App() {
         readingWpm,
         vocalMode,
       });
-      hydrateScene(res.scene);
+      setActiveScene((prev) =>
+        prev && prev.id === res.scene.id
+          ? {
+              ...prev,
+              image: res.scene.image,
+              totalCostUsd: res.scene.totalCostUsd,
+              totalEstimatedCostUsd: res.scene.totalEstimatedCostUsd,
+              updatedAt: res.scene.updatedAt,
+            }
+          : res.scene,
+      );
       void refreshLibrary();
       void refreshCosts();
       setNotice(
@@ -838,7 +847,9 @@ export function App() {
     if (!activeScene?.image || generatingImage) return;
     try {
       const res = await api.deleteImage(activeScene.id);
-      hydrateScene(res.scene);
+      setActiveScene((prev) =>
+        prev && prev.id === res.scene.id ? { ...prev, image: null } : res.scene,
+      );
       void refreshLibrary();
       setNotice("Artwork removed.");
     } catch (err) {
@@ -846,18 +857,16 @@ export function App() {
     }
   };
 
-  const handleGenerate = async (e: FormEvent) => {
-    e.preventDefault();
+  const startThemeGeneration = async (existingScene?: Scene) => {
     if (submittingJob || isGenerating) return;
     setErrorMessage(null);
-    setNotice(null);
     if (!sceneText.trim()) {
       setErrorMessage("Paste a book scene or chapter first.");
       return;
     }
     setSubmittingJob(true);
     try {
-      const saved = await ensureSavedScene();
+      const saved = existingScene ?? (await ensureSavedScene());
       const res = await api.generateMusic(saved.id, {
         title: title.trim() || undefined,
         sceneText: sceneText.trim(),
@@ -868,7 +877,11 @@ export function App() {
         vocalMode,
         musicalBrief,
       });
-      setActiveScene(res.scene);
+      setActiveScene((prev) =>
+        prev && prev.id === res.scene.id
+          ? { ...res.scene, image: prev.image ?? res.scene.image }
+          : res.scene,
+      );
       void refreshLibrary();
       setNotice(
         `Composing (~${formatDuration(readingAlignment.targetSeconds)} at ${readingWpm} WPM, est. ${formatUsd(maxEstimate.musicMaxUsd)})...`,
@@ -881,6 +894,35 @@ export function App() {
       setErrorMessage(err instanceof Error ? err.message : "Failed to start generation.");
     } finally {
       setSubmittingJob(false);
+    }
+  };
+
+  const handleGenerate = async (e: FormEvent) => {
+    e.preventDefault();
+    setNotice(null);
+    await startThemeGeneration();
+  };
+
+  const handleGenerateBoth = async () => {
+    if ((submittingJob || isGenerating) && generatingImage) return;
+    setErrorMessage(null);
+    setNotice(null);
+    if (!sceneText.trim()) {
+      setErrorMessage("Paste a book scene or chapter first.");
+      return;
+    }
+    try {
+      const saved = await ensureSavedScene();
+      void Promise.allSettled([
+        !isGenerating && !submittingJob ? startThemeGeneration(saved) : Promise.resolve(),
+        !generatingImage ? handleGenerateImage(saved) : Promise.resolve(),
+      ]);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setAuth({ authRequired: true, authenticated: false });
+        return;
+      }
+      setErrorMessage(err instanceof Error ? err.message : "Failed to save scene.");
     }
   };
 
@@ -1058,18 +1100,24 @@ export function App() {
     </>
   );
 
-  const statusText = isGenerating
-    ? "Composing audio with Lyria 4..."
-    : errorMessage ||
-      (activeScene?.status === "failed" ? activeScene.lastError : null) ||
-      notice ||
-      "Ready";
+  const statusText =
+    isGenerating && generatingImage
+      ? "Composing audio and generating artwork..."
+      : isGenerating
+        ? "Composing audio with Lyria 4..."
+        : generatingImage
+          ? "Generating scene artwork..."
+          : errorMessage ||
+            (activeScene?.status === "failed" ? activeScene.lastError : null) ||
+            notice ||
+            "Ready";
 
-  const statusTone = isGenerating
-    ? "status-live"
-    : errorMessage || activeScene?.status === "failed"
-      ? "status-error"
-      : "";
+  const statusTone =
+    isGenerating || generatingImage
+      ? "status-live"
+      : errorMessage || activeScene?.status === "failed"
+        ? "status-error"
+        : "";
 
   const totalSpendLabel = formatUsd(costs?.totalCostUsd ?? 0);
 
@@ -1144,7 +1192,7 @@ export function App() {
 
       <div className="status-strip" role="status" aria-live="polite">
         <span className={`status-label ${statusTone}`}>
-          {isGenerating && <span className="status-dot" aria-hidden="true" />}
+          {(isGenerating || generatingImage) && <span className="status-dot" aria-hidden="true" />}
           {statusText}
         </span>
         <span className="tabular">
@@ -1337,12 +1385,22 @@ export function App() {
               </button>
               <button
                 type="submit"
-                className="btn btn-primary tabular"
+                className="btn tabular"
                 disabled={isGenerating || submittingJob || analyzing}
               >
                 {isGenerating
                   ? "Generating..."
-                  : `Generate Theme (${formatUsd(maxEstimate.musicMaxUsd)})`}
+                  : `Theme (${formatUsd(maxEstimate.musicMaxUsd)})`}
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary tabular"
+                disabled={analyzing || ((isGenerating || submittingJob) && generatingImage)}
+                onClick={() => void handleGenerateBoth()}
+              >
+                {isGenerating || generatingImage
+                  ? "Generating..."
+                  : `Theme + Art (≤ ${formatUsd(maxEstimate.musicMaxUsd + maxEstimate.imageMaxUsd)})`}
               </button>
             </div>
 
@@ -1446,7 +1504,7 @@ export function App() {
                 <button
                   type="button"
                   className="btn-quiet tabular"
-                  disabled={generatingImage || isGenerating || !sceneText.trim()}
+                  disabled={generatingImage || !sceneText.trim()}
                   onClick={() => void handleGenerateImage()}
                 >
                   {generatingImage

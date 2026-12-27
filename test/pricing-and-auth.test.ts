@@ -6,6 +6,7 @@ import { decryptSecret, encryptSecret, maskApiKey } from "../src/server/crypto.t
 import { buildInitialMusicPrompt } from "../src/server/gemini.ts";
 import {
   calculateHeliumCostUsd,
+  calculateImageCostUsd,
   calculateLyriaCostUsd,
   estimateMaxBoundCosts,
 } from "../src/server/pricing.ts";
@@ -26,11 +27,22 @@ test("pricing: calculates gemini-helium token costs and max-bound estimates", ()
   assert.equal(cost, 3.18);
   assert.equal(calculateLyriaCostUsd(), 0.1);
 
+  // 1K image: 2000 in ($0.003) + 200 thought ($0.0015) + 1120 image tokens ($0.0336) = $0.0381
+  const imgCost = calculateImageCostUsd({
+    inputTokens: 2000,
+    cachedTokens: 0,
+    outputTokens: 1120,
+    thoughtTokens: 200,
+    imageOutputTokens: 1120,
+  });
+  assert.equal(imgCost, 0.0381);
+
   const shortEst = estimateMaxBoundCosts({ sceneTextLength: 5000, maxSeconds: 90 });
   const longEst = estimateMaxBoundCosts({ sceneTextLength: 5000, maxSeconds: 300 });
   assert.ok(longEst.previewMaxUsd > shortEst.previewMaxUsd);
   assert.equal(shortEst.musicMaxUsd, 0.1);
   assert.equal(longEst.musicMaxUsd, 0.1);
+  assert.ok(shortEst.imageMaxUsd >= 0.0336);
   assert.deepEqual(normalizeLengthBounds(200, 90), { minSeconds: 90, maxSeconds: 200 });
   assert.deepEqual(normalizeLengthBounds(10, 999), { minSeconds: 45, maxSeconds: 300 });
 });
@@ -127,6 +139,7 @@ test("gemini prompt builder: aligns duration to WPM reading speed inside min/max
     status: "idle",
     lastError: null,
     activeTakeId: null,
+    image: null,
     totalEstimatedCostUsd: 0,
     totalCostUsd: 0,
     createdAt: new Date().toISOString(),

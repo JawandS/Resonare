@@ -1,6 +1,6 @@
 export type VocalMode = "instrumental" | "vocal";
 export type SceneStatus = "idle" | "generating" | "failed";
-export type CostOperation = "analyze" | "generate" | "edit";
+export type CostOperation = "analyze" | "generate" | "edit" | "image";
 
 export interface NarrativeBeat {
   timestamp: string;
@@ -22,6 +22,14 @@ export interface TokenUsage {
   cachedTokens: number;
   outputTokens: number;
   thoughtTokens: number;
+  imageOutputTokens?: number;
+}
+
+export interface SceneImage {
+  filename: string;
+  mimeType: string;
+  costUsd: number;
+  updatedAt: string;
 }
 
 export interface Take {
@@ -53,6 +61,7 @@ export interface Scene {
   status: SceneStatus;
   lastError: string | null;
   activeTakeId: string | null;
+  image: SceneImage | null;
   totalEstimatedCostUsd: number;
   totalCostUsd: number;
   createdAt: string;
@@ -69,6 +78,7 @@ export interface SceneSummary {
   vocalMode: VocalMode;
   status: SceneStatus;
   takeCount: number;
+  hasImage: boolean;
   activeTakeId: string | null;
   totalEstimatedCostUsd: number;
   totalCostUsd: number;
@@ -119,6 +129,11 @@ export interface PricingSchedule {
   heliumCachedInputPerMillionUsd: number;
   heliumOutputPerMillionUsd: number;
   lyriaPerSongUsd: number;
+  imageInputPerMillionUsd: number;
+  imageTextOutputPerMillionUsd: number;
+  imageOutputPerMillionUsd: number;
+  image1kTokens: number;
+  image1kBaseUsd: number;
 }
 
 export interface CostSummary {
@@ -229,6 +244,11 @@ export const PRICING_SCHEDULE: PricingSchedule = {
   heliumCachedInputPerMillionUsd: 0.075,
   heliumOutputPerMillionUsd: 7.5,
   lyriaPerSongUsd: 0.1,
+  imageInputPerMillionUsd: 1.5,
+  imageTextOutputPerMillionUsd: 7.5,
+  imageOutputPerMillionUsd: 30,
+  image1kTokens: 1120,
+  image1kBaseUsd: 0.0336,
 };
 
 export function roundUsd(value: number): number {
@@ -258,6 +278,7 @@ export function normalizeLengthBounds(
 export interface MaxBoundCostEstimate {
   previewMaxUsd: number;
   musicMaxUsd: number;
+  imageMaxUsd: number;
   combinedMaxUsd: number;
   estimatedInputTokens: number;
   estimatedMaxOutputTokens: number;
@@ -267,6 +288,7 @@ export interface MaxBoundCostEstimate {
  * Conservative upper-bound estimate driven by pasted scene length and maxSeconds bound.
  * - gemini-helium scales with input tokens and max-bound arc/thinking budget.
  * - lyria-4 is flat $0.10 per generated or edited song across 45s-5:00.
+ * - gemini-nano-banana-2.1 1K image is $0.0336 base ($30/1M * 1120 image tokens) + input/thought tokens.
  */
 export function estimateMaxBoundCosts(params: {
   sceneTextLength: number;
@@ -285,11 +307,18 @@ export function estimateMaxBoundCosts(params: {
       (estimatedMaxOutputTokens / 1_000_000) * PRICING_SCHEDULE.heliumOutputPerMillionUsd,
   );
   const musicMaxUsd = PRICING_SCHEDULE.lyriaPerSongUsd;
+  const imageInputTokens = Math.min(4000, Math.ceil((Math.min(safeChars, 6000) + 500) / 3.5));
+  const imageMaxUsd = roundUsd(
+    (imageInputTokens / 1_000_000) * PRICING_SCHEDULE.imageInputPerMillionUsd +
+      (1000 / 1_000_000) * PRICING_SCHEDULE.imageTextOutputPerMillionUsd +
+      PRICING_SCHEDULE.image1kBaseUsd,
+  );
   const combinedMaxUsd = roundUsd(previewMaxUsd + musicMaxUsd);
 
   return {
     previewMaxUsd,
     musicMaxUsd,
+    imageMaxUsd,
     combinedMaxUsd,
     estimatedInputTokens,
     estimatedMaxOutputTokens,

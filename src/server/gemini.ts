@@ -7,10 +7,15 @@ import {
   type TokenUsage,
   type VocalMode,
 } from "../shared/types.ts";
-import { calculateHeliumCostUsd, calculateLyriaCostUsd } from "./pricing.ts";
+import {
+  calculateHeliumCostUsd,
+  calculateImageCostUsd,
+  calculateLyriaCostUsd,
+} from "./pricing.ts";
 
 export const ANALYSIS_MODEL = "gemini-helium";
 export const MUSIC_MODEL = "lyria-4";
+export const IMAGE_MODEL = "gemini-nano-banana-2.1";
 export const LYRIA_TIMEOUT_MS = 300_000;
 
 export interface AnalyzeSceneParams {
@@ -42,9 +47,22 @@ export interface GeneratedMusicResult {
   costUsd: number;
 }
 
+export interface GenerateImageParams {
+  prompt: string;
+}
+
+export interface GeneratedImageResult {
+  interactionId: string | null;
+  imageBuffer: Buffer;
+  mimeType: string;
+  usage: TokenUsage;
+  costUsd: number;
+}
+
 export interface GeminiProvider {
   analyzeScene(params: AnalyzeSceneParams): Promise<AnalyzeSceneResult>;
   generateMusic(params: GenerateMusicParams): Promise<GeneratedMusicResult>;
+  generateImage(params: GenerateImageParams): Promise<GeneratedImageResult>;
 }
 
 const MUSICAL_BRIEF_SCHEMA = {
@@ -195,6 +213,25 @@ export function buildInitialMusicPrompt(scene: Scene): string {
   return lines.join("\n");
 }
 
+export function buildSceneImagePrompt(scene: Scene): string {
+  const excerpt = scene.sceneText.trim().slice(0, 4500);
+  const lines: string[] = [
+    "Create an evocative, cinematic widescreen editorial illustration capturing the atmosphere, setting, and lighting of this book scene.",
+    "Strictly no text, no letters, no book titles, no typography, and no watermarks anywhere in the image.",
+  ];
+  if (scene.musicalBrief?.mood) {
+    lines.push(`Emotional tone: ${scene.musicalBrief.mood}`);
+  }
+  if (scene.direction.trim()) {
+    lines.push(`Artistic mood hint: ${scene.direction.trim()}`);
+  }
+  lines.push("");
+  lines.push("<scene>");
+  lines.push(excerpt);
+  lines.push("</scene>");
+  return lines.join("\n");
+}
+
 interface RawInteractionStep {
   type?: string;
   content?: Array<{
@@ -210,6 +247,10 @@ interface RawInteractionUsage {
   total_cached_tokens?: number;
   total_output_tokens?: number;
   total_thought_tokens?: number;
+  output_tokens_by_modality?: Array<{
+    modality?: string;
+    tokens?: number;
+  }>;
 }
 
 interface RawInteraction {
@@ -219,18 +260,53 @@ interface RawInteraction {
     data?: string;
     mime_type?: string;
   } | null;
+  output_image?: {
+    data?: string;
+    mime_type?: string;
+  } | null;
   usage?: RawInteractionUsage | null;
   steps?: RawInteractionStep[];
 }
 
 function extractUsage(interaction: RawInteraction): TokenUsage {
   const u = interaction.usage;
+  let imageOutputTokens = 0;
+  for (const mod of u?.output_tokens_by_modality ?? []) {
+    if (String(mod.modality ?? "").toLowerCase() === "image") {
+      imageOutputTokens += Math.max(0, Number(mod.tokens ?? 0));
+    }
+  }
   return {
     inputTokens: Math.max(0, Number(u?.total_input_tokens ?? 0)),
     cachedTokens: Math.max(0, Number(u?.total_cached_tokens ?? 0)),
     outputTokens: Math.max(0, Number(u?.total_output_tokens ?? 0)),
     thoughtTokens: Math.max(0, Number(u?.total_thought_tokens ?? 0)),
+    ...(imageOutputTokens > 0 ? { imageOutputTokens } : {}),
   };
+}
+
+function extractImageFromInteraction(interaction: RawInteraction): {
+  data: string;
+  mimeType: string;
+} | null {
+  if (interaction.output_image?.data) {
+    return {
+      data: interaction.output_image.data,
+      mimeType: interaction.output_image.mime_type || "image/png",
+    };
+  }
+  for (const step of interaction.steps ?? []) {
+    if (step.type !== "model_output") continue;
+    for (const part of step.content ?? []) {
+      if (part.type === "image" && part.data) {
+        return {
+          data: part.data,
+          mimeType: part.mime_type || "image/png",
+        };
+      }
+    }
+  }
+  return null;
 }
 
 function extractAudioFromInteraction(interaction: RawInteraction): {
@@ -397,6 +473,39 @@ export class LiveGeminiProvider implements GeminiProvider {
       };
     } catch (error) {
       throw formatGeminiError(error, "Music generation");
+    }
+  }
+
+  async generateImage(params: GenerateImageParams): Promise<GeneratedImageResult> {
+    try {
+      const interaction = (await this.textClient.interactions.create({
+        model: IMAGE_MODEL,
+        input: params.prompt,
+        response_modalities: ["text", "image"],
+        response_format: {
+          type: "image",
+          aspect_ratio: "16:9",
+          image_size: "1K",
+        },
+      })) as unknown as RawInteraction;
+
+      const image = extractImageFromInteraction(interaction);
+      if (!image) {
+        throw new Error(`${IMAGE_MODEL} returned no image payload.`);
+      }
+
+      const usage = extractUsage(interaction);
+      const costUsd = calculateImageCostUsd(usage);
+
+      return {
+        interactionId: interaction.id ?? null,
+        imageBuffer: Buffer.from(image.data, "base64"),
+        mimeType: image.mimeType,
+        usage,
+        costUsd,
+      };
+    } catch (error) {
+      throw formatGeminiError(error, "Image generation");
     }
   }
 }

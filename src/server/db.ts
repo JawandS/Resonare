@@ -36,6 +36,10 @@ interface SceneRow {
   status: string;
   last_error: string | null;
   active_take_id: string | null;
+  image_filename: string | null;
+  image_mime_type: string | null;
+  image_cost_usd: number | null;
+  image_updated_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -49,6 +53,7 @@ interface SceneSummaryRow {
   vocal_mode: string;
   status: string;
   active_take_id: string | null;
+  image_filename: string | null;
   updated_at: string;
   take_count: number;
   total_estimated_cost_usd: number;
@@ -212,9 +217,12 @@ function parseMusicalBrief(raw: string | null): MusicalBrief | null {
 export class ResonareStore {
   private readonly db: DatabaseSync;
 
-  constructor(dbPath: string, audioDir: string) {
+  constructor(dbPath: string, audioDir: string, imageDir?: string) {
     mkdirSync(path.dirname(dbPath), { recursive: true });
     mkdirSync(audioDir, { recursive: true });
+    if (imageDir) {
+      mkdirSync(imageDir, { recursive: true });
+    }
 
     this.db = new DatabaseSync(dbPath);
     this.db.exec(`
@@ -235,6 +243,10 @@ export class ResonareStore {
         status TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('idle', 'generating', 'failed')),
         last_error TEXT,
         active_take_id TEXT,
+        image_filename TEXT,
+        image_mime_type TEXT,
+        image_cost_usd REAL,
+        image_updated_at TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -262,7 +274,7 @@ export class ResonareStore {
         scene_id TEXT,
         scene_title TEXT NOT NULL,
         take_id TEXT,
-        operation TEXT NOT NULL CHECK (operation IN ('analyze', 'generate', 'edit')),
+        operation TEXT NOT NULL CHECK (operation IN ('analyze', 'generate', 'edit', 'image')),
         model TEXT NOT NULL,
         interaction_id TEXT,
         input_tokens INTEGER NOT NULL DEFAULT 0,
@@ -315,6 +327,18 @@ export class ResonareStore {
     if (!this.hasColumn("scenes", "reading_wpm")) {
       this.db.exec(`ALTER TABLE scenes ADD COLUMN reading_wpm INTEGER NOT NULL DEFAULT ${DEFAULT_READING_WPM}`);
     }
+    if (!this.hasColumn("scenes", "image_filename")) {
+      this.db.exec(`ALTER TABLE scenes ADD COLUMN image_filename TEXT`);
+    }
+    if (!this.hasColumn("scenes", "image_mime_type")) {
+      this.db.exec(`ALTER TABLE scenes ADD COLUMN image_mime_type TEXT`);
+    }
+    if (!this.hasColumn("scenes", "image_cost_usd")) {
+      this.db.exec(`ALTER TABLE scenes ADD COLUMN image_cost_usd REAL`);
+    }
+    if (!this.hasColumn("scenes", "image_updated_at")) {
+      this.db.exec(`ALTER TABLE scenes ADD COLUMN image_updated_at TEXT`);
+    }
     if (!this.hasColumn("takes", "cost_usd")) {
       this.db.exec(`ALTER TABLE takes ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0`);
     }
@@ -325,6 +349,53 @@ export class ResonareStore {
     if (!this.hasColumn("cost_events", "estimated_cost_usd")) {
       this.db.exec(`ALTER TABLE cost_events ADD COLUMN estimated_cost_usd REAL NOT NULL DEFAULT 0`);
       this.db.exec(`UPDATE cost_events SET estimated_cost_usd = cost_usd WHERE estimated_cost_usd = 0`);
+    }
+
+    // Upgrade cost_events CHECK constraint if created before 'image' operation existed
+    const costSchemaRow = this.db
+      .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'cost_events'`)
+      .get() as unknown as { sql?: string } | undefined;
+    if (costSchemaRow?.sql && !costSchemaRow.sql.includes("'image'")) {
+      this.db.exec("BEGIN");
+      try {
+        this.db.exec(`
+          CREATE TABLE cost_events_v2 (
+            id TEXT PRIMARY KEY,
+            scene_id TEXT,
+            scene_title TEXT NOT NULL,
+            take_id TEXT,
+            operation TEXT NOT NULL CHECK (operation IN ('analyze', 'generate', 'edit', 'image')),
+            model TEXT NOT NULL,
+            interaction_id TEXT,
+            input_tokens INTEGER NOT NULL DEFAULT 0,
+            cached_tokens INTEGER NOT NULL DEFAULT 0,
+            output_tokens INTEGER NOT NULL DEFAULT 0,
+            thought_tokens INTEGER NOT NULL DEFAULT 0,
+            estimated_cost_usd REAL NOT NULL DEFAULT 0,
+            cost_usd REAL NOT NULL,
+            pricing_note TEXT NOT NULL,
+            created_at TEXT NOT NULL
+          );
+          INSERT INTO cost_events_v2 (
+            id, scene_id, scene_title, take_id, operation, model, interaction_id,
+            input_tokens, cached_tokens, output_tokens, thought_tokens,
+            estimated_cost_usd, cost_usd, pricing_note, created_at
+          )
+          SELECT
+            id, scene_id, scene_title, take_id, operation, model, interaction_id,
+            input_tokens, cached_tokens, output_tokens, thought_tokens,
+            estimated_cost_usd, cost_usd, pricing_note, created_at
+          FROM cost_events;
+          DROP TABLE cost_events;
+          ALTER TABLE cost_events_v2 RENAME TO cost_events;
+          CREATE INDEX IF NOT EXISTS idx_cost_events_created_at ON cost_events(created_at DESC);
+          CREATE INDEX IF NOT EXISTS idx_cost_events_scene_id ON cost_events(scene_id);
+        `);
+        this.db.exec("COMMIT");
+      } catch (err) {
+        this.db.exec("ROLLBACK");
+        throw err;
+      }
     }
   }
 
@@ -346,7 +417,7 @@ export class ResonareStore {
 
   listScenes(): SceneSummary[] {
     const stmt = this.db.prepare(`
-      SELECT s.id, s.title, s.min_seconds, s.max_seconds, s.reading_wpm, s.vocal_mode, s.status, s.active_take_id, s.updated_at,
+      SELECT s.id, s.title, s.min_seconds, s.max_seconds, s.reading_wpm, s.vocal_mode, s.status, s.active_take_id, s.image_filename, s.updated_at,
              (SELECT COUNT(*) FROM takes t WHERE t.scene_id = s.id) AS take_count,
              (SELECT COALESCE(SUM(ce.estimated_cost_usd), 0) FROM cost_events ce WHERE ce.scene_id = s.id) AS total_estimated_cost_usd,
              (SELECT COALESCE(SUM(ce.cost_usd), 0) FROM cost_events ce WHERE ce.scene_id = s.id) AS total_cost_usd
@@ -363,6 +434,7 @@ export class ResonareStore {
       vocalMode: normalizeVocalMode(row.vocal_mode),
       status: row.status as SceneStatus,
       takeCount: Number(row.take_count),
+      hasImage: Boolean(row.image_filename),
       activeTakeId: row.active_take_id,
       totalEstimatedCostUsd: roundUsd(Number(row.total_estimated_cost_usd ?? 0)),
       totalCostUsd: roundUsd(Number(row.total_cost_usd ?? 0)),
@@ -402,6 +474,14 @@ export class ResonareStore {
       status: sceneRow.status as SceneStatus,
       lastError: sceneRow.last_error,
       activeTakeId: sceneRow.active_take_id,
+      image: sceneRow.image_filename
+        ? {
+            filename: sceneRow.image_filename,
+            mimeType: sceneRow.image_mime_type || "image/png",
+            costUsd: roundUsd(Number(sceneRow.image_cost_usd ?? 0)),
+            updatedAt: sceneRow.image_updated_at || sceneRow.updated_at,
+          }
+        : null,
       totalEstimatedCostUsd: roundUsd(Number(costRow?.total_estimated_cost_usd ?? 0)),
       totalCostUsd: roundUsd(Number(costRow?.total_cost_usd ?? 0)),
       createdAt: sceneRow.created_at,
@@ -506,7 +586,15 @@ export class ResonareStore {
     return this.getScene(id);
   }
 
-  deleteScene(id: string): { deleted: boolean; audioFilenames: string[] } {
+  deleteScene(id: string): {
+    deleted: boolean;
+    audioFilenames: string[];
+    imageFilename: string | null;
+  } {
+    const sceneRow = this.db
+      .prepare(`SELECT image_filename FROM scenes WHERE id = ?`)
+      .get(id) as unknown as { image_filename: string | null } | undefined;
+
     const takeRows = this.db
       .prepare(`SELECT audio_filename FROM takes WHERE scene_id = ?`)
       .all(id) as unknown as Array<{ audio_filename: string }>;
@@ -515,6 +603,65 @@ export class ResonareStore {
     return {
       deleted: Number(result.changes) > 0,
       audioFilenames: takeRows.map((r) => r.audio_filename),
+      imageFilename: sceneRow?.image_filename ?? null,
+    };
+  }
+
+  allocateImageId(): string {
+    return makeId("img");
+  }
+
+  setSceneImage(
+    sceneId: string,
+    input: { filename: string; mimeType: string; costUsd: number },
+  ): { scene: Scene | null; previousFilename: string | null } {
+    const prev = this.db
+      .prepare(`SELECT image_filename FROM scenes WHERE id = ?`)
+      .get(sceneId) as unknown as { image_filename: string | null } | undefined;
+    if (!prev) {
+      return { scene: null, previousFilename: null };
+    }
+    const now = new Date().toISOString();
+    this.db
+      .prepare(`
+        UPDATE scenes
+        SET image_filename = ?,
+            image_mime_type = ?,
+            image_cost_usd = ?,
+            image_updated_at = ?,
+            updated_at = ?
+        WHERE id = ?
+      `)
+      .run(input.filename, input.mimeType, roundUsd(input.costUsd), now, now, sceneId);
+
+    return {
+      scene: this.getScene(sceneId),
+      previousFilename: prev.image_filename ?? null,
+    };
+  }
+
+  clearSceneImage(sceneId: string): { scene: Scene | null; previousFilename: string | null } {
+    const prev = this.db
+      .prepare(`SELECT image_filename FROM scenes WHERE id = ?`)
+      .get(sceneId) as unknown as { image_filename: string | null } | undefined;
+    if (!prev) {
+      return { scene: null, previousFilename: null };
+    }
+    const now = new Date().toISOString();
+    this.db
+      .prepare(`
+        UPDATE scenes
+        SET image_filename = NULL,
+            image_mime_type = NULL,
+            image_cost_usd = NULL,
+            image_updated_at = NULL,
+            updated_at = ?
+        WHERE id = ?
+      `)
+      .run(now, sceneId);
+    return {
+      scene: this.getScene(sceneId),
+      previousFilename: prev.image_filename ?? null,
     };
   }
 

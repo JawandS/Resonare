@@ -163,4 +163,35 @@ export const api = {
     `/api/scenes/${encodeURIComponent(sceneId)}/takes/${encodeURIComponent(takeId)}/audio${
       download ? "?download=1" : ""
     }`,
+
+  generateImage: (
+    id: string,
+    payload: {
+      title?: string;
+      sceneText: string;
+      direction: string;
+      minSeconds: number;
+      maxSeconds: number;
+      readingWpm: number;
+      vocalMode: VocalMode;
+    },
+  ) =>
+    requestJson<{ scene: Scene; costEvent: CostEvent }>(
+      `/api/scenes/${encodeURIComponent(id)}/image`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  deleteImage: (id: string) =>
+    requestJson<{ deleted: boolean; scene: Scene }>(
+      `/api/scenes/${encodeURIComponent(id)}/image`,
+      { method: "DELETE" },
+    ),
+
+  imageUrl: (sceneId: string, versionKey: string, download = false) =>
+    `/api/scenes/${encodeURIComponent(sceneId)}/image?v=${encodeURIComponent(versionKey)}${
+      download ? "&download=1" : ""
+    }`,
 };

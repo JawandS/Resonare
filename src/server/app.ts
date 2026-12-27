@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -22,11 +22,24 @@ import { decryptSecret, encryptSecret, maskApiKey } from "./crypto.ts";
 import { ResonareStore } from "./db.ts";
 import {
   ANALYSIS_MODEL,
+  IMAGE_MODEL,
   MUSIC_MODEL,
   buildInitialMusicPrompt,
+  buildSceneImagePrompt,
   LiveGeminiProvider,
   type GeminiProvider,
 } from "./gemini.ts";
+
+const APP_VERSION = (() => {
+  try {
+    const pkg = JSON.parse(readFileSync(path.resolve("./package.json"), "utf8")) as {
+      version?: string;
+    };
+    return pkg.version || "0.0.0";
+  } catch {
+    return "0.0.0";
+  }
+})();
 
 export interface CreateAppOptions {
   config?: Partial<AppConfig>;
@@ -83,6 +96,16 @@ function safeDownloadFilename(title: string, version: number): string {
     .replace(/^-+|-+$/g, "")
     .slice(0, 48);
   return `${slug || "resonare-theme"}-v${version}.mp3`;
+}
+
+function safeImageDownloadFilename(title: string, mimeType: string): string {
+  const slug = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+  const ext = mimeType.includes("jpeg") || mimeType.includes("jpg") ? "jpg" : "png";
+  return `${slug || "resonare-scene"}.${ext}`;
 }
 
 function csvCell(value: string | number | null | undefined): string {
@@ -156,7 +179,7 @@ const MIME_BY_EXT: Record<string, string> = {
 
 export function createApp(options: CreateAppOptions = {}): ResonareApp {
   const config = loadConfig(options.config);
-  const store = options.store ?? new ResonareStore(config.dbPath, config.audioDir);
+  const store = options.store ?? new ResonareStore(config.dbPath, config.audioDir, config.imageDir);
 
   let lazyProvider: GeminiProvider | null = options.provider ?? null;
   const resolveApiKey = (): { key: string | null; source: "custom" | "env" | "none" } => {
@@ -199,6 +222,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
   app.get("/api/health", (c) => {
     return c.json({
       ok: true,
+      version: APP_VERSION,
       authRequired: Boolean(config.appPassword),
       hasApiKey: Boolean(options.provider || resolveApiKey().key),
     });
@@ -388,12 +412,133 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
     if (!result.deleted) {
       return c.json({ error: "Scene not found." }, 404);
     }
-    await Promise.all(
-      result.audioFilenames.map((filename) =>
-        unlinkSafe(path.join(config.audioDir, path.basename(filename))),
-      ),
+    const cleanups = result.audioFilenames.map((filename) =>
+      unlinkSafe(path.join(config.audioDir, path.basename(filename))),
     );
+    if (result.imageFilename) {
+      cleanups.push(unlinkSafe(path.join(config.imageDir, path.basename(result.imageFilename))));
+    }
+    await Promise.all(cleanups);
     return c.json({ deleted: true });
+  });
+
+  // Scene Artwork Generation (gemini-nano-banana-2.1, tracked in cost_events)
+  app.post("/api/scenes/:id/image", async (c) => {
+    const id = c.req.param("id");
+    let scene = store.getScene(id);
+    if (!scene) {
+      return c.json({ error: "Scene not found." }, 404);
+    }
+
+    const body = (await c.req.json().catch(() => ({}))) as {
+      title?: string;
+      sceneText?: string;
+      direction?: string;
+      minSeconds?: number;
+      maxSeconds?: number;
+      readingWpm?: number;
+      vocalMode?: VocalMode;
+    };
+
+    if (
+      body.sceneText !== undefined ||
+      body.direction !== undefined ||
+      body.minSeconds !== undefined ||
+      body.maxSeconds !== undefined ||
+      body.readingWpm !== undefined ||
+      body.vocalMode !== undefined ||
+      body.title !== undefined
+    ) {
+      if (body.sceneText !== undefined && !body.sceneText.trim()) {
+        return c.json({ error: "Scene text cannot be empty." }, 400);
+      }
+      scene = store.updateScene(id, body) ?? scene;
+    }
+
+    const maxEstimate = estimateMaxBoundCosts({
+      sceneTextLength: scene.sceneText.length,
+      maxSeconds: scene.maxSeconds,
+    });
+
+    try {
+      const provider = getProvider();
+      const prompt = buildSceneImagePrompt(scene);
+      const result = await provider.generateImage({ prompt });
+
+      const ext =
+        result.mimeType.includes("jpeg") || result.mimeType.includes("jpg") ? "jpg" : "png";
+      const imageId = store.allocateImageId();
+      const filename = `${id}-${imageId}.${ext}`;
+      const imagePath = path.join(config.imageDir, filename);
+      await writeFile(imagePath, result.imageBuffer);
+
+      const costEvent = store.recordCostEvent({
+        sceneId: id,
+        sceneTitle: scene.title,
+        operation: "image",
+        model: IMAGE_MODEL,
+        interactionId: result.interactionId,
+        usage: result.usage,
+        estimatedCostUsd: maxEstimate.imageMaxUsd,
+        costUsd: result.costUsd,
+        pricingNote: "$0.0336/1K image ($30/1M image tokens) + $1.50/1M in, $7.50/1M text+thought",
+      });
+
+      const { scene: updated, previousFilename } = store.setSceneImage(id, {
+        filename,
+        mimeType: result.mimeType,
+        costUsd: result.costUsd,
+      });
+
+      if (!updated) {
+        await unlinkSafe(imagePath);
+        return c.json({ error: "Scene not found." }, 404);
+      }
+      if (previousFilename && previousFilename !== filename) {
+        await unlinkSafe(path.join(config.imageDir, path.basename(previousFilename)));
+      }
+
+      return c.json({ scene: updated, costEvent });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Image generation failed.";
+      return c.json({ error: message }, 502);
+    }
+  });
+
+  app.get("/api/scenes/:id/image", (c) => {
+    const id = c.req.param("id");
+    const scene = store.getScene(id);
+    if (!scene?.image) {
+      return c.json({ error: "Scene image not found." }, 404);
+    }
+    const filePath = path.join(config.imageDir, path.basename(scene.image.filename));
+    if (!existsSync(filePath)) {
+      return c.json({ error: "Image file not found." }, 404);
+    }
+    const fileSize = statSync(filePath).size;
+    const headers = new Headers({
+      "Content-Type": scene.image.mimeType || "image/png",
+      "Content-Length": String(fileSize),
+      "Cache-Control": "private, max-age=31536000, immutable",
+    });
+    if (c.req.query("download") === "1") {
+      const downloadName = safeImageDownloadFilename(scene.title, scene.image.mimeType);
+      headers.set("Content-Disposition", `attachment; filename="${downloadName}"`);
+    }
+    const stream = Readable.toWeb(createReadStream(filePath)) as ReadableStream;
+    return new Response(stream, { status: 200, headers });
+  });
+
+  app.delete("/api/scenes/:id/image", async (c) => {
+    const id = c.req.param("id");
+    const { scene, previousFilename } = store.clearSceneImage(id);
+    if (!scene) {
+      return c.json({ error: "Scene not found." }, 404);
+    }
+    if (previousFilename) {
+      await unlinkSafe(path.join(config.imageDir, path.basename(previousFilename)));
+    }
+    return c.json({ deleted: true, scene });
   });
 
   app.delete("/api/scenes/:id/takes/:takeId", async (c) => {

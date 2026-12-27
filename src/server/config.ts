@@ -6,6 +6,7 @@ export interface AppConfig {
   port: number;
   dataDir: string;
   audioDir: string;
+  imageDir: string;
   dbPath: string;
   appPassword: string | null;
   geminiApiKey: string | null;
@@ -19,6 +20,7 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   const defaultDataDir = isRailway ? "/data" : path.resolve("./data");
   const dataDir = overrides.dataDir ?? (process.env.DATA_DIR || defaultDataDir);
   const audioDir = overrides.audioDir ?? path.join(dataDir, "audio");
+  const imageDir = overrides.imageDir ?? path.join(dataDir, "images");
   const dbPath = overrides.dbPath ?? path.join(dataDir, "resonare.db");
 
   const envPassphrase = (process.env.APP_PASSPHRASE ?? process.env.APP_PASSWORD ?? "").trim();
@@ -43,6 +45,7 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     port,
     dataDir,
     audioDir,
+    imageDir,
     dbPath,
     appPassword,
     geminiApiKey,

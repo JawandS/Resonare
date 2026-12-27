@@ -168,9 +168,10 @@ function IconEye({ shown }: { shown: boolean }) {
   );
 }
 
-function operationLabel(op: "analyze" | "generate" | "edit"): string {
+function operationLabel(op: "analyze" | "generate" | "edit" | "image"): string {
   if (op === "analyze") return "Preview";
   if (op === "generate") return "Generate";
+  if (op === "image") return "Artwork";
   return "Edit";
 }
 
@@ -469,6 +470,7 @@ export function App() {
   const [editInstruction, setEditInstruction] = useState("");
 
   const [analyzing, setAnalyzing] = useState(false);
+  const [generatingImage, setGeneratingImage] = useState(false);
   const [submittingJob, setSubmittingJob] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -795,6 +797,55 @@ export function App() {
     }
   };
 
+  const handleGenerateImage = async () => {
+    if (generatingImage || isGenerating) return;
+    setErrorMessage(null);
+    setNotice(null);
+    if (!sceneText.trim()) {
+      setErrorMessage("Paste a book scene or chapter first.");
+      return;
+    }
+    setGeneratingImage(true);
+    try {
+      const saved = await ensureSavedScene();
+      const res = await api.generateImage(saved.id, {
+        title: title.trim() || undefined,
+        sceneText: sceneText.trim(),
+        direction,
+        minSeconds,
+        maxSeconds,
+        readingWpm,
+        vocalMode,
+      });
+      hydrateScene(res.scene);
+      void refreshLibrary();
+      void refreshCosts();
+      setNotice(
+        `Artwork ready (Est. ≤ ${formatUsd(res.costEvent.estimatedCostUsd)} · Real ${formatUsd(res.costEvent.costUsd)}).`,
+      );
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setAuth({ authRequired: true, authenticated: false });
+        return;
+      }
+      setErrorMessage(err instanceof Error ? err.message : "Image generation failed.");
+    } finally {
+      setGeneratingImage(false);
+    }
+  };
+
+  const handleDeleteImage = async () => {
+    if (!activeScene?.image || generatingImage) return;
+    try {
+      const res = await api.deleteImage(activeScene.id);
+      hydrateScene(res.scene);
+      void refreshLibrary();
+      setNotice("Artwork removed.");
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to remove artwork.");
+    }
+  };
+
   const handleGenerate = async (e: FormEvent) => {
     e.preventDefault();
     if (submittingJob || isGenerating) return;
@@ -1037,6 +1088,7 @@ export function App() {
           <h1 className="brand">
             Resonare<span className="brand-mark">.</span>
           </h1>
+          <span className="app-version tabular">v{__APP_VERSION__}</span>
         </div>
 
         <div className="masthead-actions">
@@ -1261,7 +1313,8 @@ export function App() {
               <span>
                 Est. max ({formatDuration(maxSeconds)}):{" "}
                 <strong>Preview ≤ {formatUsd(maxEstimate.previewMaxUsd)}</strong> ·{" "}
-                <strong>Theme {formatUsd(maxEstimate.musicMaxUsd)}</strong>
+                <strong>Theme {formatUsd(maxEstimate.musicMaxUsd)}</strong> ·{" "}
+                <strong>Art ≤ {formatUsd(maxEstimate.imageMaxUsd)}</strong>
               </span>
               {activeScene && activeScene.totalCostUsd > 0 && (
                 <span className="cost-preview-real">
@@ -1386,6 +1439,63 @@ export function App() {
         </section>
 
         <section className="studio-pane stack" aria-labelledby="takes-heading">
+          <div className="artwork-section">
+            <div className="section-header">
+              <h2>Artwork</h2>
+              <div className="artwork-actions">
+                <button
+                  type="button"
+                  className="btn-quiet tabular"
+                  disabled={generatingImage || isGenerating || !sceneText.trim()}
+                  onClick={() => void handleGenerateImage()}
+                >
+                  {generatingImage
+                    ? "Generating..."
+                    : activeScene?.image
+                      ? `Regenerate (≤ ${formatUsd(maxEstimate.imageMaxUsd)})`
+                      : `Generate Artwork (≤ ${formatUsd(maxEstimate.imageMaxUsd)})`}
+                </button>
+                {activeScene?.image && (
+                  <>
+                    <a
+                      className="icon-btn"
+                      href={api.imageUrl(activeScene.id, activeScene.image.filename, true)}
+                      download
+                      aria-label="Download scene artwork"
+                      title="Download artwork"
+                    >
+                      <IconDownload />
+                    </a>
+                    <button
+                      type="button"
+                      className="btn-quiet btn-quiet-danger"
+                      disabled={generatingImage}
+                      onClick={() => void handleDeleteImage()}
+                    >
+                      Remove
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {activeScene?.image && (
+              <>
+                <div className="artwork-frame">
+                  <img
+                    className="artwork-img"
+                    src={api.imageUrl(activeScene.id, activeScene.image.filename)}
+                    alt={`Illustration for ${activeScene.title}`}
+                  />
+                </div>
+                <div className="meta-line tabular">
+                  <span>16:9 · 1K · Real {formatUsd(activeScene.image.costUsd)}</span>
+                  <span>{new Date(activeScene.image.updatedAt).toLocaleString()}</span>
+                </div>
+              </>
+            )}
+          </div>
+
           <div className="section-header">
             <h2 id="takes-heading">Takes</h2>
             {selectedTake && activeScene && (
@@ -1672,7 +1782,8 @@ export function App() {
 
           <p className="cost-footnote tabular">
             Rates: lyria-4 $0.10 flat/song (45s–5:00) · gemini-helium $1.50/1M input ($0.075/1M
-            cached), $7.50/1M output+thought. Deleted scenes remain in the ledger.
+            cached), $7.50/1M output+thought · gemini-nano-banana-2.1 $0.0336/1K image ($30/1M image
+            tokens) + $1.50/1M input, $7.50/1M text+thought. Deleted scenes remain in the ledger.
           </p>
         </div>
       </dialog>

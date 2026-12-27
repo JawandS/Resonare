@@ -15,7 +15,7 @@ import type {
   GeneratedMusicResult,
 } from "../src/server/gemini.ts";
 import {
-  calculateHeliumCostUsd,
+  calculateAnalysisCostUsd,
   calculateImageCostUsd,
   calculateLyriaCostUsd,
 } from "../src/server/pricing.ts";
@@ -68,9 +68,9 @@ class MockGeminiProvider implements GeminiProvider {
         ],
         promptBrief: "72 BPM nocturnal chamber piece for felt piano and solo cello.",
       },
-      interactionId: `int_helium_${++this.counter}`,
+      interactionId: `int_neon_${++this.counter}`,
       usage,
-      costUsd: calculateHeliumCostUsd(usage),
+      costUsd: calculateAnalysisCostUsd(usage),
     };
   }
 
@@ -185,21 +185,49 @@ test("API workflow: analyze, async 202 generate, 409 lock, multi-turn chaining, 
   });
   assert.equal(dupRes.status, 409);
 
-  // Parallel artwork generation while music generation is still in flight
+  // Parallel artwork generation while music generation is still in flight (v1)
   const imgGenRes = await resonare.app.request(`/api/scenes/${created.id}/image`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({}),
   });
   assert.equal(imgGenRes.status, 200);
-  const { scene: sceneWithImg } = (await imgGenRes.json()) as {
-    scene: { status: string; image: { filename: string; costUsd: number } | null };
+  const { scene: sceneWithImg, image: imgV1 } = (await imgGenRes.json()) as {
+    scene: {
+      status: string;
+      image: { id: string; version: number; filename: string; costUsd: number } | null;
+      images: Array<{ id: string; version: number; filename: string; costUsd: number }>;
+    };
+    image: { id: string; version: number; filename: string; costUsd: number };
   };
   assert.equal(sceneWithImg.status, "generating");
   assert.ok(sceneWithImg.image);
+  assert.equal(imgV1.version, 1);
+  assert.equal(sceneWithImg.images.length, 1);
   assert.equal(sceneWithImg.image.costUsd, 0.0381);
-  const imgDiskPath = path.join(dir, "images", sceneWithImg.image.filename);
-  assert.equal(existsSync(imgDiskPath), true);
+  const imgV1DiskPath = path.join(dir, "images", imgV1.filename);
+  assert.equal(existsSync(imgV1DiskPath), true);
+
+  // Generate second artwork take (v2) — must preserve v1 in history and on disk
+  const imgGen2Res = await resonare.app.request(`/api/scenes/${created.id}/image`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  assert.equal(imgGen2Res.status, 200);
+  const { scene: sceneWith2Imgs, image: imgV2 } = (await imgGen2Res.json()) as {
+    scene: {
+      activeImageId: string | null;
+      images: Array<{ id: string; version: number; filename: string }>;
+    };
+    image: { id: string; version: number; filename: string };
+  };
+  assert.equal(imgV2.version, 2);
+  assert.equal(sceneWith2Imgs.activeImageId, imgV2.id);
+  assert.equal(sceneWith2Imgs.images.length, 2);
+  const imgV2DiskPath = path.join(dir, "images", imgV2.filename);
+  assert.equal(existsSync(imgV1DiskPath), true);
+  assert.equal(existsSync(imgV2DiskPath), true);
 
   // Finish take v1
   gate.resolve();
@@ -315,11 +343,30 @@ test("API workflow: analyze, async 202 generate, 409 lock, multi-turn chaining, 
   assert.equal(dlRes.status, 200);
   assert.match(dlRes.headers.get("content-disposition") ?? "", /attachment; filename="observatory-rain-v1\.mp3"/);
 
-  // 6b. Scene artwork serving (generated in parallel during take v1)
-  const imgFetchRes = await resonare.app.request(`/api/scenes/${created.id}/image`);
-  assert.equal(imgFetchRes.status, 200);
-  assert.equal(imgFetchRes.headers.get("content-type"), "image/png");
-  assert.match(await imgFetchRes.text(), /^PNG-MOCK-IMAGE-/);
+  // 6b. Versioned scene artwork serving & per-take deletion
+  const imgFetchV1Res = await resonare.app.request(`/api/scenes/${created.id}/images/${imgV1.id}`);
+  assert.equal(imgFetchV1Res.status, 200);
+  assert.equal(imgFetchV1Res.headers.get("content-type"), "image/png");
+  assert.match(await imgFetchV1Res.text(), /^PNG-MOCK-IMAGE-/);
+
+  const imgFetchV2Dl = await resonare.app.request(
+    `/api/scenes/${created.id}/images/${imgV2.id}?download=1`,
+  );
+  assert.equal(imgFetchV2Dl.status, 200);
+  assert.match(
+    imgFetchV2Dl.headers.get("content-disposition") ?? "",
+    /attachment; filename="observatory-rain-art-v2\.png"/,
+  );
+
+  // Delete artwork v1 -> v1 unlinked, v2 remains active
+  const delImgV1Res = await resonare.app.request(`/api/scenes/${created.id}/images/${imgV1.id}`, {
+    method: "DELETE",
+  });
+  assert.equal(delImgV1Res.status, 200);
+  assert.equal(existsSync(imgV1DiskPath), false);
+  assert.equal(existsSync(imgV2DiskPath), true);
+  const imgActiveRes = await resonare.app.request(`/api/scenes/${created.id}/image`);
+  assert.equal(imgActiveRes.status, 200);
 
   // 7. Cost Ledger check before and after deleting scene (both estimated max and real cost)
   const costsBeforeRes = await resonare.app.request("/api/costs");
@@ -331,10 +378,10 @@ test("API workflow: analyze, async 202 generate, 409 lock, multi-turn chaining, 
     byModel: Array<{ model: string; calls: number; estimatedCostUsd: number; costUsd: number }>;
     byScene: Array<{ sceneId: string | null; deleted: boolean; costUsd: number }>;
   };
-  // 1 helium analyze ($0.0255) + 3 lyria songs ($0.30) + 1 image ($0.0381) = $0.3636
-  assert.equal(costsBefore.totalCalls, 5);
-  assert.equal(costsBefore.totalCostUsd, 0.3636);
-  assert.ok(costsBefore.totalEstimatedCostUsd > 0.33);
+  // 1 gemini-4-neon analyze ($0.051) + 3 lyria songs ($0.30) + 2 images ($0.0762) = $0.4272
+  assert.equal(costsBefore.totalCalls, 6);
+  assert.equal(costsBefore.totalCostUsd, 0.4272);
+  assert.ok(costsBefore.totalEstimatedCostUsd > 0.37);
 
   const csvRes = await resonare.app.request("/api/costs?format=csv");
   assert.equal(csvRes.status, 200);
@@ -342,24 +389,24 @@ test("API workflow: analyze, async 202 generate, 409 lock, multi-turn chaining, 
   const csvBody = await csvRes.text();
   assert.match(csvBody, /estimated_cost_usd,cost_usd/);
   assert.match(csvBody, /lyria-4/);
-  assert.match(csvBody, /gemini-helium/);
+  assert.match(csvBody, /gemini-4-neon/);
   assert.match(csvBody, /gemini-nano-banana-2\.1/);
 
-  // 8. Delete scene -> audio & image files cleaned up on disk, cost history preserved!
+  // 8. Delete scene -> audio & remaining image files cleaned up on disk, cost history preserved!
   const v1Path = path.join(dir, "audio", v1.audioFilename);
   const v3Path = path.join(dir, "audio", afterV3.takes[2].audioFilename);
   const delRes = await resonare.app.request(`/api/scenes/${created.id}`, { method: "DELETE" });
   assert.equal(delRes.status, 200);
   assert.equal(existsSync(v1Path), false);
   assert.equal(existsSync(v3Path), false);
-  assert.equal(existsSync(imgDiskPath), false);
+  assert.equal(existsSync(imgV2DiskPath), false);
 
   const costsAfterRes = await resonare.app.request("/api/costs");
   const costsAfter = (await costsAfterRes.json()) as {
     totalCostUsd: number;
     byScene: Array<{ deleted: boolean; sceneTitle: string }>;
   };
-  assert.equal(costsAfter.totalCostUsd, 0.3636);
+  assert.equal(costsAfter.totalCostUsd, 0.4272);
   assert.equal(costsAfter.byScene[0].deleted, true);
   assert.equal(costsAfter.byScene[0].sceneTitle, "Observatory Rain");
 });

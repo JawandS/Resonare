@@ -7,14 +7,21 @@ import {
 
 export { PRICING_SCHEDULE, estimateMaxBoundCosts, roundUsd };
 
-export function calculateHeliumCostUsd(usage: TokenUsage): number {
+/**
+ * Official gemini-4-neon Standard Paid Tier pricing:
+ * - Input: $3.00 / 1M tokens
+ * - Implicit cached input: $0.15 / 1M tokens
+ * - Output (including thinking tokens): $15.00 / 1M tokens
+ */
+export function calculateAnalysisCostUsd(usage: TokenUsage): number {
   const cached = Math.max(0, Math.min(usage.cachedTokens, usage.inputTokens));
   const uncachedInput = Math.max(0, usage.inputTokens - cached);
   const billedOutput = Math.max(0, usage.outputTokens) + Math.max(0, usage.thoughtTokens);
 
-  const inputCost = (uncachedInput / 1_000_000) * PRICING_SCHEDULE.heliumInputPerMillionUsd;
-  const cachedCost = (cached / 1_000_000) * PRICING_SCHEDULE.heliumCachedInputPerMillionUsd;
-  const outputCost = (billedOutput / 1_000_000) * PRICING_SCHEDULE.heliumOutputPerMillionUsd;
+  const inputCost = (uncachedInput / 1_000_000) * PRICING_SCHEDULE.analysisInputPerMillionUsd;
+  const cachedCost =
+    (cached / 1_000_000) * PRICING_SCHEDULE.analysisCachedInputPerMillionUsd;
+  const outputCost = (billedOutput / 1_000_000) * PRICING_SCHEDULE.analysisOutputPerMillionUsd;
 
   return roundUsd(inputCost + cachedCost + outputCost);
 }

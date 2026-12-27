@@ -8,12 +8,12 @@ import {
   type VocalMode,
 } from "../shared/types.ts";
 import {
-  calculateHeliumCostUsd,
+  calculateAnalysisCostUsd,
   calculateImageCostUsd,
   calculateLyriaCostUsd,
 } from "./pricing.ts";
 
-export const ANALYSIS_MODEL = "gemini-helium";
+export const ANALYSIS_MODEL = "gemini-4-neon";
 export const MUSIC_MODEL = "lyria-4";
 export const IMAGE_MODEL = "gemini-nano-banana-2.1";
 export const LYRIA_TIMEOUT_MS = 300_000;
@@ -161,16 +161,18 @@ function buildAnalysisPrompt(params: AnalyzeSceneParams): string {
     : "User musical direction: None specified (derive organically from the author's actual tone and subtext).";
 
   return [
-    "You are a nuanced film and literary score music supervisor.",
-    "Read the complete book scene below carefully for AUTHORIAL INTENT, SUBTEXT, HUMOR, AND ACTUAL STAKES before choosing any musical style.",
-    "CRITICAL RULE: Do not anchor literally on surface setting nouns (such as 'helicopter', 'soldier', 'weapons', 'military', 'sword', 'storm', 'blood') when the actual scene is dry sarcasm, workplace frustration, banter, slice-of-life, wry comedy, or quiet reflection.",
-    "Calibrate intensity strictly to what is genuinely happening emotionally on a 1/5 to 5/5 scale. Most opening, dialogue, travel, or satirical scenes belong at 1/5 to 2/5 (understated, quirky, intimate, dry, or gently rhythmic) rather than 4/5-5/5 blockbuster action or thriller intensity.",
-    "In 'avoid', explicitly forbid over-dramatic genre cliches (like distorted trailer brass, aggressive combat percussion, or horror drones) whenever the scene does not earn them.",
+    "You are an acclaimed prestige-cinema and literary film composer (in the grounded tradition of Gustavo Santaolalla, Max Richter, Trent Reznor & Atticus Ross, Nicholas Britell, and Thomas Newman).",
+    "Read the complete book scene below carefully for AUTHORIAL INTENT, SUBTEXT, CHARACTER PERSPECTIVE, AND REAL EMOTIONAL STAKES before choosing any musical style.",
+    "TWO CRITICAL GUARDRAILS AGAINST CARICATURE:",
+    "1. NEVER over-dramatize surface setting nouns (such as 'helicopter', 'soldier', 'weapons', 'military', 'sword', 'storm', 'blood') into blockbuster action/thriller tropes (distorted trailer brass, combat percussion, ominous horror drones) when the actual scene is quiet, fatigued, conversational, or low-stakes.",
+    "2. NEVER turn dry cynicism, wry inner monologue, weariness, or irritation toward a bad boss/companion into goofy sitcom or cartoon music! Strictly avoid words and tropes like 'quirky', 'comedic', 'jaunty', 'playful', 'clumsy', 'pompous muted bassoon', 'sneaky pizzicato strings', 'woodblock shuffles', 'clavinet stabs', or 'deadpan stings' unless the text is explicitly slapstick farce.",
+    "Instead, score the REAL human feeling underneath the narrator's voice (e.g., for an exhausted soldier biting his tongue on a hot flight home with an incompetent superior, write a grounded, mature, weary, slightly dusty ambient/minimalist cue: muted electric guitar or warm Rhodes, subtle steady low pulse, restrained acoustic texture, understated tension and fatigue).",
+    "Calibrate intensity honestly on a 1/5 to 5/5 scale. In 'avoid', explicitly exclude BOTH over-intense action clichés AND goofy/cartoonish comedy clichés.",
     `Reading-speed alignment: the text has ${alignment.wordCount} words (~${formatDuration(alignment.rawReadingSeconds)} silent reading at ${alignment.readingWpm} WPM).`,
     `Dynamic length bounds: ${params.minSeconds}s (${minLabel}) to ${params.maxSeconds}s (${maxLabel}). Target recommendedSeconds closely around ${alignment.targetSeconds}s (${formatDuration(alignment.targetSeconds)}) so the music paces with the reader.`,
     `Vocal setting: ${vocalLabel}.`,
     directionLine,
-    "Map narrativeArc timestamps proportionally to the reader's progress through the prose from 0:00 up to recommendedSeconds, and keep every field tight, specific, and immediately editable.",
+    "Map narrativeArc timestamps proportionally to the reader's progress through the prose from 0:00 up to recommendedSeconds, and keep every field tight, mature, grounded, and immediately editable.",
     "",
     "<scene>",
     params.sceneText,
@@ -419,7 +421,7 @@ export class LiveGeminiProvider implements GeminiProvider {
 
       const text = extractTextFromInteraction(interaction);
       if (!text) {
-        throw new Error("Empty structured response from gemini-helium.");
+        throw new Error(`Empty structured response from ${ANALYSIS_MODEL}.`);
       }
       const parsed = JSON.parse(text) as Partial<MusicalBrief>;
       const fallbackAlignment = computeReadingAlignment({
@@ -452,7 +454,7 @@ export class LiveGeminiProvider implements GeminiProvider {
       };
 
       const usage = extractUsage(interaction);
-      const costUsd = calculateHeliumCostUsd(usage);
+      const costUsd = calculateAnalysisCostUsd(usage);
 
       return {
         brief,

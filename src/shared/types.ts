@@ -29,10 +29,17 @@ export interface TokenUsage {
 }
 
 export interface SceneImage {
+  id: string;
+  sceneId: string;
+  version: number;
+  interactionId: string | null;
+  prompt: string;
   filename: string;
   mimeType: string;
+  byteSize: number;
+  estimatedCostUsd: number;
   costUsd: number;
-  updatedAt: string;
+  createdAt: string;
 }
 
 export interface Take {
@@ -65,7 +72,9 @@ export interface Scene {
   status: SceneStatus;
   lastError: string | null;
   activeTakeId: string | null;
+  activeImageId: string | null;
   image: SceneImage | null;
+  images: SceneImage[];
   totalEstimatedCostUsd: number;
   totalCostUsd: number;
   createdAt: string;
@@ -82,6 +91,7 @@ export interface SceneSummary {
   vocalMode: VocalMode;
   status: SceneStatus;
   takeCount: number;
+  imageCount: number;
   hasImage: boolean;
   activeTakeId: string | null;
   activeTakeDurationSeconds: number | null;
@@ -130,9 +140,10 @@ export interface SceneCostBreakdown {
 }
 
 export interface PricingSchedule {
-  heliumInputPerMillionUsd: number;
-  heliumCachedInputPerMillionUsd: number;
-  heliumOutputPerMillionUsd: number;
+  analysisModel: string;
+  analysisInputPerMillionUsd: number;
+  analysisCachedInputPerMillionUsd: number;
+  analysisOutputPerMillionUsd: number;
   lyriaPerSongUsd: number;
   imageInputPerMillionUsd: number;
   imageTextOutputPerMillionUsd: number;
@@ -245,9 +256,10 @@ export function computeReadingAlignment(params: {
 }
 
 export const PRICING_SCHEDULE: PricingSchedule = {
-  heliumInputPerMillionUsd: 1.5,
-  heliumCachedInputPerMillionUsd: 0.075,
-  heliumOutputPerMillionUsd: 7.5,
+  analysisModel: "gemini-4-neon",
+  analysisInputPerMillionUsd: 3.0,
+  analysisCachedInputPerMillionUsd: 0.15,
+  analysisOutputPerMillionUsd: 15.0,
   lyriaPerSongUsd: 0.1,
   imageInputPerMillionUsd: 1.5,
   imageTextOutputPerMillionUsd: 7.5,
@@ -308,8 +320,8 @@ export function estimateMaxBoundCosts(params: {
   const estimatedMaxOutputTokens = Math.round(1400 + (clampedMax / MAX_TARGET_SECONDS) * 2600);
 
   const previewMaxUsd = roundUsd(
-    (estimatedInputTokens / 1_000_000) * PRICING_SCHEDULE.heliumInputPerMillionUsd +
-      (estimatedMaxOutputTokens / 1_000_000) * PRICING_SCHEDULE.heliumOutputPerMillionUsd,
+    (estimatedInputTokens / 1_000_000) * PRICING_SCHEDULE.analysisInputPerMillionUsd +
+      (estimatedMaxOutputTokens / 1_000_000) * PRICING_SCHEDULE.analysisOutputPerMillionUsd,
   );
   const musicMaxUsd = PRICING_SCHEDULE.lyriaPerSongUsd;
   const imageInputTokens = Math.min(4000, Math.ceil((Math.min(safeChars, 6000) + 500) / 3.5));

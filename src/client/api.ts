@@ -5,6 +5,7 @@ import type {
   CostSummary,
   MusicalBrief,
   Scene,
+  SceneImage,
   SceneSummary,
   VocalMode,
 } from "../shared/types";
@@ -97,6 +98,7 @@ export const api = {
       vocalMode?: VocalMode;
       musicalBrief?: MusicalBrief | null;
       activeTakeId?: string | null;
+      activeImageId?: string | null;
     },
   ) =>
     requestJson<{ scene: Scene }>(`/api/scenes/${encodeURIComponent(id)}`, {
@@ -176,7 +178,7 @@ export const api = {
       vocalMode: VocalMode;
     },
   ) =>
-    requestJson<{ scene: Scene; costEvent: CostEvent }>(
+    requestJson<{ scene: Scene; image: SceneImage; costEvent: CostEvent }>(
       `/api/scenes/${encodeURIComponent(id)}/image`,
       {
         method: "POST",
@@ -184,11 +186,22 @@ export const api = {
       },
     ),
 
+  deleteImageTake: (sceneId: string, imageId: string) =>
+    requestJson<{ deleted: boolean; scene: Scene }>(
+      `/api/scenes/${encodeURIComponent(sceneId)}/images/${encodeURIComponent(imageId)}`,
+      { method: "DELETE" },
+    ),
+
   deleteImage: (id: string) =>
     requestJson<{ deleted: boolean; scene: Scene }>(
       `/api/scenes/${encodeURIComponent(id)}/image`,
       { method: "DELETE" },
     ),
+
+  imageTakeUrl: (sceneId: string, imageId: string, download = false) =>
+    `/api/scenes/${encodeURIComponent(sceneId)}/images/${encodeURIComponent(imageId)}${
+      download ? "?download=1" : ""
+    }`,
 
   imageUrl: (sceneId: string, versionKey: string, download = false) =>
     `/api/scenes/${encodeURIComponent(sceneId)}/image?v=${encodeURIComponent(versionKey)}${

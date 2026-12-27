@@ -99,14 +99,15 @@ function safeDownloadFilename(title: string, version: number): string {
   return `${slug || "resonare-theme"}-v${version}.mp3`;
 }
 
-function safeImageDownloadFilename(title: string, mimeType: string): string {
+function safeImageDownloadFilename(title: string, mimeType: string, version?: number): string {
   const slug = title
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 48);
   const ext = mimeType.includes("jpeg") || mimeType.includes("jpg") ? "jpg" : "png";
-  return `${slug || "resonare-scene"}.${ext}`;
+  const suffix = version !== undefined ? `-art-v${version}` : "";
+  return `${slug || "resonare-scene"}${suffix}.${ext}`;
 }
 
 function csvCell(value: string | number | null | undefined): string {
@@ -383,6 +384,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       vocalMode?: VocalMode;
       musicalBrief?: MusicalBrief | null;
       activeTakeId?: string | null;
+      activeImageId?: string | null;
     };
 
     if (body.sceneText !== undefined && typeof body.sceneText === "string" && !body.sceneText.trim()) {
@@ -399,6 +401,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       vocalMode: body.vocalMode,
       musicalBrief: body.musicalBrief,
       activeTakeId: body.activeTakeId,
+      activeImageId: body.activeImageId,
     });
 
     if (!updated) {
@@ -413,17 +416,19 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
     if (!result.deleted) {
       return c.json({ error: "Scene not found." }, 404);
     }
-    const cleanups = result.audioFilenames.map((filename) =>
-      unlinkSafe(path.join(config.audioDir, path.basename(filename))),
-    );
-    if (result.imageFilename) {
-      cleanups.push(unlinkSafe(path.join(config.imageDir, path.basename(result.imageFilename))));
-    }
+    const cleanups = [
+      ...result.audioFilenames.map((filename) =>
+        unlinkSafe(path.join(config.audioDir, path.basename(filename))),
+      ),
+      ...result.imageFilenames.map((filename) =>
+        unlinkSafe(path.join(config.imageDir, path.basename(filename))),
+      ),
+    ];
     await Promise.all(cleanups);
     return c.json({ deleted: true });
   });
 
-  // Scene Artwork Generation (gemini-nano-banana-2.1, tracked in cost_events)
+  // Scene Artwork Generation (gemini-nano-banana-2.1, versioned takes, tracked in cost_events)
   app.post("/api/scenes/:id/image", async (c) => {
     const id = c.req.param("id");
     let scene = store.getScene(id);
@@ -476,6 +481,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       const costEvent = store.recordCostEvent({
         sceneId: id,
         sceneTitle: scene.title,
+        takeId: imageId,
         operation: "image",
         model: IMAGE_MODEL,
         interactionId: result.interactionId,
@@ -485,25 +491,70 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
         pricingNote: "$0.0336/1K image ($30/1M image tokens) + $1.50/1M in, $7.50/1M text+thought",
       });
 
-      const { scene: updated, previousFilename } = store.setSceneImage(id, {
+      const added = store.addSceneImageTake(id, {
+        imageId,
+        interactionId: result.interactionId,
+        prompt,
         filename,
         mimeType: result.mimeType,
+        byteSize: result.imageBuffer.byteLength,
+        estimatedCostUsd: maxEstimate.imageMaxUsd,
         costUsd: result.costUsd,
       });
 
-      if (!updated) {
+      if (!added) {
         await unlinkSafe(imagePath);
         return c.json({ error: "Scene not found." }, 404);
       }
-      if (previousFilename && previousFilename !== filename) {
-        await unlinkSafe(path.join(config.imageDir, path.basename(previousFilename)));
-      }
 
-      return c.json({ scene: updated, costEvent });
+      return c.json({ scene: added.scene, image: added.image, costEvent });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Image generation failed.";
       return c.json({ error: message }, 502);
     }
+  });
+
+  app.get("/api/scenes/:id/images/:imageId", (c) => {
+    const id = c.req.param("id");
+    const imageId = c.req.param("imageId");
+    const image = store.getSceneImageTake(id, imageId);
+    if (!image) {
+      return c.json({ error: "Scene image not found." }, 404);
+    }
+    const filePath = path.join(config.imageDir, path.basename(image.filename));
+    if (!existsSync(filePath)) {
+      return c.json({ error: "Image file not found." }, 404);
+    }
+    const fileSize = statSync(filePath).size;
+    const headers = new Headers({
+      "Content-Type": image.mimeType || "image/png",
+      "Content-Length": String(fileSize),
+      "Cache-Control": "private, max-age=31536000, immutable",
+    });
+    if (c.req.query("download") === "1") {
+      const scene = store.getScene(id);
+      const downloadName = safeImageDownloadFilename(
+        scene?.title ?? "resonare-scene",
+        image.mimeType,
+        image.version,
+      );
+      headers.set("Content-Disposition", `attachment; filename="${downloadName}"`);
+    }
+    const stream = Readable.toWeb(createReadStream(filePath)) as ReadableStream;
+    return new Response(stream, { status: 200, headers });
+  });
+
+  app.delete("/api/scenes/:id/images/:imageId", async (c) => {
+    const id = c.req.param("id");
+    const imageId = c.req.param("imageId");
+    const result = store.deleteSceneImageTake(id, imageId);
+    if (!result.deleted) {
+      return c.json({ error: "Scene image not found." }, 404);
+    }
+    if (result.filename) {
+      await unlinkSafe(path.join(config.imageDir, path.basename(result.filename)));
+    }
+    return c.json({ deleted: true, scene: result.scene });
   });
 
   app.get("/api/scenes/:id/image", (c) => {
@@ -520,10 +571,16 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
     const headers = new Headers({
       "Content-Type": scene.image.mimeType || "image/png",
       "Content-Length": String(fileSize),
-      "Cache-Control": "private, max-age=31536000, immutable",
+      "Cache-Control": c.req.query("v")
+        ? "private, max-age=31536000, immutable"
+        : "private, no-cache",
     });
     if (c.req.query("download") === "1") {
-      const downloadName = safeImageDownloadFilename(scene.title, scene.image.mimeType);
+      const downloadName = safeImageDownloadFilename(
+        scene.title,
+        scene.image.mimeType,
+        scene.image.version,
+      );
       headers.set("Content-Disposition", `attachment; filename="${downloadName}"`);
     }
     const stream = Readable.toWeb(createReadStream(filePath)) as ReadableStream;
@@ -555,7 +612,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
     return c.json({ deleted: true, scene: store.getScene(sceneId) });
   });
 
-  // Preview Direction (gemini-helium structured brief, zero music cost)
+  // Preview Direction (gemini-4-neon structured brief, zero music cost)
   app.post("/api/scenes/:id/analyze", async (c) => {
     const id = c.req.param("id");
     let scene = store.getScene(id);
@@ -613,7 +670,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
         usage: result.usage,
         estimatedCostUsd: maxEstimate.previewMaxUsd,
         costUsd: result.costUsd,
-        pricingNote: `$1.50/1M in, $0.075/1M cached, $7.50/1M out+thought (max bound ${formatDuration(scene.maxSeconds)})`,
+        pricingNote: `$3.00/1M in, $0.15/1M cached, $15.00/1M out+thought (max bound ${formatDuration(scene.maxSeconds)})`,
       });
 
       const updated = store.updateScene(id, {
@@ -680,7 +737,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
         const provider = getProvider();
         let activeSnapshot = sceneSnapshot;
 
-        // Automatically interpret literary subtext and emotional stakes via gemini-helium
+        // Automatically interpret literary subtext and emotional stakes via gemini-4-neon
         // when no musical brief exists yet, preventing lyria-4 from over-reacting to surface words.
         if (!activeSnapshot.musicalBrief) {
           const analysis = await provider.analyzeScene({
@@ -700,7 +757,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
             usage: analysis.usage,
             estimatedCostUsd: maxEstimate.previewMaxUsd,
             costUsd: analysis.costUsd,
-            pricingNote: `$1.50/1M in, $0.075/1M cached, $7.50/1M out+thought (auto-brief before compose)`,
+            pricingNote: `$3.00/1M in, $0.15/1M cached, $15.00/1M out+thought (auto-brief before compose)`,
           });
           const withBrief = store.updateScene(id, { musicalBrief: analysis.brief });
           if (withBrief) {

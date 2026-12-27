@@ -24,6 +24,7 @@ import {
   type CostSummary,
   type MusicalBrief,
   type Scene,
+  type SceneImage,
   type SceneSummary,
   type Take,
   type VocalMode,
@@ -220,7 +221,7 @@ function SongPlanView({ plan }: { plan: string }) {
       const line = raw.trim();
       if (!line) continue;
       const strippedQuote = line.replace(/^>\s?/, "");
-      if (/^(is_full_song|is_instrumental|mosic|duration_secs)\s*:/i.test(strippedQuote)) {
+      if (/^(is_full_song|is_instrumental|mosic|duration_secs|bpm)\s*:/i.test(strippedQuote)) {
         continue;
       }
       if (/^#{1,6}\s+/.test(line)) {
@@ -482,6 +483,7 @@ export function App() {
   const [vocalMode, setVocalMode] = useState<VocalMode>("instrumental");
   const [musicalBrief, setMusicalBrief] = useState<MusicalBrief | null>(null);
   const [selectedTakeId, setSelectedTakeId] = useState<string | null>(null);
+  const [selectedImageId, setSelectedImageId] = useState<string | null>(null);
   const [actualAudioSeconds, setActualAudioSeconds] = useState<number | null>(null);
   const [editInstruction, setEditInstruction] = useState("");
 
@@ -527,6 +529,7 @@ export function App() {
     setVocalMode(scene.vocalMode);
     setMusicalBrief(scene.musicalBrief);
     setSelectedTakeId(scene.activeTakeId ?? scene.takes.at(-1)?.id ?? null);
+    setSelectedImageId(scene.activeImageId ?? scene.images.at(-1)?.id ?? scene.image?.id ?? null);
     setActualAudioSeconds(null);
   }, []);
 
@@ -541,6 +544,7 @@ export function App() {
     setVocalMode("instrumental");
     setMusicalBrief(null);
     setSelectedTakeId(null);
+    setSelectedImageId(null);
     setActualAudioSeconds(null);
     setEditInstruction("");
     setErrorMessage(null);
@@ -840,16 +844,19 @@ export function App() {
           ? {
               ...prev,
               image: res.scene.image,
+              images: res.scene.images,
+              activeImageId: res.scene.activeImageId,
               totalCostUsd: res.scene.totalCostUsd,
               totalEstimatedCostUsd: res.scene.totalEstimatedCostUsd,
               updatedAt: res.scene.updatedAt,
             }
           : res.scene,
       );
+      setSelectedImageId(res.image.id);
       void refreshLibrary();
       void refreshCosts();
       setNotice(
-        `Artwork ready (Est. ≤ ${formatUsd(res.costEvent.estimatedCostUsd)} · Real ${formatUsd(res.costEvent.costUsd)}).`,
+        `Artwork v${res.image.version} ready (Est. ≤ ${formatUsd(res.costEvent.estimatedCostUsd)} · Real ${formatUsd(res.costEvent.costUsd)}).`,
       );
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -862,15 +869,23 @@ export function App() {
     }
   };
 
-  const handleDeleteImage = async () => {
-    if (!activeScene?.image || generatingImage) return;
+  const handleDeleteImage = async (img: SceneImage) => {
+    if (!activeScene || generatingImage) return;
     try {
-      const res = await api.deleteImage(activeScene.id);
+      const res = await api.deleteImageTake(activeScene.id, img.id);
       setActiveScene((prev) =>
-        prev && prev.id === res.scene.id ? { ...prev, image: null } : res.scene,
+        prev && prev.id === res.scene.id
+          ? {
+              ...prev,
+              image: res.scene.image,
+              images: res.scene.images,
+              activeImageId: res.scene.activeImageId,
+            }
+          : res.scene,
       );
+      setSelectedImageId(res.scene.activeImageId ?? res.scene.images.at(-1)?.id ?? null);
       void refreshLibrary();
-      setNotice("Artwork removed.");
+      setNotice(`Deleted artwork v${img.version}.`);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "Failed to remove artwork.");
     }
@@ -898,7 +913,12 @@ export function App() {
       });
       setActiveScene((prev) =>
         prev && prev.id === res.scene.id
-          ? { ...res.scene, image: prev.image ?? res.scene.image }
+          ? {
+              ...res.scene,
+              image: prev.image ?? res.scene.image,
+              images: prev.images.length >= res.scene.images.length ? prev.images : res.scene.images,
+              activeImageId: prev.activeImageId ?? res.scene.activeImageId,
+            }
           : res.scene,
       );
       void refreshLibrary();
@@ -952,6 +972,17 @@ export function App() {
       activeScene.takes[activeScene.takes.length - 1]
     );
   }, [activeScene, selectedTakeId]);
+
+  const selectedImage: SceneImage | null = useMemo(() => {
+    if (!activeScene) return null;
+    if (activeScene.images.length > 0) {
+      return (
+        activeScene.images.find((img) => img.id === selectedImageId) ??
+        activeScene.images[activeScene.images.length - 1]
+      );
+    }
+    return activeScene.image;
+  }, [activeScene, selectedImageId]);
 
   const handleRefine = async (e: FormEvent) => {
     e.preventDefault();
@@ -1557,28 +1588,28 @@ export function App() {
                 >
                   {generatingImage
                     ? "Generating..."
-                    : activeScene?.image
+                    : selectedImage
                       ? `Regenerate (≤ ${formatUsd(maxEstimate.imageMaxUsd)})`
                       : `Generate Artwork (≤ ${formatUsd(maxEstimate.imageMaxUsd)})`}
                 </button>
-                {activeScene?.image && (
+                {activeScene && selectedImage && (
                   <>
                     <a
                       className="icon-btn"
-                      href={api.imageUrl(activeScene.id, activeScene.image.filename, true)}
+                      href={api.imageTakeUrl(activeScene.id, selectedImage.id, true)}
                       download
-                      aria-label="Download scene artwork"
-                      title="Download artwork"
+                      aria-label={`Download artwork v${selectedImage.version}`}
+                      title={`Download artwork v${selectedImage.version}`}
                     >
                       <IconDownload />
                     </a>
                     <button
                       type="button"
                       className="icon-btn icon-btn-danger"
-                      aria-label="Delete artwork"
-                      title="Delete artwork"
+                      aria-label={`Delete artwork v${selectedImage.version}`}
+                      title={`Delete artwork v${selectedImage.version}`}
                       disabled={generatingImage}
-                      onClick={() => void handleDeleteImage()}
+                      onClick={() => void handleDeleteImage(selectedImage)}
                     >
                       <IconTrash />
                     </button>
@@ -1587,18 +1618,36 @@ export function App() {
               </div>
             </div>
 
-            {activeScene?.image && (
+            {activeScene && activeScene.images.length > 0 && (
+              <div className="takes-list" role="group" aria-label="Artwork versions">
+                {activeScene.images.map((img) => (
+                  <button
+                    key={img.id}
+                    type="button"
+                    className="take-tab tabular"
+                    aria-pressed={selectedImage?.id === img.id}
+                    onClick={() => setSelectedImageId(img.id)}
+                  >
+                    <span>v{img.version}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {activeScene && selectedImage && (
               <>
                 <div className="artwork-frame">
                   <img
                     className="artwork-img"
-                    src={api.imageUrl(activeScene.id, activeScene.image.filename)}
-                    alt={`Illustration for ${activeScene.title}`}
+                    src={api.imageTakeUrl(activeScene.id, selectedImage.id)}
+                    alt={`Artwork v${selectedImage.version} for ${activeScene.title}`}
                   />
                 </div>
                 <div className="meta-line tabular">
-                  <span>16:9 · 1K · Real {formatUsd(activeScene.image.costUsd)}</span>
-                  <span>{new Date(activeScene.image.updatedAt).toLocaleString()}</span>
+                  <span>
+                    v{selectedImage.version} · 16:9 · 1K · Real {formatUsd(selectedImage.costUsd)}
+                  </span>
+                  <span>{new Date(selectedImage.createdAt).toLocaleString()}</span>
                 </div>
               </>
             )}
@@ -1894,8 +1943,8 @@ export function App() {
           )}
 
           <p className="cost-footnote tabular">
-            Rates: lyria-4 $0.10 flat/song (45s–5:00) · gemini-helium $1.50/1M input ($0.075/1M
-            cached), $7.50/1M output+thought · gemini-nano-banana-2.1 $0.0336/1K image ($30/1M image
+            Rates: lyria-4 $0.10 flat/song (45s–5:00) · gemini-4-neon $3.00/1M input ($0.15/1M
+            cached), $15.00/1M output+thought · gemini-nano-banana-2.1 $0.0336/1K image ($30/1M image
             tokens) + $1.50/1M input, $7.50/1M text+thought. Deleted scenes remain in the ledger.
           </p>
         </div>
@@ -1978,8 +2027,8 @@ export function App() {
         <div className="dialog-body">
           <h1 id="delete-dialog-title">Delete scene?</h1>
           <p style={{ margin: 0 }}>
-            Removes &ldquo;{activeScene?.title}&rdquo; and all saved audio takes from disk. Cost
-            history is preserved.
+            Removes &ldquo;{activeScene?.title}&rdquo; and all saved audio and artwork takes from
+            disk. Cost history is preserved.
           </p>
           <form method="dialog" className="dialog-actions">
             <button type="submit" value="cancel" className="btn" autoFocus>

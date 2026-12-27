@@ -5,7 +5,7 @@ import { DEFAULT_PRODUCTION_PASSPHRASE, loadConfig } from "../src/server/config.
 import { decryptSecret, encryptSecret, maskApiKey } from "../src/server/crypto.ts";
 import { buildInitialMusicPrompt } from "../src/server/gemini.ts";
 import {
-  calculateHeliumCostUsd,
+  calculateAnalysisCostUsd,
   calculateImageCostUsd,
   calculateLyriaCostUsd,
   estimateMaxBoundCosts,
@@ -17,14 +17,15 @@ import {
   type Scene,
 } from "../src/shared/types.ts";
 
-test("pricing: calculates gemini-helium token costs and max-bound estimates", () => {
-  const cost = calculateHeliumCostUsd({
+test("pricing: calculates gemini-4-neon token costs and max-bound estimates", () => {
+  // 600k uncached ($1.80) + 400k cached ($0.06) + 300k out+thought ($4.50) = $6.36
+  const cost = calculateAnalysisCostUsd({
     inputTokens: 1_000_000,
     cachedTokens: 400_000,
     outputTokens: 200_000,
     thoughtTokens: 100_000,
   });
-  assert.equal(cost, 3.18);
+  assert.equal(cost, 6.36);
   assert.equal(calculateLyriaCostUsd(), 0.1);
 
   // 1K image: 2000 in ($0.003) + 200 thought ($0.0015) + 1120 image tokens ($0.0336) = $0.0381
@@ -139,7 +140,9 @@ test("gemini prompt builder: aligns duration to WPM reading speed inside min/max
     status: "idle",
     lastError: null,
     activeTakeId: null,
+    activeImageId: null,
     image: null,
+    images: [],
     totalEstimatedCostUsd: 0,
     totalCostUsd: 0,
     createdAt: new Date().toISOString(),

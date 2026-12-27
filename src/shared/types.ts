@@ -177,6 +177,7 @@ export interface ApiKeyStatus {
 export interface PublicSharedTake {
   sceneId: string;
   sceneTitle: string;
+  sceneText: string;
   vocalMode: VocalMode;
   mood: string | null;
   tempoBpm: string | null;

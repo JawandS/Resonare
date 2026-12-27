@@ -623,16 +623,6 @@ function SharedTakeView({ sceneId, takeId }: { sceneId: string; takeId: string }
           </div>
         ) : (
           <article className="share-card">
-            {share.imageUrl && (
-              <div className="artwork-frame">
-                <img
-                  className="artwork-img"
-                  src={share.imageUrl}
-                  alt={`Artwork for ${share.sceneTitle}`}
-                />
-              </div>
-            )}
-
             <div className="share-header">
               <div className="share-title-block">
                 <h1 className="share-title">{share.sceneTitle}</h1>
@@ -663,6 +653,7 @@ function SharedTakeView({ sceneId, takeId }: { sceneId: string; takeId: string }
               </button>
             </div>
 
+            {/* 1. Audio */}
             <div className="player-block" style={{ borderBlockStart: 0, paddingBlockStart: 0 }}>
               <BroadsheetPlayer
                 src={share.audioUrl}
@@ -676,34 +667,60 @@ function SharedTakeView({ sceneId, takeId }: { sceneId: string; takeId: string }
               </div>
             </div>
 
-            {(share.mood || share.tempoBpm || share.instrumentation) && (
-              <div className="share-brief-grid">
-                {share.mood && (
-                  <div className="share-brief-item">
-                    <span className="share-brief-label">Mood</span>
-                    <span className="share-brief-value">{share.mood}</span>
-                  </div>
-                )}
-                {share.tempoBpm && (
-                  <div className="share-brief-item">
-                    <span className="share-brief-label">Tempo</span>
-                    <span className="share-brief-value tabular">{share.tempoBpm}</span>
-                  </div>
-                )}
-                {share.instrumentation && (
-                  <div className="share-brief-item">
-                    <span className="share-brief-label">Instrumentation</span>
-                    <span className="share-brief-value">{share.instrumentation}</span>
-                  </div>
-                )}
+            {/* 2. Image */}
+            {share.imageUrl && (
+              <div className="artwork-frame">
+                <img
+                  className="artwork-img"
+                  src={share.imageUrl}
+                  alt={`Artwork for ${share.sceneTitle}`}
+                />
               </div>
             )}
 
-            {share.take.songPlan && (
-              <div className="field">
-                <span className="field-legend">Song Plan</span>
-                <SongPlanView plan={share.take.songPlan} />
-              </div>
+            {/* 3. Scene */}
+            {share.sceneText && (
+              <section className="field" aria-labelledby="share-scene-heading">
+                <h2 id="share-scene-heading" className="field-legend">
+                  Scene
+                </h2>
+                <div className="share-scene-card">
+                  <p className="share-scene-text">{share.sceneText}</p>
+                </div>
+              </section>
+            )}
+
+            {/* 4. Details */}
+            {(share.mood || share.tempoBpm || share.instrumentation || share.take.songPlan) && (
+              <section className="stack" aria-labelledby="share-details-heading">
+                <h2 id="share-details-heading" className="field-legend">
+                  Details
+                </h2>
+                {(share.mood || share.tempoBpm || share.instrumentation) && (
+                  <div className="share-brief-grid">
+                    {share.mood && (
+                      <div className="share-brief-item">
+                        <span className="share-brief-label">Mood</span>
+                        <span className="share-brief-value">{share.mood}</span>
+                      </div>
+                    )}
+                    {share.tempoBpm && (
+                      <div className="share-brief-item">
+                        <span className="share-brief-label">Tempo</span>
+                        <span className="share-brief-value tabular">{share.tempoBpm}</span>
+                      </div>
+                    )}
+                    {share.instrumentation && (
+                      <div className="share-brief-item">
+                        <span className="share-brief-label">Instrumentation</span>
+                        <span className="share-brief-value">{share.instrumentation}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {share.take.songPlan && <SongPlanView plan={share.take.songPlan} />}
+              </section>
             )}
           </article>
         )}
@@ -1931,7 +1948,10 @@ function StudioApp() {
                     type="button"
                     className="take-tab tabular"
                     aria-pressed={selectedImage?.id === img.id}
-                    onClick={() => setSelectedImageId(img.id)}
+                    onClick={() => {
+                      setSelectedImageId(img.id);
+                      void api.updateScene(activeScene.id, { activeImageId: img.id });
+                    }}
                   >
                     <span>v{img.version}</span>
                   </button>

@@ -74,7 +74,9 @@ export function injectSocialMeta(html: string, meta: SocialMeta): string {
     `<meta property="og:title" content="${safeTitle}" />`,
     `<meta property="og:description" content="${safeDesc}" />`,
     `<meta property="og:image" content="${safeImage}" />`,
+    `<meta property="og:image:secure_url" content="${safeImage}" />`,
     `<meta property="og:image:type" content="${safeImageType}" />`,
+    `<meta property="og:image:alt" content="${safeTitle}" />`,
   ];
 
   if (meta.imageWidth && meta.imageHeight) {

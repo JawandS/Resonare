@@ -1028,6 +1028,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
     const share: PublicSharedTake = {
       sceneId: scene.id,
       sceneTitle: scene.title,
+      sceneText: scene.sceneText,
       vocalMode: scene.vocalMode,
       mood: scene.musicalBrief?.mood?.trim() || null,
       tempoBpm: scene.musicalBrief?.tempoBpm?.trim() || null,
@@ -1110,9 +1111,12 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
     return new Response(stream, { status: 200, headers });
   });
 
-  app.get("/api/public/share/:sceneId/:takeId/og-image", (c) => {
+  const serveSharedOgImage = (c: Context) => {
     const sceneId = c.req.param("sceneId");
     const takeId = c.req.param("takeId");
+    if (!sceneId || !takeId) {
+      return c.json({ error: "Shared take not found." }, 404);
+    }
     const scene = store.getScene(sceneId);
     const take = store.getTake(sceneId, takeId);
     if (!scene || !take) {
@@ -1128,21 +1132,29 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
           "Content-Length": String(fileSize),
           "Cache-Control": "public, max-age=3600",
         });
+        if (c.req.method === "HEAD") {
+          return new Response(null, { status: 200, headers });
+        }
         const stream = Readable.toWeb(createReadStream(filePath)) as ReadableStream;
         return new Response(stream, { status: 200, headers });
       }
     }
 
     const png = getDefaultOgPng();
-    return new Response(new Uint8Array(png), {
-      status: 200,
-      headers: {
-        "Content-Type": "image/png",
-        "Content-Length": String(png.byteLength),
-        "Cache-Control": "public, max-age=3600",
-      },
-    });
-  });
+    const headers = {
+      "Content-Type": "image/png",
+      "Content-Length": String(png.byteLength),
+      "Cache-Control": "public, max-age=3600",
+    };
+    if (c.req.method === "HEAD") {
+      return new Response(null, { status: 200, headers });
+    }
+    return new Response(new Uint8Array(png), { status: 200, headers });
+  };
+
+  app.get("/api/public/share/:sceneId/:takeId/og-image", serveSharedOgImage);
+  app.get("/api/public/share/:sceneId/:takeId/og-image.jpg", serveSharedOgImage);
+  app.get("/api/public/share/:sceneId/:takeId/og-image.png", serveSharedOgImage);
 
   // Static client serving with dynamic Open Graph / Twitter social preview injection
   app.get("*", (c) => {
@@ -1151,17 +1163,31 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
     }
 
     const shareMatch = SHARE_PATH_RE.exec(c.req.path);
+    const querySceneId = c.req.query("scene");
+    const queryTakeId = c.req.query("take");
     const buildHtmlSocialMeta = (): SocialMeta => {
       const origin = resolvePublicOrigin(c);
-      if (shareMatch) {
-        const sceneId = decodeURIComponent(shareMatch[1]);
-        const takeId = decodeURIComponent(shareMatch[2]);
-        const scene = store.getScene(sceneId);
-        const take = store.getTake(sceneId, takeId);
+      const targetSceneId = shareMatch
+        ? decodeURIComponent(shareMatch[1])
+        : querySceneId || null;
+      const targetTakeId = shareMatch
+        ? decodeURIComponent(shareMatch[2])
+        : queryTakeId || null;
+
+      if (targetSceneId) {
+        const scene = store.getScene(targetSceneId);
+        const take =
+          scene &&
+          (targetTakeId
+            ? store.getTake(scene.id, targetTakeId)
+            : scene.takes.find((t) => t.id === scene.activeTakeId) ??
+              scene.takes[scene.takes.length - 1] ??
+              null);
         if (scene && take) {
           const encScene = encodeURIComponent(scene.id);
           const encTake = encodeURIComponent(take.id);
           let imageType = "image/png";
+          let imageExt = "png";
           let imageWidth: number | undefined = 1200;
           let imageHeight: number | undefined = 630;
           let versionQuery = "";
@@ -1169,6 +1195,8 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
             const imgPath = path.join(config.imageDir, path.basename(scene.image.filename));
             if (existsSync(imgPath)) {
               imageType = scene.image.mimeType || "image/png";
+              imageExt =
+                imageType.includes("jpeg") || imageType.includes("jpg") ? "jpg" : "png";
               versionQuery = `?v=${encodeURIComponent(scene.image.id)}`;
               const dims = readImageDimensions(imgPath, imageType);
               imageWidth = dims?.width;
@@ -1179,7 +1207,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
             title: `${scene.title} · v${take.version} | Resonare`,
             description: buildShareDescription(scene, take),
             url: `${origin}/s/${encScene}/${encTake}`,
-            imageUrl: `${origin}/api/public/share/${encScene}/${encTake}/og-image${versionQuery}`,
+            imageUrl: `${origin}/api/public/share/${encScene}/${encTake}/og-image.${imageExt}${versionQuery}`,
             imageType,
             imageWidth,
             imageHeight,

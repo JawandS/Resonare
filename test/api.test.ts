@@ -575,9 +575,9 @@ test("public take sharing & social previews: serves unauthenticated read-only ta
     };
   };
   assert.equal(share.sceneTitle, "Midnight Courtyard");
+  assert.equal(share.sceneText, "Snow fell quietly over the empty stone courtyard.");
   assert.equal(share.take.id, take.id);
   assert.equal(share.take.version, 1);
-  assert.equal("sceneText" in share, false);
   assert.equal("totalCostUsd" in share, false);
   assert.equal("costUsd" in share.take, false);
   assert.equal("interactionId" in share.take, false);
@@ -594,9 +594,16 @@ test("public take sharing & social previews: serves unauthenticated read-only ta
   assert.equal(pubRange.status, 206);
   assert.equal(pubRange.headers.get("content-length"), "10");
 
-  // Default fallback OG image is a valid 1200x630 PNG before artwork exists
+  // Default fallback OG image is a valid 1200x630 PNG before artwork exists (GET and HEAD both work unauthenticated)
+  const fallbackOgHead = await resonare.app.request(
+    `/api/public/share/${scene.id}/${take.id}/og-image.png`,
+    { method: "HEAD" },
+  );
+  assert.equal(fallbackOgHead.status, 200);
+  assert.equal(fallbackOgHead.headers.get("content-type"), "image/png");
+
   const fallbackOg = await resonare.app.request(
-    `/api/public/share/${scene.id}/${take.id}/og-image`,
+    `/api/public/share/${scene.id}/${take.id}/og-image.png`,
   );
   assert.equal(fallbackOg.status, 200);
   assert.equal(fallbackOg.headers.get("content-type"), "image/png");
@@ -617,19 +624,35 @@ test("public take sharing & social previews: serves unauthenticated read-only ta
   assert.match(
     html,
     new RegExp(
-      `property="og:image" content="https://resonare\\.jawand\\.dev/api/public/share/${scene.id}/${take.id}/og-image"`,
+      `property="og:image" content="https://resonare\\.jawand\\.dev/api/public/share/${scene.id}/${take.id}/og-image\\.png"`,
     ),
   );
+  assert.match(html, /property="og:image:secure_url"/);
   assert.match(html, /name="twitter:card" content="summary_large_image"/);
 
-  // Once artwork is generated, public og-image serves the scene artwork
+  // Query-param studio URL also injects social preview meta tags
+  const querySharePage = await resonare.app.request(`/?scene=${scene.id}&take=${take.id}`, {
+    headers: { "x-forwarded-proto": "https", host: "resonare.jawand.dev" },
+  });
+  assert.equal(querySharePage.status, 200);
+  assert.match(
+    await querySharePage.text(),
+    /property="og:title" content="Midnight Courtyard · v1 \| Resonare"/,
+  );
+
+  // Once artwork is generated, public og-image serves the scene artwork for both GET and HEAD
   const imgRes = await resonare.app.request(`/api/scenes/${scene.id}/image`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Cookie: cookiePair },
     body: JSON.stringify({}),
   });
   assert.equal(imgRes.status, 200);
-  const artOg = await resonare.app.request(`/api/public/share/${scene.id}/${take.id}/og-image`);
+  const artOgHead = await resonare.app.request(
+    `/api/public/share/${scene.id}/${take.id}/og-image.png`,
+    { method: "HEAD" },
+  );
+  assert.equal(artOgHead.status, 200);
+  const artOg = await resonare.app.request(`/api/public/share/${scene.id}/${take.id}/og-image.png`);
   assert.equal(artOg.status, 200);
   assert.match(await artOg.text(), /^PNG-MOCK-IMAGE-/);
 

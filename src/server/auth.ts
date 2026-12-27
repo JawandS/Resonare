@@ -107,7 +107,11 @@ export function createAuthMiddleware(appPassword: string | null): MiddlewareHand
       return;
     }
     const reqPath = c.req.path;
-    if (reqPath === "/api/health" || reqPath.startsWith("/api/auth/")) {
+    if (
+      reqPath === "/api/health" ||
+      reqPath.startsWith("/api/auth/") ||
+      (c.req.method === "GET" && reqPath.startsWith("/api/public/"))
+    ) {
       await next();
       return;
     }

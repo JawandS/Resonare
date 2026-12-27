@@ -521,3 +521,121 @@ test("cookie auth: enforces APP_PASSWORD with HttpOnly SameSite=Lax cookie acros
   assert.equal(logoutRes.status, 200);
   assert.match(logoutRes.headers.get("set-cookie") ?? "", /Max-Age=0/i);
 });
+
+test("public take sharing & social previews: serves unauthenticated read-only take, range audio, OG meta tags, and PNG fallback while keeping studio routes gated", async (t) => {
+  const dir = makeTempDir();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const provider = new MockGeminiProvider();
+  const resonare = createApp({
+    config: { dataDir: dir, appPassword: "my-studio-passphrase", geminiApiKey: "mock-key" },
+    provider,
+  });
+  t.after(() => resonare.close());
+
+  const loginRes = await resonare.app.request("/api/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password: "my-studio-passphrase" }),
+  });
+  const cookiePair = (loginRes.headers.get("set-cookie") ?? "").split(";")[0];
+
+  const createRes = await resonare.app.request("/api/scenes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: cookiePair },
+    body: JSON.stringify({
+      title: "Midnight Courtyard",
+      sceneText: "Snow fell quietly over the empty stone courtyard.",
+      vocalMode: "instrumental",
+    }),
+  });
+  const { scene } = (await createRes.json()) as { scene: { id: string } };
+
+  await resonare.app.request(`/api/scenes/${scene.id}/generate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: cookiePair },
+    body: JSON.stringify({}),
+  });
+  await resonare.waitForPendingJobs();
+
+  const detail = (await (
+    await resonare.app.request(`/api/scenes/${scene.id}`, { headers: { Cookie: cookiePair } })
+  ).json()) as { scene: { takes: Array<{ id: string; version: number }> } };
+  const take = detail.scene.takes[0];
+
+  // Unauthenticated public JSON endpoint exposes only safe fields
+  const shareRes = await resonare.app.request(`/api/public/share/${scene.id}/${take.id}`);
+  assert.equal(shareRes.status, 200);
+  const { share } = (await shareRes.json()) as {
+    share: Record<string, unknown> & {
+      sceneTitle: string;
+      take: Record<string, unknown> & { id: string; version: number };
+      audioUrl: string;
+      imageUrl: string | null;
+    };
+  };
+  assert.equal(share.sceneTitle, "Midnight Courtyard");
+  assert.equal(share.take.id, take.id);
+  assert.equal(share.take.version, 1);
+  assert.equal("sceneText" in share, false);
+  assert.equal("totalCostUsd" in share, false);
+  assert.equal("costUsd" in share.take, false);
+  assert.equal("interactionId" in share.take, false);
+  assert.equal(share.imageUrl, null);
+
+  // Studio endpoints stay gated (401)
+  assert.equal((await resonare.app.request("/api/scenes")).status, 401);
+  assert.equal((await resonare.app.request(`/api/scenes/${scene.id}/takes/${take.id}/audio`)).status, 401);
+
+  // Public audio streaming supports 206 byte ranges and download without auth
+  const pubRange = await resonare.app.request(share.audioUrl, {
+    headers: { Range: "bytes=0-9" },
+  });
+  assert.equal(pubRange.status, 206);
+  assert.equal(pubRange.headers.get("content-length"), "10");
+
+  // Default fallback OG image is a valid 1200x630 PNG before artwork exists
+  const fallbackOg = await resonare.app.request(
+    `/api/public/share/${scene.id}/${take.id}/og-image`,
+  );
+  assert.equal(fallbackOg.status, 200);
+  assert.equal(fallbackOg.headers.get("content-type"), "image/png");
+  const ogBuf = Buffer.from(await fallbackOg.arrayBuffer());
+  assert.equal(ogBuf.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+  assert.equal(ogBuf.readUInt32BE(16), 1200);
+  assert.equal(ogBuf.readUInt32BE(20), 630);
+
+  // Share page HTML injects dynamic Open Graph + Twitter Card tags with forwarded HTTPS origin
+  const sharePage = await resonare.app.request(`/s/${scene.id}/${take.id}`, {
+    headers: { "x-forwarded-proto": "https", host: "resonare.jawand.dev" },
+  });
+  assert.equal(sharePage.status, 200);
+  const html = await sharePage.text();
+  assert.match(html, /<title>Midnight Courtyard · v1 \| Resonare<\/title>/);
+  assert.match(html, /property="og:type" content="music\.song"/);
+  assert.match(html, /property="og:title" content="Midnight Courtyard · v1 \| Resonare"/);
+  assert.match(
+    html,
+    new RegExp(
+      `property="og:image" content="https://resonare\\.jawand\\.dev/api/public/share/${scene.id}/${take.id}/og-image"`,
+    ),
+  );
+  assert.match(html, /name="twitter:card" content="summary_large_image"/);
+
+  // Once artwork is generated, public og-image serves the scene artwork
+  const imgRes = await resonare.app.request(`/api/scenes/${scene.id}/image`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: cookiePair },
+    body: JSON.stringify({}),
+  });
+  assert.equal(imgRes.status, 200);
+  const artOg = await resonare.app.request(`/api/public/share/${scene.id}/${take.id}/og-image`);
+  assert.equal(artOg.status, 200);
+  assert.match(await artOg.text(), /^PNG-MOCK-IMAGE-/);
+
+  // Unknown take returns 404
+  assert.equal(
+    (await resonare.app.request(`/api/public/share/${scene.id}/tk_nonexistent`)).status,
+    404,
+  );
+});

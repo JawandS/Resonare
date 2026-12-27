@@ -4,6 +4,7 @@ import type {
   CostEvent,
   CostSummary,
   MusicalBrief,
+  PublicSharedTake,
   Scene,
   SceneImage,
   SceneSummary,
@@ -207,4 +208,9 @@ export const api = {
     `/api/scenes/${encodeURIComponent(sceneId)}/image?v=${encodeURIComponent(versionKey)}${
       download ? "&download=1" : ""
     }`,
+
+  getPublicSharedTake: (sceneId: string, takeId: string) =>
+    requestJson<{ share: PublicSharedTake }>(
+      `/api/public/share/${encodeURIComponent(sceneId)}/${encodeURIComponent(takeId)}`,
+    ),
 };

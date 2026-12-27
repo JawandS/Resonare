@@ -174,6 +174,31 @@ export interface ApiKeyStatus {
   maskedKey: string | null;
 }
 
+export interface PublicSharedTake {
+  sceneId: string;
+  sceneTitle: string;
+  vocalMode: VocalMode;
+  mood: string | null;
+  tempoBpm: string | null;
+  instrumentation: string | null;
+  take: {
+    id: string;
+    version: number;
+    durationSeconds: number | null;
+    byteSize: number;
+    songPlan: string;
+    createdAt: string;
+  };
+  image: {
+    id: string;
+    version: number;
+    mimeType: string;
+  } | null;
+  audioUrl: string;
+  downloadUrl: string;
+  imageUrl: string | null;
+}
+
 export const MIN_TARGET_SECONDS = 45;
 export const MAX_TARGET_SECONDS = 300;
 export const DEFAULT_MIN_SECONDS = 45;

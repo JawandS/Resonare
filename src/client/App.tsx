@@ -23,6 +23,7 @@ import {
   type AuthStatus,
   type CostSummary,
   type MusicalBrief,
+  type PublicSharedTake,
   type Scene,
   type SceneImage,
   type SceneSummary,
@@ -179,6 +180,63 @@ function IconEye({ shown }: { shown: boolean }) {
       />
     </svg>
   );
+}
+
+function IconLink() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M8.5 11.5 11.5 8.5M7 13l-1.25 1.25a3 3 0 0 1-4.24-4.24L4.5 7a3 3 0 0 1 4.24 0M13 7l1.25-1.25a3 3 0 0 1 4.24 4.24L15.5 13a3 3 0 0 1-4.24 0"
+        stroke="currentColor"
+        strokeWidth="1.6"
+      />
+    </svg>
+  );
+}
+
+function IconCheck() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d="M4.5 10.5 8.2 14.2 15.8 6.2" stroke="currentColor" strokeWidth="1.75" />
+    </svg>
+  );
+}
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fallback below
+  }
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(area);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function parseSharedRoute(pathname: string): { sceneId: string; takeId: string } | null {
+  const match = /^\/s\/([^/]+)\/([^/]+)\/?$/.exec(pathname);
+  if (!match) return null;
+  try {
+    return {
+      sceneId: decodeURIComponent(match[1]),
+      takeId: decodeURIComponent(match[2]),
+    };
+  } catch {
+    return null;
+  }
 }
 
 function operationLabel(op: "analyze" | "generate" | "edit" | "image"): string {
@@ -464,7 +522,206 @@ function getInitialTheme(): ThemeMode {
   return "dark";
 }
 
+function SharedTakeView({ sceneId, takeId }: { sceneId: string; takeId: string }) {
+  const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
+  const [share, setShare] = useState<PublicSharedTake | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [actualAudioSeconds, setActualAudioSeconds] = useState<number | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await api.getPublicSharedTake(sceneId, takeId);
+        if (!cancelled) {
+          setShare(res.share);
+          document.title = `${res.share.sceneTitle} · v${res.share.take.version} | Resonare`;
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Shared take not found.");
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [sceneId, takeId]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next: ThemeMode = prev === "dark" ? "light" : "dark";
+      document.documentElement.dataset.theme = next;
+      try {
+        localStorage.setItem("resonare-theme", next);
+      } catch {
+        // Ignore storage restrictions
+      }
+      return next;
+    });
+  }, []);
+
+  const handleCopy = async () => {
+    const ok = await copyTextToClipboard(window.location.href);
+    if (ok) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    }
+  };
+
+  const studioUrl = `/?scene=${encodeURIComponent(sceneId)}&take=${encodeURIComponent(takeId)}`;
+
+  return (
+    <>
+      <header className="masthead">
+        <div className="masthead-left">
+          <a href="/" className="brand" style={{ textDecoration: "none" }}>
+            Resonare<span className="brand-mark">.</span>
+          </a>
+          <span className="app-version tabular">v{__APP_VERSION__}</span>
+        </div>
+        <div className="masthead-actions">
+          <a className="btn-quiet" href={studioUrl} style={{ textDecoration: "none", display: "inline-flex", alignItems: "center" }}>
+            Studio
+          </a>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+            title={theme === "dark" ? "Light theme" : "Dark theme"}
+            onClick={toggleTheme}
+          >
+            {theme === "dark" ? <IconSun /> : <IconMoon />}
+          </button>
+        </div>
+      </header>
+
+      <main className="share-shell">
+        {loading ? (
+          <div className="share-card" aria-busy="true">
+            <p className="empty-state">Loading take...</p>
+          </div>
+        ) : error || !share ? (
+          <div className="share-card">
+            <div className="share-header">
+              <div className="share-title-block">
+                <h1 className="share-title">Take not found</h1>
+                <p className="empty-state" style={{ padding: 0 }}>
+                  {error || "This link may have expired or the take was deleted."}
+                </p>
+              </div>
+            </div>
+            <div>
+              <a href="/" className="btn btn-primary">
+                Open Resonare
+              </a>
+            </div>
+          </div>
+        ) : (
+          <article className="share-card">
+            {share.imageUrl && (
+              <div className="artwork-frame">
+                <img
+                  className="artwork-img"
+                  src={share.imageUrl}
+                  alt={`Artwork for ${share.sceneTitle}`}
+                />
+              </div>
+            )}
+
+            <div className="share-header">
+              <div className="share-title-block">
+                <h1 className="share-title">{share.sceneTitle}</h1>
+                <div className="share-meta tabular">
+                  <span className="share-version">v{share.take.version}</span>
+                  {(actualAudioSeconds ?? share.take.durationSeconds) !== null && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {formatDuration((actualAudioSeconds ?? share.take.durationSeconds)!)}
+                      </span>
+                    </>
+                  )}
+                  <span aria-hidden="true">·</span>
+                  <span>{share.vocalMode === "vocal" ? "Vocal" : "Instrumental"}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{(share.take.byteSize / 1024 / 1024).toFixed(2)} MB</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={copied ? "Link copied" : "Copy share link"}
+                title={copied ? "Copied" : "Copy link"}
+                onClick={() => void handleCopy()}
+              >
+                {copied ? <IconCheck /> : <IconLink />}
+              </button>
+            </div>
+
+            <div className="player-block" style={{ borderBlockStart: 0, paddingBlockStart: 0 }}>
+              <BroadsheetPlayer
+                src={share.audioUrl}
+                downloadUrl={share.downloadUrl}
+                version={share.take.version}
+                onDuration={(dur) => setActualAudioSeconds(dur)}
+              />
+              <div className="meta-line tabular">
+                <span>48 kHz Stereo MP3</span>
+                <span>{new Date(share.take.createdAt).toLocaleString()}</span>
+              </div>
+            </div>
+
+            {(share.mood || share.tempoBpm || share.instrumentation) && (
+              <div className="share-brief-grid">
+                {share.mood && (
+                  <div className="share-brief-item">
+                    <span className="share-brief-label">Mood</span>
+                    <span className="share-brief-value">{share.mood}</span>
+                  </div>
+                )}
+                {share.tempoBpm && (
+                  <div className="share-brief-item">
+                    <span className="share-brief-label">Tempo</span>
+                    <span className="share-brief-value tabular">{share.tempoBpm}</span>
+                  </div>
+                )}
+                {share.instrumentation && (
+                  <div className="share-brief-item">
+                    <span className="share-brief-label">Instrumentation</span>
+                    <span className="share-brief-value">{share.instrumentation}</span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {share.take.songPlan && (
+              <div className="field">
+                <span className="field-legend">Song Plan</span>
+                <SongPlanView plan={share.take.songPlan} />
+              </div>
+            )}
+          </article>
+        )}
+      </main>
+    </>
+  );
+}
+
 export function App() {
+  const sharedRoute =
+    typeof window !== "undefined" ? parseSharedRoute(window.location.pathname) : null;
+  if (sharedRoute) {
+    return <SharedTakeView sceneId={sharedRoute.sceneId} takeId={sharedRoute.takeId} />;
+  }
+  return <StudioApp />;
+}
+
+function StudioApp() {
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [scenes, setScenes] = useState<SceneSummary[]>([]);
@@ -484,6 +741,7 @@ export function App() {
   const [musicalBrief, setMusicalBrief] = useState<MusicalBrief | null>(null);
   const [selectedTakeId, setSelectedTakeId] = useState<string | null>(null);
   const [selectedImageId, setSelectedImageId] = useState<string | null>(null);
+  const [copiedTakeId, setCopiedTakeId] = useState<string | null>(null);
   const [actualAudioSeconds, setActualAudioSeconds] = useState<number | null>(null);
   const [editInstruction, setEditInstruction] = useState("");
 
@@ -518,7 +776,7 @@ export function App() {
     [sceneText, readingWpm, minSeconds, maxSeconds],
   );
 
-  const hydrateScene = useCallback((scene: Scene) => {
+  const hydrateScene = useCallback((scene: Scene, preferredTakeId?: string | null) => {
     setActiveScene(scene);
     setTitle(scene.title);
     setSceneText(scene.sceneText);
@@ -528,7 +786,11 @@ export function App() {
     setReadingWpm(scene.readingWpm);
     setVocalMode(scene.vocalMode);
     setMusicalBrief(scene.musicalBrief);
-    setSelectedTakeId(scene.activeTakeId ?? scene.takes.at(-1)?.id ?? null);
+    const matchedPreferred =
+      preferredTakeId && scene.takes.some((t) => t.id === preferredTakeId)
+        ? preferredTakeId
+        : null;
+    setSelectedTakeId(matchedPreferred ?? scene.activeTakeId ?? scene.takes.at(-1)?.id ?? null);
     setSelectedImageId(scene.activeImageId ?? scene.images.at(-1)?.id ?? scene.image?.id ?? null);
     setActualAudioSeconds(null);
   }, []);
@@ -549,6 +811,7 @@ export function App() {
     setEditInstruction("");
     setErrorMessage(null);
     setNotice(null);
+    window.history.replaceState(null, "", "/");
   }, []);
 
   const refreshCosts = useCallback(async () => {
@@ -567,14 +830,29 @@ export function App() {
   }, []);
 
   const openScene = useCallback(
-    async (id: string) => {
+    async (id: string, preferredTakeId?: string | null) => {
       setErrorMessage(null);
       setNotice(null);
       const res = await api.getScene(id);
-      hydrateScene(res.scene);
+      hydrateScene(res.scene, preferredTakeId);
       drawerDialogRef.current?.close();
     },
     [hydrateScene],
+  );
+
+  const openInitialScene = useCallback(
+    async (list: SceneSummary[]) => {
+      if (list.length === 0) return;
+      const params = new URLSearchParams(window.location.search);
+      const requestedScene = params.get("scene");
+      const requestedTake = params.get("take");
+      if (requestedScene && list.some((s) => s.id === requestedScene)) {
+        await openScene(requestedScene, requestedTake);
+        return;
+      }
+      await openScene(list[0].id);
+    },
+    [openScene],
   );
 
   useEffect(() => {
@@ -587,7 +865,7 @@ export function App() {
         if (status.authenticated) {
           const [list] = await Promise.all([refreshLibrary(), refreshCosts()]);
           if (!cancelled && list.length > 0) {
-            await openScene(list[0].id);
+            await openInitialScene(list);
           }
         }
       } catch (err) {
@@ -599,7 +877,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [openScene, refreshCosts, refreshLibrary]);
+  }, [openInitialScene, refreshCosts, refreshLibrary]);
 
   const isGenerating = activeScene?.status === "generating";
   const activeSceneId = activeScene?.id ?? null;
@@ -973,6 +1251,33 @@ export function App() {
     );
   }, [activeScene, selectedTakeId]);
 
+  useEffect(() => {
+    if (!activeScene) return;
+    const params = new URLSearchParams();
+    params.set("scene", activeScene.id);
+    if (selectedTake) {
+      params.set("take", selectedTake.id);
+    }
+    const nextUrl = `/?${params.toString()}`;
+    if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+      window.history.replaceState(null, "", nextUrl);
+    }
+  }, [activeScene, selectedTake]);
+
+  const handleCopyTakeLink = async (sceneId: string, take: Take) => {
+    const shareUrl = `${window.location.origin}/s/${encodeURIComponent(sceneId)}/${encodeURIComponent(take.id)}`;
+    const ok = await copyTextToClipboard(shareUrl);
+    if (ok) {
+      setCopiedTakeId(take.id);
+      setNotice(`Copied link to v${take.version}.`);
+      window.setTimeout(() => {
+        setCopiedTakeId((prev) => (prev === take.id ? null : prev));
+      }, 2000);
+    } else {
+      setErrorMessage("Could not copy link to clipboard.");
+    }
+  };
+
   const selectedImage: SceneImage | null = useMemo(() => {
     if (!activeScene) return null;
     if (activeScene.images.length > 0) {
@@ -1084,7 +1389,7 @@ export function App() {
           setAuth({ authRequired: true, authenticated: true });
           const [list] = await Promise.all([refreshLibrary(), refreshCosts()]);
           if (list.length > 0) {
-            await openScene(list[0].id);
+            await openInitialScene(list);
           }
         }}
       />
@@ -1656,16 +1961,31 @@ export function App() {
           <div className="section-header">
             <h2 id="takes-heading">Takes</h2>
             {selectedTake && activeScene && (
-              <button
-                type="button"
-                className="icon-btn icon-btn-danger"
-                aria-label={`Delete take v${selectedTake.version}`}
-                title={`Delete take v${selectedTake.version}`}
-                disabled={isGenerating}
-                onClick={() => void handleDeleteTake(selectedTake)}
-              >
-                <IconTrash />
-              </button>
+              <div className="takes-actions">
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={
+                    copiedTakeId === selectedTake.id
+                      ? `Copied link to take v${selectedTake.version}`
+                      : `Copy share link for take v${selectedTake.version}`
+                  }
+                  title={`Copy link to v${selectedTake.version}`}
+                  onClick={() => void handleCopyTakeLink(activeScene.id, selectedTake)}
+                >
+                  {copiedTakeId === selectedTake.id ? <IconCheck /> : <IconLink />}
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn icon-btn-danger"
+                  aria-label={`Delete take v${selectedTake.version}`}
+                  title={`Delete take v${selectedTake.version}`}
+                  disabled={isGenerating}
+                  onClick={() => void handleDeleteTake(selectedTake)}
+                >
+                  <IconTrash />
+                </button>
+              </div>
             )}
           </div>
 

@@ -2,12 +2,13 @@ import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import {
   estimateMaxBoundCosts,
   formatDuration,
   type CostEvent,
   type MusicalBrief,
+  type PublicSharedTake,
   type VocalMode,
 } from "../shared/types.ts";
 import {
@@ -30,6 +31,13 @@ import {
   type GeminiProvider,
 } from "./gemini.ts";
 import { parseMp3DurationSeconds } from "./mp3.ts";
+import {
+  buildShareDescription,
+  getDefaultOgPng,
+  injectSocialMeta,
+  readImageDimensions,
+  type SocialMeta,
+} from "./og.ts";
 
 const APP_VERSION = (() => {
   try {
@@ -178,6 +186,60 @@ const MIME_BY_EXT: Record<string, string> = {
   ".ico": "image/x-icon",
   ".woff2": "font/woff2",
 };
+
+const SHARE_PATH_RE = /^\/s\/([^/]+)\/([^/]+)\/?$/;
+
+function resolvePublicOrigin(c: Context): string {
+  const rawProto = c.req.header("x-forwarded-proto")?.split(",")[0]?.trim();
+  const rawHost =
+    c.req.header("x-forwarded-host")?.split(",")[0]?.trim() || c.req.header("host")?.trim();
+  try {
+    const parsed = new URL(c.req.url);
+    const proto = rawProto || parsed.protocol.replace(/:$/, "") || "https";
+    const host = rawHost || parsed.host;
+    return `${proto}://${host}`;
+  } catch {
+    return rawHost ? `${rawProto || "https"}://${rawHost}` : "http://localhost:3000";
+  }
+}
+
+function streamAudioResponse(
+  c: Context,
+  filePath: string,
+  mimeType: string,
+  downloadFilename: string | null,
+  cacheControl: string,
+): Response {
+  const fileSize = statSync(filePath).size;
+  const headers = new Headers();
+  headers.set("Content-Type", mimeType || "audio/mpeg");
+  headers.set("Accept-Ranges", "bytes");
+  headers.set("Cache-Control", cacheControl);
+
+  if (downloadFilename) {
+    headers.set("Content-Disposition", `attachment; filename="${downloadFilename}"`);
+  }
+
+  const rangeHeader = c.req.header("range");
+  if (rangeHeader) {
+    const parsed = parseByteRange(rangeHeader, fileSize);
+    if (parsed === "invalid") {
+      headers.set("Content-Range", `bytes */${fileSize}`);
+      return new Response(null, { status: 416, headers });
+    }
+    const chunkLength = parsed.end - parsed.start + 1;
+    headers.set("Content-Range", `bytes ${parsed.start}-${parsed.end}/${fileSize}`);
+    headers.set("Content-Length", String(chunkLength));
+    const stream = Readable.toWeb(
+      createReadStream(filePath, { start: parsed.start, end: parsed.end }),
+    ) as ReadableStream;
+    return new Response(stream, { status: 206, headers });
+  }
+
+  headers.set("Content-Length", String(fileSize));
+  const stream = Readable.toWeb(createReadStream(filePath)) as ReadableStream;
+  return new Response(stream, { status: 200, headers });
+}
 
 export function createApp(options: CreateAppOptions = {}): ResonareApp {
   const config = loadConfig(options.config);
@@ -925,61 +987,257 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       return c.json({ error: "Audio file not found." }, 404);
     }
 
+    const downloadFilename =
+      c.req.query("download") === "1"
+        ? safeDownloadFilename(store.getScene(sceneId)?.title ?? "resonare-theme", take.version)
+        : null;
+
+    return streamAudioResponse(
+      c,
+      filePath,
+      take.mimeType || "audio/mpeg",
+      downloadFilename,
+      "private, max-age=31536000, immutable",
+    );
+  });
+
+  // Public read-only shared take endpoints (unauthenticated, strictly scoped to a single take)
+  app.get("/api/public/og-default.png", () => {
+    const png = getDefaultOgPng();
+    return new Response(new Uint8Array(png), {
+      status: 200,
+      headers: {
+        "Content-Type": "image/png",
+        "Content-Length": String(png.byteLength),
+        "Cache-Control": "public, max-age=86400",
+      },
+    });
+  });
+
+  app.get("/api/public/share/:sceneId/:takeId", (c) => {
+    const sceneId = c.req.param("sceneId");
+    const takeId = c.req.param("takeId");
+    const scene = store.getScene(sceneId);
+    const take = store.getTake(sceneId, takeId);
+    if (!scene || !take) {
+      return c.json({ error: "Shared take not found." }, 404);
+    }
+
+    const encScene = encodeURIComponent(scene.id);
+    const encTake = encodeURIComponent(take.id);
+    const share: PublicSharedTake = {
+      sceneId: scene.id,
+      sceneTitle: scene.title,
+      vocalMode: scene.vocalMode,
+      mood: scene.musicalBrief?.mood?.trim() || null,
+      tempoBpm: scene.musicalBrief?.tempoBpm?.trim() || null,
+      instrumentation: scene.musicalBrief?.instrumentation?.trim() || null,
+      take: {
+        id: take.id,
+        version: take.version,
+        durationSeconds: take.durationSeconds,
+        byteSize: take.byteSize,
+        songPlan: take.songPlan,
+        createdAt: take.createdAt,
+      },
+      image: scene.image
+        ? {
+            id: scene.image.id,
+            version: scene.image.version,
+            mimeType: scene.image.mimeType,
+          }
+        : null,
+      audioUrl: `/api/public/share/${encScene}/${encTake}/audio`,
+      downloadUrl: `/api/public/share/${encScene}/${encTake}/audio?download=1`,
+      imageUrl: scene.image
+        ? `/api/public/share/${encScene}/${encTake}/image?v=${encodeURIComponent(scene.image.id)}`
+        : null,
+    };
+
+    return c.json({ share });
+  });
+
+  app.get("/api/public/share/:sceneId/:takeId/audio", (c) => {
+    const sceneId = c.req.param("sceneId");
+    const takeId = c.req.param("takeId");
+    const take = store.getTake(sceneId, takeId);
+    if (!take) {
+      return c.json({ error: "Shared take not found." }, 404);
+    }
+
+    const filePath = path.join(config.audioDir, path.basename(take.audioFilename));
+    if (!existsSync(filePath)) {
+      return c.json({ error: "Audio file not found." }, 404);
+    }
+
+    const downloadFilename =
+      c.req.query("download") === "1"
+        ? safeDownloadFilename(store.getScene(sceneId)?.title ?? "resonare-theme", take.version)
+        : null;
+
+    return streamAudioResponse(
+      c,
+      filePath,
+      take.mimeType || "audio/mpeg",
+      downloadFilename,
+      "public, max-age=31536000, immutable",
+    );
+  });
+
+  app.get("/api/public/share/:sceneId/:takeId/image", (c) => {
+    const sceneId = c.req.param("sceneId");
+    const takeId = c.req.param("takeId");
+    const scene = store.getScene(sceneId);
+    const take = store.getTake(sceneId, takeId);
+    if (!scene || !take || !scene.image) {
+      return c.json({ error: "Shared artwork not found." }, 404);
+    }
+
+    const filePath = path.join(config.imageDir, path.basename(scene.image.filename));
+    if (!existsSync(filePath)) {
+      return c.json({ error: "Image file not found." }, 404);
+    }
+
     const fileSize = statSync(filePath).size;
-    const headers = new Headers();
-    headers.set("Content-Type", take.mimeType || "audio/mpeg");
-    headers.set("Accept-Ranges", "bytes");
-    headers.set("Cache-Control", "private, max-age=31536000, immutable");
-
-    if (c.req.query("download") === "1") {
-      const scene = store.getScene(sceneId);
-      const downloadName = safeDownloadFilename(scene?.title ?? "resonare-theme", take.version);
-      headers.set("Content-Disposition", `attachment; filename="${downloadName}"`);
-    }
-
-    const rangeHeader = c.req.header("range");
-    if (rangeHeader) {
-      const parsed = parseByteRange(rangeHeader, fileSize);
-      if (parsed === "invalid") {
-        headers.set("Content-Range", `bytes */${fileSize}`);
-        return new Response(null, { status: 416, headers });
-      }
-      const chunkLength = parsed.end - parsed.start + 1;
-      headers.set("Content-Range", `bytes ${parsed.start}-${parsed.end}/${fileSize}`);
-      headers.set("Content-Length", String(chunkLength));
-      const stream = Readable.toWeb(
-        createReadStream(filePath, { start: parsed.start, end: parsed.end }),
-      ) as ReadableStream;
-      return new Response(stream, { status: 206, headers });
-    }
-
-    headers.set("Content-Length", String(fileSize));
+    const headers = new Headers({
+      "Content-Type": scene.image.mimeType || "image/png",
+      "Content-Length": String(fileSize),
+      "Cache-Control": c.req.query("v")
+        ? "public, max-age=31536000, immutable"
+        : "public, max-age=3600",
+    });
     const stream = Readable.toWeb(createReadStream(filePath)) as ReadableStream;
     return new Response(stream, { status: 200, headers });
   });
 
-  // Static client serving for single-deployable production build
+  app.get("/api/public/share/:sceneId/:takeId/og-image", (c) => {
+    const sceneId = c.req.param("sceneId");
+    const takeId = c.req.param("takeId");
+    const scene = store.getScene(sceneId);
+    const take = store.getTake(sceneId, takeId);
+    if (!scene || !take) {
+      return c.json({ error: "Shared take not found." }, 404);
+    }
+
+    if (scene.image) {
+      const filePath = path.join(config.imageDir, path.basename(scene.image.filename));
+      if (existsSync(filePath)) {
+        const fileSize = statSync(filePath).size;
+        const headers = new Headers({
+          "Content-Type": scene.image.mimeType || "image/png",
+          "Content-Length": String(fileSize),
+          "Cache-Control": "public, max-age=3600",
+        });
+        const stream = Readable.toWeb(createReadStream(filePath)) as ReadableStream;
+        return new Response(stream, { status: 200, headers });
+      }
+    }
+
+    const png = getDefaultOgPng();
+    return new Response(new Uint8Array(png), {
+      status: 200,
+      headers: {
+        "Content-Type": "image/png",
+        "Content-Length": String(png.byteLength),
+        "Cache-Control": "public, max-age=3600",
+      },
+    });
+  });
+
+  // Static client serving with dynamic Open Graph / Twitter social preview injection
   app.get("*", (c) => {
     if (c.req.path.startsWith("/api/")) {
       return c.json({ error: "Not found." }, 404);
     }
+
+    const shareMatch = SHARE_PATH_RE.exec(c.req.path);
+    const buildHtmlSocialMeta = (): SocialMeta => {
+      const origin = resolvePublicOrigin(c);
+      if (shareMatch) {
+        const sceneId = decodeURIComponent(shareMatch[1]);
+        const takeId = decodeURIComponent(shareMatch[2]);
+        const scene = store.getScene(sceneId);
+        const take = store.getTake(sceneId, takeId);
+        if (scene && take) {
+          const encScene = encodeURIComponent(scene.id);
+          const encTake = encodeURIComponent(take.id);
+          let imageType = "image/png";
+          let imageWidth: number | undefined = 1200;
+          let imageHeight: number | undefined = 630;
+          let versionQuery = "";
+          if (scene.image) {
+            const imgPath = path.join(config.imageDir, path.basename(scene.image.filename));
+            if (existsSync(imgPath)) {
+              imageType = scene.image.mimeType || "image/png";
+              versionQuery = `?v=${encodeURIComponent(scene.image.id)}`;
+              const dims = readImageDimensions(imgPath, imageType);
+              imageWidth = dims?.width;
+              imageHeight = dims?.height;
+            }
+          }
+          return {
+            title: `${scene.title} · v${take.version} | Resonare`,
+            description: buildShareDescription(scene, take),
+            url: `${origin}/s/${encScene}/${encTake}`,
+            imageUrl: `${origin}/api/public/share/${encScene}/${encTake}/og-image${versionQuery}`,
+            imageType,
+            imageWidth,
+            imageHeight,
+            audioUrl: `${origin}/api/public/share/${encScene}/${encTake}/audio`,
+            type: "music.song",
+          };
+        }
+      }
+      return {
+        title: "Resonare",
+        description: "Convert book scenes and chapters into custom theme music and artwork.",
+        url: `${origin}${c.req.path === "/" ? "/" : c.req.path}`,
+        imageUrl: `${origin}/api/public/og-default.png`,
+        imageType: "image/png",
+        imageWidth: 1200,
+        imageHeight: 630,
+        type: "website",
+      };
+    };
+
     if (!existsSync(config.clientDistDir)) {
+      if (shareMatch) {
+        const fallbackHtml = injectSocialMeta(
+          "<!doctype html><html lang=\"en\"><head><meta charset=\"UTF-8\" /><title>Resonare</title></head><body>Resonare API server running.</body></html>",
+          buildHtmlSocialMeta(),
+        );
+        return new Response(fallbackHtml, {
+          status: 200,
+          headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" },
+        });
+      }
       return c.text("Resonare API server running. Run `npm run build` for client assets.", 200);
     }
 
     const reqPath = c.req.path === "/" ? "/index.html" : c.req.path;
     const resolved = path.resolve(config.clientDistDir, `.${reqPath}`);
     const rootPrefix = path.resolve(config.clientDistDir) + path.sep;
-    const candidate =
-      resolved.startsWith(rootPrefix) && existsSync(resolved) && statSync(resolved).isFile()
-        ? resolved
-        : path.join(config.clientDistDir, "index.html");
+    const isDirectAsset =
+      resolved.startsWith(rootPrefix) && existsSync(resolved) && statSync(resolved).isFile();
+    const candidate = isDirectAsset ? resolved : path.join(config.clientDistDir, "index.html");
 
     if (!existsSync(candidate)) {
       return c.text("Not found", 404);
     }
 
     const ext = path.extname(candidate).toLowerCase();
+    if (ext === ".html") {
+      const html = readFileSync(candidate, "utf8");
+      const rendered = injectSocialMeta(html, buildHtmlSocialMeta());
+      return new Response(rendered, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-cache",
+        },
+      });
+    }
+
     const mime = MIME_BY_EXT[ext] ?? "application/octet-stream";
     const headers = new Headers({ "Content-Type": mime });
     if (candidate.includes(`${path.sep}assets${path.sep}`)) {

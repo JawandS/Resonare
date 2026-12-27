@@ -9,9 +9,12 @@ export interface NarrativeBeat {
 
 export interface MusicalBrief {
   title: string;
+  authorTone?: string;
+  intensity?: string;
   mood: string;
   tempoBpm: string;
   instrumentation: string;
+  avoid?: string;
   recommendedSeconds?: number;
   narrativeArc: NarrativeBeat[];
   promptBrief: string;

@@ -72,17 +72,33 @@ const MUSICAL_BRIEF_SCHEMA = {
       type: "string",
       description: "Evocative short title for the scene's theme track (2 to 6 words).",
     },
+    authorTone: {
+      type: "string",
+      description:
+        "The author's actual narrative intent and subtext (e.g. 'Dry deadpan satire and workplace annoyance', 'Quiet domestic warmth', 'Genuine high-stakes peril'). Distinguish tone from surface setting words.",
+    },
+    intensity: {
+      type: "string",
+      description:
+        "Strict musical energy ceiling from 1/5 (ambient/minimal) to 5/5 (full climax), e.g. '2/5 - Restrained, understated, low-stakes groove'.",
+    },
     mood: {
       type: "string",
-      description: "Concise emotional arc and tonal mood (1 sentence).",
+      description: "Concise emotional arc and tonal mood matching the subtext (1 sentence).",
     },
     tempoBpm: {
       type: "string",
-      description: "Tempo and rhythmic feel, e.g. '76 BPM, sparse rubato building to steady pulse'.",
+      description: "Tempo and rhythmic feel, e.g. '88 BPM, dry unhurried pulse'.",
     },
     instrumentation: {
       type: "string",
-      description: "Specific instruments, timbres, and vocal treatment matching the requested mode.",
+      description:
+        "Specific restrained or genre-appropriate instruments matching the actual emotional stakes (never default to epic orchestral trailer brass unless stakes are truly climactic).",
+    },
+    avoid: {
+      type: "string",
+      description:
+        "Specific musical cliches or over-dramatic elements to exclude (e.g. 'Avoid combat percussion, distorted trailer brass, thriller risers, or ominous drones').",
     },
     recommendedSeconds: {
       type: "integer",
@@ -109,14 +125,18 @@ const MUSICAL_BRIEF_SCHEMA = {
     },
     promptBrief: {
       type: "string",
-      description: "Concise, production-ready musical brief suitable for direct music generation.",
+      description:
+        "Concise, production-ready Lyria 4 musical prompt grounded in the author's subtext and intensity ceiling, explicitly stating what textures to use and what over-intense tropes to avoid.",
     },
   },
   required: [
     "title",
+    "authorTone",
+    "intensity",
     "mood",
     "tempoBpm",
     "instrumentation",
+    "avoid",
     "recommendedSeconds",
     "narrativeArc",
     "promptBrief",
@@ -138,11 +158,14 @@ function buildAnalysisPrompt(params: AnalyzeSceneParams): string {
       : "Strictly instrumental (no vocals, no lyrics, no singing)";
   const directionLine = params.direction?.trim()
     ? `User musical direction: ${params.direction.trim()}`
-    : "User musical direction: None specified (derive organically from the prose).";
+    : "User musical direction: None specified (derive organically from the author's actual tone and subtext).";
 
   return [
-    "You are a film and literary score music supervisor.",
-    "Analyze the complete book scene or chapter below and produce a concise, concrete musical brief for generating custom theme music.",
+    "You are a nuanced film and literary score music supervisor.",
+    "Read the complete book scene below carefully for AUTHORIAL INTENT, SUBTEXT, HUMOR, AND ACTUAL STAKES before choosing any musical style.",
+    "CRITICAL RULE: Do not anchor literally on surface setting nouns (such as 'helicopter', 'soldier', 'weapons', 'military', 'sword', 'storm', 'blood') when the actual scene is dry sarcasm, workplace frustration, banter, slice-of-life, wry comedy, or quiet reflection.",
+    "Calibrate intensity strictly to what is genuinely happening emotionally on a 1/5 to 5/5 scale. Most opening, dialogue, travel, or satirical scenes belong at 1/5 to 2/5 (understated, quirky, intimate, dry, or gently rhythmic) rather than 4/5-5/5 blockbuster action or thriller intensity.",
+    "In 'avoid', explicitly forbid over-dramatic genre cliches (like distorted trailer brass, aggressive combat percussion, or horror drones) whenever the scene does not earn them.",
     `Reading-speed alignment: the text has ${alignment.wordCount} words (~${formatDuration(alignment.rawReadingSeconds)} silent reading at ${alignment.readingWpm} WPM).`,
     `Dynamic length bounds: ${params.minSeconds}s (${minLabel}) to ${params.maxSeconds}s (${maxLabel}). Target recommendedSeconds closely around ${alignment.targetSeconds}s (${formatDuration(alignment.targetSeconds)}) so the music paces with the reader.`,
     `Vocal setting: ${vocalLabel}.`,
@@ -178,23 +201,26 @@ export function buildInitialMusicPrompt(scene: Scene): string {
   const lengthDirective = `Target duration: approximately ${targetSec} seconds (${formatDuration(targetSec)}), aligned to reading ${alignment.wordCount} words at ${alignment.readingWpm} WPM within bounds ${scene.minSeconds}s (${minLabel}) to ${scene.maxSeconds}s (${maxLabel}).`;
 
   const lines: string[] = [
-    "Compose a custom theme track inspired by the book scene below, paced so musical transitions align with reading through the passage.",
+    "Compose a custom theme track paced to match the author's intended tone and emotional stakes.",
     lengthDirective,
     vocalDirective,
   ];
 
   if (scene.direction.trim()) {
-    lines.push(`Musical direction: ${scene.direction.trim()}`);
+    lines.push(`User musical direction: ${scene.direction.trim()}`);
   }
 
   if (scene.musicalBrief) {
     const b = scene.musicalBrief;
     lines.push("");
-    lines.push("Musical Brief:");
+    lines.push("Musical Brief (follow this tone and intensity strictly):");
     if (b.title) lines.push(`Title: ${b.title}`);
+    if (b.authorTone) lines.push(`Authorial tone & subtext: ${b.authorTone}`);
+    if (b.intensity) lines.push(`Energy ceiling: ${b.intensity}`);
     if (b.mood) lines.push(`Mood: ${b.mood}`);
     if (b.tempoBpm) lines.push(`Tempo: ${b.tempoBpm}`);
     if (b.instrumentation) lines.push(`Instrumentation: ${b.instrumentation}`);
+    if (b.avoid) lines.push(`Strictly avoid: ${b.avoid}`);
     if (b.narrativeArc.length > 0) {
       lines.push("Narrative Arc:");
       for (const beat of b.narrativeArc) {
@@ -206,6 +232,7 @@ export function buildInitialMusicPrompt(scene: Scene): string {
     }
   } else {
     lines.push("");
+    lines.push("Match the author's underlying tone and emotional stakes without over-dramatizing surface setting words.");
     lines.push("Book scene:");
     lines.push(scene.sceneText);
   }
@@ -408,9 +435,12 @@ export class LiveGeminiProvider implements GeminiProvider {
 
       const brief: MusicalBrief = {
         title: String(parsed.title ?? "Untitled Theme").trim(),
+        authorTone: parsed.authorTone ? String(parsed.authorTone).trim() : "",
+        intensity: parsed.intensity ? String(parsed.intensity).trim() : "",
         mood: String(parsed.mood ?? "").trim(),
         tempoBpm: String(parsed.tempoBpm ?? "").trim(),
         instrumentation: String(parsed.instrumentation ?? "").trim(),
+        avoid: parsed.avoid ? String(parsed.avoid).trim() : "",
         recommendedSeconds,
         narrativeArc: Array.isArray(parsed.narrativeArc)
           ? parsed.narrativeArc.map((beat) => ({

@@ -667,7 +667,6 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       return c.json({ error: "Scene not found." }, 404);
     }
 
-    const prompt = buildInitialMusicPrompt(sceneSnapshot);
     const takeId = store.allocateTakeId();
     const audioFilename = `${id}-${takeId}.mp3`;
     const audioPath = path.join(config.audioDir, audioFilename);
@@ -679,19 +678,50 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
     const job = (async () => {
       try {
         const provider = getProvider();
+        let activeSnapshot = sceneSnapshot;
+
+        // Automatically interpret literary subtext and emotional stakes via gemini-helium
+        // when no musical brief exists yet, preventing lyria-4 from over-reacting to surface words.
+        if (!activeSnapshot.musicalBrief) {
+          const analysis = await provider.analyzeScene({
+            sceneText: activeSnapshot.sceneText,
+            direction: activeSnapshot.direction,
+            minSeconds: activeSnapshot.minSeconds,
+            maxSeconds: activeSnapshot.maxSeconds,
+            readingWpm: activeSnapshot.readingWpm,
+            vocalMode: activeSnapshot.vocalMode,
+          });
+          store.recordCostEvent({
+            sceneId: id,
+            sceneTitle: activeSnapshot.title,
+            operation: "analyze",
+            model: ANALYSIS_MODEL,
+            interactionId: analysis.interactionId,
+            usage: analysis.usage,
+            estimatedCostUsd: maxEstimate.previewMaxUsd,
+            costUsd: analysis.costUsd,
+            pricingNote: `$1.50/1M in, $0.075/1M cached, $7.50/1M out+thought (auto-brief before compose)`,
+          });
+          const withBrief = store.updateScene(id, { musicalBrief: analysis.brief });
+          if (withBrief) {
+            activeSnapshot = withBrief;
+          }
+        }
+
+        const prompt = buildInitialMusicPrompt(activeSnapshot);
         const result = await provider.generateMusic({ prompt });
         await writeFile(audioPath, result.audioBuffer);
 
         store.recordCostEvent({
           sceneId: id,
-          sceneTitle: sceneSnapshot.title,
+          sceneTitle: activeSnapshot.title,
           takeId,
           operation: "generate",
           model: MUSIC_MODEL,
           interactionId: result.interactionId,
           estimatedCostUsd: maxEstimate.musicMaxUsd,
           costUsd: result.costUsd,
-          pricingNote: `$0.10 flat/song (${formatDuration(sceneSnapshot.minSeconds)}-${formatDuration(sceneSnapshot.maxSeconds)})`,
+          pricingNote: `$0.10 flat/song (${formatDuration(activeSnapshot.minSeconds)}-${formatDuration(activeSnapshot.maxSeconds)})`,
         });
 
         const saved = store.completeJob(id, {

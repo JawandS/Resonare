@@ -55,9 +55,12 @@ class MockGeminiProvider implements GeminiProvider {
     return {
       brief: {
         title: "Glass Lantern Waltz",
+        authorTone: "Dry understated reflection",
+        intensity: "2/5 - Restrained chamber groove",
         mood: "Quiet melancholy turning resolute",
         tempoBpm: "72 BPM, gentle 3/4",
         instrumentation: "Felt piano, solo cello, soft bowed bass",
+        avoid: "Avoid trailer brass or combat percussion",
         recommendedSeconds: 120,
         narrativeArc: [
           { timestamp: "0:00-0:30", cue: "Solo felt piano motif" },

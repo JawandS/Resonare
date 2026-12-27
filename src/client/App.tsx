@@ -219,10 +219,14 @@ function SongPlanView({ plan }: { plan: string }) {
     for (const raw of lines) {
       const line = raw.trim();
       if (!line) continue;
+      const strippedQuote = line.replace(/^>\s?/, "");
+      if (/^(is_full_song|is_instrumental|mosic|duration_secs)\s*:/i.test(strippedQuote)) {
+        continue;
+      }
       if (/^#{1,6}\s+/.test(line)) {
         items.push({ kind: "heading", text: line.replace(/^#{1,6}\s+/, "") });
       } else if (line.startsWith(">")) {
-        const text = line.replace(/^>\s?/, "");
+        const text = strippedQuote;
         const prev = items[items.length - 1];
         if (prev?.kind === "quote") {
           prev.text = `${prev.text} ${text}`;
@@ -607,6 +611,9 @@ export function App() {
         if (stopped) return;
         const next = res.scene;
         setActiveScene(next);
+        if (next.musicalBrief) {
+          setMusicalBrief((prev) => prev ?? next.musicalBrief);
+        }
         if (next.status !== "generating") {
           void refreshLibrary();
           void refreshCosts();
@@ -1431,6 +1438,29 @@ export function App() {
 
                 <div className="brief-grid">
                   <div className="field">
+                    <label htmlFor="brief-tone">Authorial Tone</label>
+                    <input
+                      id="brief-tone"
+                      type="text"
+                      className="input"
+                      value={musicalBrief.authorTone ?? ""}
+                      onChange={(e) => handleBriefField("authorTone", e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="brief-intensity">Energy Ceiling</label>
+                    <input
+                      id="brief-intensity"
+                      type="text"
+                      className="input"
+                      value={musicalBrief.intensity ?? ""}
+                      onChange={(e) => handleBriefField("intensity", e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="brief-grid">
+                  <div className="field">
                     <label htmlFor="brief-mood">Mood</label>
                     <input
                       id="brief-mood"
@@ -1460,6 +1490,17 @@ export function App() {
                     className="input"
                     value={musicalBrief.instrumentation}
                     onChange={(e) => handleBriefField("instrumentation", e.target.value)}
+                  />
+                </div>
+
+                <div className="field">
+                  <label htmlFor="brief-avoid">Avoid</label>
+                  <input
+                    id="brief-avoid"
+                    type="text"
+                    className="input"
+                    value={musicalBrief.avoid ?? ""}
+                    onChange={(e) => handleBriefField("avoid", e.target.value)}
                   />
                 </div>
 

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -21,6 +21,7 @@ import {
   type TokenUsage,
   type VocalMode,
 } from "../shared/types.ts";
+import { parseMp3DurationSeconds } from "./mp3.ts";
 import { PRICING_SCHEDULE, roundUsd } from "./pricing.ts";
 
 interface SceneRow {
@@ -53,6 +54,7 @@ interface SceneSummaryRow {
   vocal_mode: string;
   status: string;
   active_take_id: string | null;
+  active_take_duration_seconds: number | null;
   image_filename: string | null;
   updated_at: string;
   take_count: number;
@@ -71,6 +73,7 @@ interface TakeRow {
   audio_filename: string;
   mime_type: string;
   byte_size: number;
+  duration_seconds: number | null;
   estimated_cost_usd: number;
   cost_usd: number;
   created_at: string;
@@ -126,6 +129,7 @@ export interface CompleteTakeInput {
   audioFilename: string;
   mimeType: string;
   byteSize: number;
+  durationSeconds?: number | null;
   estimatedCostUsd: number;
   costUsd: number;
 }
@@ -179,6 +183,10 @@ function rowToTake(row: TakeRow): Take {
     audioFilename: row.audio_filename,
     mimeType: row.mime_type,
     byteSize: row.byte_size,
+    durationSeconds:
+      typeof row.duration_seconds === "number" && Number.isFinite(row.duration_seconds)
+        ? row.duration_seconds
+        : null,
     estimatedCostUsd: roundUsd(Number(row.estimated_cost_usd ?? row.cost_usd ?? 0)),
     costUsd: roundUsd(Number(row.cost_usd ?? 0)),
     createdAt: row.created_at,
@@ -216,8 +224,10 @@ function parseMusicalBrief(raw: string | null): MusicalBrief | null {
 
 export class ResonareStore {
   private readonly db: DatabaseSync;
+  private readonly audioDir: string;
 
   constructor(dbPath: string, audioDir: string, imageDir?: string) {
+    this.audioDir = audioDir;
     mkdirSync(path.dirname(dbPath), { recursive: true });
     mkdirSync(audioDir, { recursive: true });
     if (imageDir) {
@@ -262,6 +272,7 @@ export class ResonareStore {
         audio_filename TEXT NOT NULL,
         mime_type TEXT NOT NULL DEFAULT 'audio/mpeg',
         byte_size INTEGER NOT NULL DEFAULT 0,
+        duration_seconds REAL,
         estimated_cost_usd REAL NOT NULL DEFAULT 0,
         cost_usd REAL NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
@@ -346,6 +357,10 @@ export class ResonareStore {
       this.db.exec(`ALTER TABLE takes ADD COLUMN estimated_cost_usd REAL NOT NULL DEFAULT 0`);
       this.db.exec(`UPDATE takes SET estimated_cost_usd = cost_usd WHERE estimated_cost_usd = 0`);
     }
+    if (!this.hasColumn("takes", "duration_seconds")) {
+      this.db.exec(`ALTER TABLE takes ADD COLUMN duration_seconds REAL`);
+    }
+    this.backfillTakeDurations();
     if (!this.hasColumn("cost_events", "estimated_cost_usd")) {
       this.db.exec(`ALTER TABLE cost_events ADD COLUMN estimated_cost_usd REAL NOT NULL DEFAULT 0`);
       this.db.exec(`UPDATE cost_events SET estimated_cost_usd = cost_usd WHERE estimated_cost_usd = 0`);
@@ -399,6 +414,27 @@ export class ResonareStore {
     }
   }
 
+  private backfillTakeDurations(): void {
+    const missing = this.db
+      .prepare(`SELECT id, audio_filename FROM takes WHERE duration_seconds IS NULL`)
+      .all() as unknown as Array<{ id: string; audio_filename: string }>;
+    if (missing.length === 0) return;
+
+    const update = this.db.prepare(`UPDATE takes SET duration_seconds = ? WHERE id = ?`);
+    for (const row of missing) {
+      const filePath = path.join(this.audioDir, path.basename(row.audio_filename));
+      if (!existsSync(filePath)) continue;
+      try {
+        const dur = parseMp3DurationSeconds(readFileSync(filePath));
+        if (dur !== null) {
+          update.run(dur, row.id);
+        }
+      } catch {
+        // Ignore unreadable files
+      }
+    }
+  }
+
   /**
    * Marks any in-flight 'generating' rows as 'failed' on server startup.
    */
@@ -419,6 +455,10 @@ export class ResonareStore {
     const stmt = this.db.prepare(`
       SELECT s.id, s.title, s.min_seconds, s.max_seconds, s.reading_wpm, s.vocal_mode, s.status, s.active_take_id, s.image_filename, s.updated_at,
              (SELECT COUNT(*) FROM takes t WHERE t.scene_id = s.id) AS take_count,
+             COALESCE(
+               (SELECT t.duration_seconds FROM takes t WHERE t.id = s.active_take_id),
+               (SELECT t.duration_seconds FROM takes t WHERE t.scene_id = s.id ORDER BY t.version DESC LIMIT 1)
+             ) AS active_take_duration_seconds,
              (SELECT COALESCE(SUM(ce.estimated_cost_usd), 0) FROM cost_events ce WHERE ce.scene_id = s.id) AS total_estimated_cost_usd,
              (SELECT COALESCE(SUM(ce.cost_usd), 0) FROM cost_events ce WHERE ce.scene_id = s.id) AS total_cost_usd
       FROM scenes s
@@ -436,6 +476,11 @@ export class ResonareStore {
       takeCount: Number(row.take_count),
       hasImage: Boolean(row.image_filename),
       activeTakeId: row.active_take_id,
+      activeTakeDurationSeconds:
+        typeof row.active_take_duration_seconds === "number" &&
+        Number.isFinite(row.active_take_duration_seconds)
+          ? row.active_take_duration_seconds
+          : null,
       totalEstimatedCostUsd: roundUsd(Number(row.total_estimated_cost_usd ?? 0)),
       totalCostUsd: roundUsd(Number(row.total_cost_usd ?? 0)),
       updatedAt: row.updated_at,
@@ -737,8 +782,8 @@ export class ResonareStore {
           INSERT INTO takes (
             id, scene_id, version, parent_take_id, interaction_id,
             prompt, song_plan, audio_filename, mime_type, byte_size,
-            estimated_cost_usd, cost_usd, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            duration_seconds, estimated_cost_usd, cost_usd, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `)
         .run(
           takeId,
@@ -751,6 +796,7 @@ export class ResonareStore {
           input.audioFilename,
           input.mimeType,
           input.byteSize,
+          input.durationSeconds ?? null,
           roundUsd(input.estimatedCostUsd),
           roundUsd(input.costUsd),
           now,

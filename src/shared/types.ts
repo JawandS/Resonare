@@ -43,6 +43,7 @@ export interface Take {
   audioFilename: string;
   mimeType: string;
   byteSize: number;
+  durationSeconds: number | null;
   estimatedCostUsd: number;
   costUsd: number;
   createdAt: string;
@@ -80,6 +81,7 @@ export interface SceneSummary {
   takeCount: number;
   hasImage: boolean;
   activeTakeId: string | null;
+  activeTakeDurationSeconds: number | null;
   totalEstimatedCostUsd: number;
   totalCostUsd: number;
   updatedAt: string;

@@ -29,6 +29,7 @@ import {
   LiveGeminiProvider,
   type GeminiProvider,
 } from "./gemini.ts";
+import { parseMp3DurationSeconds } from "./mp3.ts";
 
 const APP_VERSION = (() => {
   try {
@@ -702,6 +703,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
           audioFilename,
           mimeType: result.mimeType || "audio/mpeg",
           byteSize: result.audioBuffer.byteLength,
+          durationSeconds: parseMp3DurationSeconds(result.audioBuffer),
           estimatedCostUsd: maxEstimate.musicMaxUsd,
           costUsd: result.costUsd,
         });
@@ -802,6 +804,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
           audioFilename,
           mimeType: result.mimeType || "audio/mpeg",
           byteSize: result.audioBuffer.byteLength,
+          durationSeconds: parseMp3DurationSeconds(result.audioBuffer),
           estimatedCostUsd: maxEstimate.musicMaxUsd,
           costUsd: result.costUsd,
         });

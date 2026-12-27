@@ -1089,10 +1089,12 @@ export function App() {
               >
                 <span className="scene-item-name">{item.title}</span>
                 <span className="scene-item-meta tabular">
-                  <span>
-                    {formatDuration(item.minSeconds)}–{formatDuration(item.maxSeconds)}
-                  </span>
-                  <span aria-hidden="true">·</span>
+                  {item.activeTakeDurationSeconds !== null && (
+                    <>
+                      <span>{formatDuration(item.activeTakeDurationSeconds)}</span>
+                      <span aria-hidden="true">·</span>
+                    </>
+                  )}
                   <span>{pluralTakes(item.takeCount)}</span>
                   {item.totalCostUsd > 0 && (
                     <>
@@ -1632,8 +1634,8 @@ export function App() {
                     <div className="meta-line tabular">
                       <span>
                         v{selectedTake.version}
-                        {actualAudioSeconds !== null
-                          ? ` · ${formatDuration(actualAudioSeconds)}`
+                        {(actualAudioSeconds ?? selectedTake.durationSeconds) !== null
+                          ? ` · ${formatDuration((actualAudioSeconds ?? selectedTake.durationSeconds)!)}`
                           : ""}{" "}
                         · {formatUsd(selectedTake.costUsd)} ·{" "}
                         {(selectedTake.byteSize / 1024 / 1024).toFixed(2)} MB

@@ -6,7 +6,9 @@ import { Hono, type Context } from "hono";
 import {
   estimateMaxBoundCosts,
   formatDuration,
+  type AudioMode,
   type CostEvent,
+  type FeatureFlags,
   type MusicalBrief,
   type PublicSharedTake,
   type VocalMode,
@@ -22,11 +24,18 @@ import { loadConfig, type AppConfig } from "./config.ts";
 import { decryptSecret, encryptSecret, maskApiKey } from "./crypto.ts";
 import { ResonareStore } from "./db.ts";
 import {
+  isValidFlagKey,
+  resolveFeatureFlags,
+  setFeatureFlagOverride,
+} from "./flags.ts";
+import {
   ANALYSIS_MODEL,
   IMAGE_MODEL,
   MUSIC_MODEL,
   buildInitialMusicPrompt,
   buildSceneImagePrompt,
+  buildSegmentImagePrompt,
+  buildSegmentMusicPrompt,
   LiveGeminiProvider,
   type GeminiProvider,
 } from "./gemini.ts";
@@ -54,6 +63,7 @@ export interface CreateAppOptions {
   config?: Partial<AppConfig>;
   store?: ResonareStore;
   provider?: GeminiProvider | null;
+  featureFlags?: Partial<FeatureFlags>;
 }
 
 export interface ResonareApp {
@@ -279,6 +289,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
   };
 
   const app = new Hono();
+  const getFlagsState = () => resolveFeatureFlags(store, options.featureFlags);
 
   app.use("/api/*", createAuthMiddleware(config.appPassword));
 
@@ -289,7 +300,32 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       version: APP_VERSION,
       authRequired: Boolean(config.appPassword),
       hasApiKey: Boolean(options.provider || resolveApiKey().key),
+      flags: getFlagsState().flags,
     });
+  });
+
+  // Feature flags
+  app.get("/api/flags", (c) => {
+    return c.json(getFlagsState());
+  });
+
+  app.patch("/api/flags", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    let updatedAny = false;
+    for (const [key, value] of Object.entries(body)) {
+      if (!isValidFlagKey(key)) {
+        return c.json({ error: `Unknown feature flag: ${key}` }, 400);
+      }
+      if (typeof value !== "boolean" && value !== null) {
+        return c.json({ error: `Flag ${key} must be boolean or null.` }, 400);
+      }
+      setFeatureFlagOverride(store, key, value);
+      updatedAny = true;
+    }
+    if (!updatedAny) {
+      return c.json({ error: "Provide at least one flag key to update." }, 400);
+    }
+    return c.json(getFlagsState());
   });
 
   // Encrypted frontend API key management (authenticated)
@@ -391,6 +427,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       readingWpm?: number;
       targetSeconds?: number;
       vocalMode?: VocalMode;
+      audioMode?: AudioMode;
       musicalBrief?: MusicalBrief | null;
     };
 
@@ -420,6 +457,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       maxSeconds,
       readingWpm: typeof body.readingWpm === "number" ? body.readingWpm : undefined,
       vocalMode: body.vocalMode,
+      audioMode: body.audioMode,
       musicalBrief: body.musicalBrief ?? null,
     });
 
@@ -444,6 +482,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       maxSeconds?: number;
       readingWpm?: number;
       vocalMode?: VocalMode;
+      audioMode?: AudioMode;
       musicalBrief?: MusicalBrief | null;
       activeTakeId?: string | null;
       activeImageId?: string | null;
@@ -461,6 +500,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       maxSeconds: body.maxSeconds,
       readingWpm: body.readingWpm,
       vocalMode: body.vocalMode,
+      audioMode: body.audioMode,
       musicalBrief: body.musicalBrief,
       activeTakeId: body.activeTakeId,
       activeImageId: body.activeImageId,
@@ -714,7 +754,91 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
 
     try {
       const provider = getProvider();
+      const flags = getFlagsState().flags;
       const result = await provider.analyzeScene({
+        sceneText: scene.sceneText,
+        direction: scene.direction,
+        minSeconds: scene.minSeconds,
+        maxSeconds: scene.maxSeconds,
+        readingWpm: scene.readingWpm,
+        vocalMode: scene.vocalMode,
+        enableAudioDecision: flags.audioDecision,
+      });
+
+      const costEvent = store.recordCostEvent({
+        sceneId: id,
+        sceneTitle: scene.title,
+        operation: "analyze",
+        model: ANALYSIS_MODEL,
+        interactionId: result.interactionId,
+        usage: result.usage,
+        estimatedCostUsd: maxEstimate.previewMaxUsd,
+        costUsd: result.costUsd,
+        pricingNote: `$3.00/1M in, $0.15/1M cached, $15.00/1M out+thought (max bound ${formatDuration(scene.maxSeconds)})`,
+      });
+
+      const updated = store.updateScene(id, {
+        musicalBrief: result.brief,
+        ...(flags.audioDecision && result.brief.recommendedAudioMode
+          ? { audioMode: result.brief.recommendedAudioMode }
+          : {}),
+      });
+
+      return c.json({ scene: updated, musicalBrief: result.brief, costEvent });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Failed to analyze scene.";
+      return c.json({ error: message }, 502);
+    }
+  });
+
+  // Thematic Scene Chunking (gated by sceneChunking flag)
+  app.post("/api/scenes/:id/chunk", async (c) => {
+    if (!getFlagsState().flags.sceneChunking) {
+      return c.json({ error: "Scene chunking is disabled." }, 404);
+    }
+    const id = c.req.param("id");
+    let scene = store.getScene(id);
+    if (!scene) {
+      return c.json({ error: "Scene not found." }, 404);
+    }
+
+    const body = (await c.req.json().catch(() => ({}))) as {
+      title?: string;
+      sceneText?: string;
+      direction?: string;
+      minSeconds?: number;
+      maxSeconds?: number;
+      readingWpm?: number;
+      vocalMode?: VocalMode;
+    };
+
+    if (
+      body.sceneText !== undefined ||
+      body.direction !== undefined ||
+      body.minSeconds !== undefined ||
+      body.maxSeconds !== undefined ||
+      body.readingWpm !== undefined ||
+      body.vocalMode !== undefined ||
+      body.title !== undefined
+    ) {
+      if (body.sceneText !== undefined && !body.sceneText.trim()) {
+        return c.json({ error: "Scene text cannot be empty." }, 400);
+      }
+      scene = store.updateScene(id, body) ?? scene;
+    }
+
+    const maxEstimate = estimateMaxBoundCosts({
+      sceneTextLength: scene.sceneText.length,
+      maxSeconds: scene.maxSeconds,
+    });
+
+    try {
+      const provider = getProvider();
+      if (!provider.chunkScene) {
+        return c.json({ error: "Provider does not support thematic chunking." }, 501);
+      }
+
+      const result = await provider.chunkScene({
         sceneText: scene.sceneText,
         direction: scene.direction,
         minSeconds: scene.minSeconds,
@@ -732,21 +856,287 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
         usage: result.usage,
         estimatedCostUsd: maxEstimate.previewMaxUsd,
         costUsd: result.costUsd,
-        pricingNote: `$3.00/1M in, $0.15/1M cached, $15.00/1M out+thought (max bound ${formatDuration(scene.maxSeconds)})`,
+        pricingNote: `$3.00/1M in, $0.15/1M cached, $15.00/1M out+thought (thematic chunking: ${result.segments.length} beats)`,
       });
 
-      const updated = store.updateScene(id, {
-        musicalBrief: result.brief,
-      });
+      const replaced = store.replaceSceneSegments(id, result.segments);
+      if (!replaced.scene) {
+        return c.json({ error: "Scene not found." }, 404);
+      }
 
-      return c.json({ scene: updated, musicalBrief: result.brief, costEvent });
+      await Promise.all([
+        ...replaced.removedAudioFilenames.map((f) =>
+          unlinkSafe(path.join(config.audioDir, path.basename(f))),
+        ),
+        ...replaced.removedImageFilenames.map((f) =>
+          unlinkSafe(path.join(config.imageDir, path.basename(f))),
+        ),
+      ]);
+
+      return c.json({ scene: replaced.scene, costEvent });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to analyze scene.";
+      const message = error instanceof Error ? error.message : "Failed to chunk scene.";
       return c.json({ error: message }, 502);
     }
   });
 
-  // Generate Theme Music (async 202, lyria-4)
+  app.delete("/api/scenes/:id/segments", async (c) => {
+    if (!getFlagsState().flags.sceneChunking) {
+      return c.json({ error: "Scene chunking is disabled." }, 404);
+    }
+    const id = c.req.param("id");
+    const cleared = store.clearSceneSegments(id);
+    if (!cleared.scene) {
+      return c.json({ error: "Scene not found." }, 404);
+    }
+    await Promise.all([
+      ...cleared.removedAudioFilenames.map((f) =>
+        unlinkSafe(path.join(config.audioDir, path.basename(f))),
+      ),
+      ...cleared.removedImageFilenames.map((f) =>
+        unlinkSafe(path.join(config.imageDir, path.basename(f))),
+      ),
+    ]);
+    return c.json({ deleted: true, scene: cleared.scene });
+  });
+
+  app.patch("/api/scenes/:id/segments/:segmentId", async (c) => {
+    if (!getFlagsState().flags.sceneChunking) {
+      return c.json({ error: "Scene chunking is disabled." }, 404);
+    }
+    const id = c.req.param("id");
+    const segmentId = c.req.param("segmentId");
+    const body = (await c.req.json().catch(() => ({}))) as {
+      title?: string;
+      audioMode?: AudioMode;
+      audioRationale?: string;
+      visualCue?: string;
+      musicalBrief?: MusicalBrief | null;
+      activeTakeId?: string | null;
+      activeImageId?: string | null;
+    };
+
+    const updated = store.updateSegment(id, segmentId, body);
+    if (!updated) {
+      return c.json({ error: "Segment not found." }, 404);
+    }
+    return c.json({ scene: updated });
+  });
+
+  const enqueueSegmentAudioJob = (sceneId: string, segmentId: string): boolean => {
+    const lock = store.tryBeginSegmentJob(sceneId, segmentId);
+    if (lock !== "started") return false;
+
+    const sceneSnapshot = store.getScene(sceneId);
+    const segSnapshot = sceneSnapshot?.segments.find((s) => s.id === segmentId);
+    if (!sceneSnapshot || !segSnapshot) {
+      store.failSegmentJob(sceneId, segmentId, "Segment not found.");
+      return false;
+    }
+
+    const takeId = store.allocateTakeId();
+    const audioFilename = `${sceneId}-${takeId}.mp3`;
+    const audioPath = path.join(config.audioDir, audioFilename);
+    const maxEstimate = estimateMaxBoundCosts({
+      sceneTextLength: segSnapshot.excerpt.length,
+      maxSeconds: sceneSnapshot.maxSeconds,
+    });
+
+    const job = (async () => {
+      try {
+        const provider = getProvider();
+        const prompt = buildSegmentMusicPrompt(sceneSnapshot, segSnapshot);
+        const result = await provider.generateMusic({ prompt });
+        await writeFile(audioPath, result.audioBuffer);
+
+        store.recordCostEvent({
+          sceneId,
+          sceneTitle: `${sceneSnapshot.title} · #${segSnapshot.position} ${segSnapshot.title}`,
+          takeId,
+          operation: "generate",
+          model: MUSIC_MODEL,
+          interactionId: result.interactionId,
+          estimatedCostUsd: maxEstimate.musicMaxUsd,
+          costUsd: result.costUsd,
+          pricingNote: `$0.10 flat/${segSnapshot.audioMode} (beat #${segSnapshot.position})`,
+        });
+
+        const saved = store.completeSegmentJob(sceneId, segmentId, {
+          takeId,
+          segmentId,
+          parentTakeId: null,
+          interactionId: result.interactionId,
+          prompt,
+          songPlan: result.songPlan,
+          audioFilename,
+          mimeType: result.mimeType || "audio/mpeg",
+          byteSize: result.audioBuffer.byteLength,
+          durationSeconds: parseMp3DurationSeconds(result.audioBuffer),
+          estimatedCostUsd: maxEstimate.musicMaxUsd,
+          costUsd: result.costUsd,
+        });
+
+        if (!saved) {
+          await unlinkSafe(audioPath);
+        }
+      } catch (error) {
+        await unlinkSafe(audioPath);
+        const message = error instanceof Error ? error.message : "Segment audio generation failed.";
+        store.failSegmentJob(sceneId, segmentId, message);
+      }
+    })();
+
+    trackJob(job);
+    return true;
+  };
+
+  const generateSegmentImageTask = async (sceneId: string, segmentId: string) => {
+    const scene = store.getScene(sceneId);
+    const segment = scene?.segments.find((s) => s.id === segmentId);
+    if (!scene || !segment) {
+      throw new Error("Segment not found.");
+    }
+    const maxEstimate = estimateMaxBoundCosts({
+      sceneTextLength: segment.excerpt.length,
+      maxSeconds: scene.maxSeconds,
+    });
+    const provider = getProvider();
+    const prompt = buildSegmentImagePrompt(scene, segment);
+    const result = await provider.generateImage({ prompt });
+
+    const ext =
+      result.mimeType.includes("jpeg") || result.mimeType.includes("jpg") ? "jpg" : "png";
+    const imageId = store.allocateImageId();
+    const filename = `${sceneId}-${imageId}.${ext}`;
+    const imagePath = path.join(config.imageDir, filename);
+    await writeFile(imagePath, result.imageBuffer);
+
+    const costEvent = store.recordCostEvent({
+      sceneId,
+      sceneTitle: `${scene.title} · #${segment.position} ${segment.title}`,
+      takeId: imageId,
+      operation: "image",
+      model: IMAGE_MODEL,
+      interactionId: result.interactionId,
+      usage: result.usage,
+      estimatedCostUsd: maxEstimate.imageMaxUsd,
+      costUsd: result.costUsd,
+      pricingNote: `$0.0336/1K image + tokens (beat #${segment.position})`,
+    });
+
+    const added = store.addSceneImageTake(sceneId, {
+      imageId,
+      segmentId,
+      interactionId: result.interactionId,
+      prompt,
+      filename,
+      mimeType: result.mimeType,
+      byteSize: result.imageBuffer.byteLength,
+      estimatedCostUsd: maxEstimate.imageMaxUsd,
+      costUsd: result.costUsd,
+    });
+    if (!added) {
+      await unlinkSafe(imagePath);
+      throw new Error("Segment not found.");
+    }
+    return { ...added, costEvent };
+  };
+
+  app.post("/api/scenes/:id/segments/:segmentId/generate", async (c) => {
+    if (!getFlagsState().flags.sceneChunking) {
+      return c.json({ error: "Scene chunking is disabled." }, 404);
+    }
+    const id = c.req.param("id");
+    const segmentId = c.req.param("segmentId");
+    const body = (await c.req.json().catch(() => ({}))) as { audioMode?: AudioMode };
+
+    let segment = store.getSegment(id, segmentId);
+    if (!segment) {
+      return c.json({ error: "Segment not found." }, 404);
+    }
+    if (body.audioMode) {
+      store.updateSegment(id, segmentId, { audioMode: body.audioMode });
+      segment = store.getSegment(id, segmentId) ?? segment;
+    }
+    if (segment.audioMode === "silence") {
+      return c.json(
+        { error: "Segment is set to Silence ($0.00). Switch to Ambience or Score to generate audio." },
+        400,
+      );
+    }
+    if (segment.status === "generating") {
+      return c.json({ error: "Segment audio generation is already in progress." }, 409);
+    }
+
+    const started = enqueueSegmentAudioJob(id, segmentId);
+    if (!started) {
+      return c.json({ error: "Segment audio generation is already in progress." }, 409);
+    }
+    return c.json({ scene: store.getScene(id) }, 202);
+  });
+
+  app.post("/api/scenes/:id/segments/:segmentId/image", async (c) => {
+    if (!getFlagsState().flags.sceneChunking) {
+      return c.json({ error: "Scene chunking is disabled." }, 404);
+    }
+    const id = c.req.param("id");
+    const segmentId = c.req.param("segmentId");
+    const segment = store.getSegment(id, segmentId);
+    if (!segment) {
+      return c.json({ error: "Segment not found." }, 404);
+    }
+    try {
+      const result = await generateSegmentImageTask(id, segmentId);
+      return c.json({ scene: result.scene, image: result.image, costEvent: result.costEvent });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Segment artwork failed.";
+      return c.json({ error: message }, 502);
+    }
+  });
+
+  app.post("/api/scenes/:id/segments/generate-all", async (c) => {
+    if (!getFlagsState().flags.sceneChunking) {
+      return c.json({ error: "Scene chunking is disabled." }, 404);
+    }
+    const id = c.req.param("id");
+    const scene = store.getScene(id);
+    if (!scene) {
+      return c.json({ error: "Scene not found." }, 404);
+    }
+    if (scene.segments.length === 0) {
+      return c.json({ error: "Split the scene into thematic segments first." }, 400);
+    }
+
+    const body = (await c.req.json().catch(() => ({}))) as {
+      includeArt?: boolean;
+      force?: boolean;
+    };
+    const includeArt = Boolean(body.includeArt);
+    const force = Boolean(body.force);
+
+    let queuedAudio = 0;
+    let queuedArt = 0;
+
+    for (const seg of scene.segments) {
+      if (seg.audioMode !== "silence" && (force || seg.takes.length === 0)) {
+        if (enqueueSegmentAudioJob(id, seg.id)) {
+          queuedAudio += 1;
+        }
+      }
+      if (includeArt && (force || seg.images.length === 0)) {
+        queuedArt += 1;
+        trackJob(
+          generateSegmentImageTask(id, seg.id)
+            .then(() => undefined)
+            .catch(() => undefined),
+        );
+      }
+    }
+
+    return c.json({ scene: store.getScene(id), queuedAudio, queuedArt }, 202);
+  });
+
+  // Generate Theme Music or Ambient Soundbed (async 202, lyria-4)
   app.post("/api/scenes/:id/generate", async (c) => {
     const id = c.req.param("id");
     const body = (await c.req.json().catch(() => ({}))) as {
@@ -757,8 +1147,22 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       maxSeconds?: number;
       readingWpm?: number;
       vocalMode?: VocalMode;
+      audioMode?: AudioMode;
       musicalBrief?: MusicalBrief | null;
     };
+
+    const flags = getFlagsState().flags;
+    const preCheck = store.getScene(id);
+    if (!preCheck) {
+      return c.json({ error: "Scene not found." }, 404);
+    }
+    const requestedAudioMode = body.audioMode ?? preCheck.audioMode;
+    if (flags.audioDecision && requestedAudioMode === "silence") {
+      return c.json(
+        { error: "Audio mode is Silence ($0.00). Switch to Ambience or Score to generate audio." },
+        400,
+      );
+    }
 
     const lock = store.tryBeginJob(id);
     if (lock === "not_found") {
@@ -776,6 +1180,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       body.maxSeconds !== undefined ||
       body.readingWpm !== undefined ||
       body.vocalMode !== undefined ||
+      body.audioMode !== undefined ||
       body.musicalBrief !== undefined
     ) {
       store.updateScene(id, body);
@@ -809,6 +1214,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
             maxSeconds: activeSnapshot.maxSeconds,
             readingWpm: activeSnapshot.readingWpm,
             vocalMode: activeSnapshot.vocalMode,
+            enableAudioDecision: flags.audioDecision,
           });
           store.recordCostEvent({
             sceneId: id,
@@ -821,9 +1227,24 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
             costUsd: analysis.costUsd,
             pricingNote: `$3.00/1M in, $0.15/1M cached, $15.00/1M out+thought (auto-brief before compose)`,
           });
-          const withBrief = store.updateScene(id, { musicalBrief: analysis.brief });
+          const nextMode =
+            flags.audioDecision && !body.audioMode && analysis.brief.recommendedAudioMode
+              ? analysis.brief.recommendedAudioMode
+              : activeSnapshot.audioMode;
+          const withBrief = store.updateScene(id, {
+            musicalBrief: analysis.brief,
+            audioMode: nextMode,
+          });
           if (withBrief) {
             activeSnapshot = withBrief;
+          }
+          if (flags.audioDecision && activeSnapshot.audioMode === "silence") {
+            store.failJob(
+              id,
+              analysis.brief.audioRationale ||
+                "Recommended Silence ($0.00). Switch audio mode to Ambience or Score to generate.",
+            );
+            return;
           }
         }
 
@@ -840,7 +1261,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
           interactionId: result.interactionId,
           estimatedCostUsd: maxEstimate.musicMaxUsd,
           costUsd: result.costUsd,
-          pricingNote: `$0.10 flat/song (${formatDuration(activeSnapshot.minSeconds)}-${formatDuration(activeSnapshot.maxSeconds)})`,
+          pricingNote: `$0.10 flat/${activeSnapshot.audioMode} (${formatDuration(activeSnapshot.minSeconds)}-${formatDuration(activeSnapshot.maxSeconds)})`,
         });
 
         const saved = store.completeJob(id, {
@@ -1023,16 +1444,24 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       return c.json({ error: "Shared take not found." }, 404);
     }
 
+    const segment = take.segmentId
+      ? scene.segments.find((s) => s.id === take.segmentId) ?? null
+      : null;
+    const shareImage = segment?.image ?? scene.image;
+    const shareBrief = segment?.musicalBrief ?? scene.musicalBrief;
+
     const encScene = encodeURIComponent(scene.id);
     const encTake = encodeURIComponent(take.id);
     const share: PublicSharedTake = {
       sceneId: scene.id,
       sceneTitle: scene.title,
-      sceneText: scene.sceneText,
+      segmentTitle: segment ? `#${segment.position} ${segment.title}` : null,
+      sceneText: segment ? segment.excerpt : scene.sceneText,
       vocalMode: scene.vocalMode,
-      mood: scene.musicalBrief?.mood?.trim() || null,
-      tempoBpm: scene.musicalBrief?.tempoBpm?.trim() || null,
-      instrumentation: scene.musicalBrief?.instrumentation?.trim() || null,
+      audioMode: segment ? segment.audioMode : scene.audioMode,
+      mood: shareBrief?.mood?.trim() || null,
+      tempoBpm: shareBrief?.tempoBpm?.trim() || null,
+      instrumentation: shareBrief?.instrumentation?.trim() || null,
       take: {
         id: take.id,
         version: take.version,
@@ -1041,17 +1470,17 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
         songPlan: take.songPlan,
         createdAt: take.createdAt,
       },
-      image: scene.image
+      image: shareImage
         ? {
-            id: scene.image.id,
-            version: scene.image.version,
-            mimeType: scene.image.mimeType,
+            id: shareImage.id,
+            version: shareImage.version,
+            mimeType: shareImage.mimeType,
           }
         : null,
       audioUrl: `/api/public/share/${encScene}/${encTake}/audio`,
       downloadUrl: `/api/public/share/${encScene}/${encTake}/audio?download=1`,
-      imageUrl: scene.image
-        ? `/api/public/share/${encScene}/${encTake}/image?v=${encodeURIComponent(scene.image.id)}`
+      imageUrl: shareImage
+        ? `/api/public/share/${encScene}/${encTake}/image?v=${encodeURIComponent(shareImage.id)}`
         : null,
     };
 
@@ -1090,18 +1519,25 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
     const takeId = c.req.param("takeId");
     const scene = store.getScene(sceneId);
     const take = store.getTake(sceneId, takeId);
-    if (!scene || !take || !scene.image) {
+    if (!scene || !take) {
+      return c.json({ error: "Shared artwork not found." }, 404);
+    }
+    const segment = take.segmentId
+      ? scene.segments.find((s) => s.id === take.segmentId) ?? null
+      : null;
+    const shareImage = segment?.image ?? scene.image;
+    if (!shareImage) {
       return c.json({ error: "Shared artwork not found." }, 404);
     }
 
-    const filePath = path.join(config.imageDir, path.basename(scene.image.filename));
+    const filePath = path.join(config.imageDir, path.basename(shareImage.filename));
     if (!existsSync(filePath)) {
       return c.json({ error: "Image file not found." }, 404);
     }
 
     const fileSize = statSync(filePath).size;
     const headers = new Headers({
-      "Content-Type": scene.image.mimeType || "image/png",
+      "Content-Type": shareImage.mimeType || "image/png",
       "Content-Length": String(fileSize),
       "Cache-Control": c.req.query("v")
         ? "public, max-age=31536000, immutable"
@@ -1123,12 +1559,17 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       return c.json({ error: "Shared take not found." }, 404);
     }
 
-    if (scene.image) {
-      const filePath = path.join(config.imageDir, path.basename(scene.image.filename));
+    const segment = take.segmentId
+      ? scene.segments.find((s) => s.id === take.segmentId) ?? null
+      : null;
+    const shareImage = segment?.image ?? scene.image;
+
+    if (shareImage) {
+      const filePath = path.join(config.imageDir, path.basename(shareImage.filename));
       if (existsSync(filePath)) {
         const fileSize = statSync(filePath).size;
         const headers = new Headers({
-          "Content-Type": scene.image.mimeType || "image/png",
+          "Content-Type": shareImage.mimeType || "image/png",
           "Content-Length": String(fileSize),
           "Cache-Control": "public, max-age=3600",
         });
@@ -1184,6 +1625,10 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
               scene.takes[scene.takes.length - 1] ??
               null);
         if (scene && take) {
+          const segment = take.segmentId
+            ? scene.segments.find((s) => s.id === take.segmentId) ?? null
+            : null;
+          const shareImage = segment?.image ?? scene.image;
           const encScene = encodeURIComponent(scene.id);
           const encTake = encodeURIComponent(take.id);
           let imageType = "image/png";
@@ -1191,20 +1636,23 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
           let imageWidth: number | undefined = 1200;
           let imageHeight: number | undefined = 630;
           let versionQuery = "";
-          if (scene.image) {
-            const imgPath = path.join(config.imageDir, path.basename(scene.image.filename));
+          if (shareImage) {
+            const imgPath = path.join(config.imageDir, path.basename(shareImage.filename));
             if (existsSync(imgPath)) {
-              imageType = scene.image.mimeType || "image/png";
+              imageType = shareImage.mimeType || "image/png";
               imageExt =
                 imageType.includes("jpeg") || imageType.includes("jpg") ? "jpg" : "png";
-              versionQuery = `?v=${encodeURIComponent(scene.image.id)}`;
+              versionQuery = `?v=${encodeURIComponent(shareImage.id)}`;
               const dims = readImageDimensions(imgPath, imageType);
               imageWidth = dims?.width;
               imageHeight = dims?.height;
             }
           }
+          const displayTitle = segment
+            ? `${scene.title}: ${segment.title} · v${take.version} | Resonare`
+            : `${scene.title} · v${take.version} | Resonare`;
           return {
-            title: `${scene.title} · v${take.version} | Resonare`,
+            title: displayTitle,
             description: buildShareDescription(scene, take),
             url: `${origin}/s/${encScene}/${encTake}`,
             imageUrl: `${origin}/api/public/share/${encScene}/${encTake}/og-image.${imageExt}${versionQuery}`,

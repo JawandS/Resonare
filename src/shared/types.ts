@@ -1,6 +1,23 @@
 export type VocalMode = "instrumental" | "vocal";
+export type AudioMode = "score" | "ambience" | "silence";
 export type SceneStatus = "idle" | "generating" | "failed";
 export type CostOperation = "analyze" | "generate" | "edit" | "image";
+
+export type FeatureFlagKey = "audioDecision" | "sceneChunking";
+export type FeatureFlags = Record<FeatureFlagKey, boolean>;
+
+export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
+  audioDecision: true,
+  sceneChunking: true,
+};
+
+export interface FeatureFlagDescriptor {
+  key: FeatureFlagKey;
+  enabled: boolean;
+  defaultEnabled: boolean;
+  source: "env" | "db" | "default";
+  description: string;
+}
 
 export interface NarrativeBeat {
   timestamp: string;
@@ -9,6 +26,9 @@ export interface NarrativeBeat {
 
 export interface MusicalBrief {
   title: string;
+  recommendedAudioMode?: AudioMode;
+  audioRationale?: string;
+  ambienceCue?: string;
   authorTone?: string;
   intensity?: string;
   mood: string;
@@ -31,6 +51,7 @@ export interface TokenUsage {
 export interface SceneImage {
   id: string;
   sceneId: string;
+  segmentId?: string | null;
   version: number;
   interactionId: string | null;
   prompt: string;
@@ -45,6 +66,7 @@ export interface SceneImage {
 export interface Take {
   id: string;
   sceneId: string;
+  segmentId?: string | null;
   version: number;
   parentTakeId: string | null;
   interactionId: string;
@@ -59,6 +81,30 @@ export interface Take {
   createdAt: string;
 }
 
+export interface SceneSegment {
+  id: string;
+  sceneId: string;
+  position: number;
+  title: string;
+  excerpt: string;
+  shiftReason: string;
+  wordCount: number;
+  targetSeconds: number;
+  audioMode: AudioMode;
+  audioRationale: string;
+  musicalBrief: MusicalBrief | null;
+  visualCue: string;
+  status: SceneStatus;
+  lastError: string | null;
+  activeTakeId: string | null;
+  activeImageId: string | null;
+  image: SceneImage | null;
+  images: SceneImage[];
+  takes: Take[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Scene {
   id: string;
   title: string;
@@ -68,6 +114,7 @@ export interface Scene {
   maxSeconds: number;
   readingWpm: number;
   vocalMode: VocalMode;
+  audioMode: AudioMode;
   musicalBrief: MusicalBrief | null;
   status: SceneStatus;
   lastError: string | null;
@@ -75,6 +122,7 @@ export interface Scene {
   activeImageId: string | null;
   image: SceneImage | null;
   images: SceneImage[];
+  segments: SceneSegment[];
   totalEstimatedCostUsd: number;
   totalCostUsd: number;
   createdAt: string;
@@ -89,9 +137,11 @@ export interface SceneSummary {
   maxSeconds: number;
   readingWpm: number;
   vocalMode: VocalMode;
+  audioMode: AudioMode;
   status: SceneStatus;
   takeCount: number;
   imageCount: number;
+  segmentCount: number;
   hasImage: boolean;
   activeTakeId: string | null;
   activeTakeDurationSeconds: number | null;
@@ -177,8 +227,10 @@ export interface ApiKeyStatus {
 export interface PublicSharedTake {
   sceneId: string;
   sceneTitle: string;
+  segmentTitle?: string | null;
   sceneText: string;
   vocalMode: VocalMode;
+  audioMode: AudioMode;
   mood: string | null;
   tempoBpm: string | null;
   instrumentation: string | null;

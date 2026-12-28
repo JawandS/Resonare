@@ -1,9 +1,12 @@
 import { GoogleGenAI } from "@google/genai";
 import {
   computeReadingAlignment,
+  countWords,
   formatDuration,
+  type AudioMode,
   type MusicalBrief,
   type Scene,
+  type SceneSegment,
   type TokenUsage,
   type VocalMode,
 } from "../shared/types.ts";
@@ -18,7 +21,31 @@ export const MUSIC_MODEL = "lyria-4";
 export const IMAGE_MODEL = "gemini-nano-banana-2.1";
 export const LYRIA_TIMEOUT_MS = 300_000;
 
+export function normalizeAudioMode(value: unknown): AudioMode {
+  if (value === "ambience" || value === "silence" || value === "score") {
+    return value;
+  }
+  return "score";
+}
+
 export interface AnalyzeSceneParams {
+  sceneText: string;
+  direction?: string;
+  minSeconds: number;
+  maxSeconds: number;
+  readingWpm: number;
+  vocalMode: VocalMode;
+  enableAudioDecision?: boolean;
+}
+
+export interface AnalyzeSceneResult {
+  brief: MusicalBrief;
+  interactionId: string | null;
+  usage: TokenUsage;
+  costUsd: number;
+}
+
+export interface ChunkSceneParams {
   sceneText: string;
   direction?: string;
   minSeconds: number;
@@ -27,8 +54,20 @@ export interface AnalyzeSceneParams {
   vocalMode: VocalMode;
 }
 
-export interface AnalyzeSceneResult {
-  brief: MusicalBrief;
+export interface SceneChunkDraft {
+  title: string;
+  excerpt: string;
+  shiftReason: string;
+  wordCount: number;
+  targetSeconds: number;
+  audioMode: AudioMode;
+  audioRationale: string;
+  visualCue: string;
+  musicalBrief: MusicalBrief;
+}
+
+export interface ChunkSceneResult {
+  segments: SceneChunkDraft[];
   interactionId: string | null;
   usage: TokenUsage;
   costUsd: number;
@@ -61,6 +100,7 @@ export interface GeneratedImageResult {
 
 export interface GeminiProvider {
   analyzeScene(params: AnalyzeSceneParams): Promise<AnalyzeSceneResult>;
+  chunkScene?(params: ChunkSceneParams): Promise<ChunkSceneResult>;
   generateMusic(params: GenerateMusicParams): Promise<GeneratedMusicResult>;
   generateImage(params: GenerateImageParams): Promise<GeneratedImageResult>;
 }
@@ -71,6 +111,22 @@ const MUSICAL_BRIEF_SCHEMA = {
     title: {
       type: "string",
       description: "Evocative short title for the scene's theme track (2 to 6 words).",
+    },
+    recommendedAudioMode: {
+      type: "string",
+      enum: ["score", "ambience", "silence"],
+      description:
+        "Cinematic sound design decision: 'score' when music genuinely elevates emotion or atmosphere, 'ambience' when a subtle non-musical environmental soundbed (e.g. distant helicopter rotor thrum, rain on glass, mountain wind, cafe murmur) fits better than music, or 'silence' when stark quiet serves the scene best.",
+    },
+    audioRationale: {
+      type: "string",
+      description:
+        "One crisp sentence explaining why this scene calls for score, subtle diegetic ambience, or silence.",
+    },
+    ambienceCue: {
+      type: "string",
+      description:
+        "Concrete purely diegetic environmental soundbed description (e.g. 'Subtle muted helicopter rotor thrum, soft cabin vibration, distant humid airflow; strictly no musical instruments or melody').",
     },
     authorTone: {
       type: "string",
@@ -88,17 +144,17 @@ const MUSICAL_BRIEF_SCHEMA = {
     },
     tempoBpm: {
       type: "string",
-      description: "Tempo and rhythmic feel, e.g. '88 BPM, dry unhurried pulse'.",
+      description: "Tempo and rhythmic feel, e.g. '88 BPM, dry unhurried pulse' or 'Free-form ambient drone' for ambience.",
     },
     instrumentation: {
       type: "string",
       description:
-        "Specific restrained or genre-appropriate instruments matching the actual emotional stakes (never default to epic orchestral trailer brass unless stakes are truly climactic).",
+        "Specific restrained or genre-appropriate instruments matching the actual emotional stakes (or 'None: pure environmental foley' when ambience/silence).",
     },
     avoid: {
       type: "string",
       description:
-        "Specific musical cliches or over-dramatic elements to exclude (e.g. 'Avoid combat percussion, distorted trailer brass, thriller risers, or ominous drones').",
+        "Specific musical cliches or over-dramatic elements to exclude (e.g. 'Avoid combat percussion, distorted trailer brass, quirky bassoons, or sitcom pizzicato').",
     },
     recommendedSeconds: {
       type: "integer",
@@ -107,7 +163,7 @@ const MUSICAL_BRIEF_SCHEMA = {
     },
     narrativeArc: {
       type: "array",
-      description: "3 to 5 timestamped musical cues spanning 0:00 to recommendedSeconds.",
+      description: "3 to 5 timestamped musical or ambient cues spanning 0:00 to recommendedSeconds.",
       items: {
         type: "object",
         properties: {
@@ -117,7 +173,7 @@ const MUSICAL_BRIEF_SCHEMA = {
           },
           cue: {
             type: "string",
-            description: "Concrete musical shift tied to the scene's emotional turn.",
+            description: "Concrete sonic shift tied to the scene's emotional or environmental turn.",
           },
         },
         required: ["timestamp", "cue"],
@@ -126,11 +182,14 @@ const MUSICAL_BRIEF_SCHEMA = {
     promptBrief: {
       type: "string",
       description:
-        "Concise, production-ready Lyria 4 musical prompt grounded in the author's subtext and intensity ceiling, explicitly stating what textures to use and what over-intense tropes to avoid.",
+        "Concise, production-ready Lyria 4 prompt grounded in the author's subtext and chosen audioMode, explicitly stating what textures to use and what cliches to avoid.",
     },
   },
   required: [
     "title",
+    "recommendedAudioMode",
+    "audioRationale",
+    "ambienceCue",
     "authorTone",
     "intensity",
     "mood",
@@ -141,6 +200,44 @@ const MUSICAL_BRIEF_SCHEMA = {
     "narrativeArc",
     "promptBrief",
   ],
+};
+
+const SCENE_CHUNKS_SCHEMA = {
+  type: "object",
+  properties: {
+    segments: {
+      type: "array",
+      description:
+        "Ordered sequential breakdown of the chapter/scene into 1 to 6 thematic beats covering the entire text verbatim in reading order.",
+      items: {
+        type: "object",
+        properties: {
+          title: {
+            type: "string",
+            description: "Short evocative beat title (2 to 5 words).",
+          },
+          excerpt: {
+            type: "string",
+            description:
+              "Verbatim prose belonging to this beat from the original text, preserving paragraph breaks. Every paragraph of the input must belong to exactly one segment in reading order.",
+          },
+          shiftReason: {
+            type: "string",
+            description:
+              "Short phrase (5 to 12 words) describing the thematic, emotional, or setting shift that starts this beat.",
+          },
+          visualCue: {
+            type: "string",
+            description:
+              "One vivid widescreen visual description of this beat's setting, lighting, composition, and mood for editorial artwork (no text/letters).",
+          },
+          brief: MUSICAL_BRIEF_SCHEMA,
+        },
+        required: ["title", "excerpt", "shiftReason", "visualCue", "brief"],
+      },
+    },
+  },
+  required: ["segments"],
 };
 
 function buildAnalysisPrompt(params: AnalyzeSceneParams): string {
@@ -160,17 +257,30 @@ function buildAnalysisPrompt(params: AnalyzeSceneParams): string {
     ? `User musical direction: ${params.direction.trim()}`
     : "User musical direction: None specified (derive organically from the author's actual tone and subtext).";
 
+  const audioDecisionLines =
+    params.enableAudioDecision !== false
+      ? [
+          "FILM SOUND DESIGN DECISION (recommendedAudioMode):",
+          "Just like great cinema, NOT every scene deserves theme music. Choose honestly between:",
+          "- 'score': Use musical composition when emotional arc, lyricism, wonder, grief, or dramatic escalation genuinely benefits from music.",
+          "- 'ambience': Use a subtle non-musical environmental soundbed when the scene is mundane, observational, gritty, or grounded in a strong physical environment (e.g. riding in a noisy helicopter with an obnoxious boss -> subtle low muffled rotor thrum and humid air; sitting in a rainy diner -> soft rain on glass and quiet room hum) where forcing music feels artificial.",
+          "- 'silence': Recommend zero background audio ($0.00) when stark dialogue, raw confrontation, or quiet tension hits hardest with complete stillness.",
+          "Always populate ambienceCue with a concrete purely environmental texture even if you choose score or silence.",
+        ]
+      : [];
+
   return [
-    "You are an acclaimed prestige-cinema and literary film composer (in the grounded tradition of Gustavo Santaolalla, Max Richter, Trent Reznor & Atticus Ross, Nicholas Britell, and Thomas Newman).",
-    "Read the complete book scene below carefully for AUTHORIAL INTENT, SUBTEXT, CHARACTER PERSPECTIVE, AND REAL EMOTIONAL STAKES before choosing any musical style.",
+    "You are an acclaimed prestige-cinema film composer and supervising sound designer (in the grounded tradition of Gustavo Santaolalla, Max Richter, Trent Reznor & Atticus Ross, Nicholas Britell, and Thomas Newman).",
+    "Read the complete book scene below carefully for AUTHORIAL INTENT, SUBTEXT, CHARACTER PERSPECTIVE, AND REAL EMOTIONAL STAKES before choosing any audio treatment.",
+    ...audioDecisionLines,
     "TWO CRITICAL GUARDRAILS AGAINST CARICATURE:",
     "1. NEVER over-dramatize surface setting nouns (such as 'helicopter', 'soldier', 'weapons', 'military', 'sword', 'storm', 'blood') into blockbuster action/thriller tropes (distorted trailer brass, combat percussion, ominous horror drones) when the actual scene is quiet, fatigued, conversational, or low-stakes.",
     "2. NEVER turn dry cynicism, wry inner monologue, weariness, or irritation toward a bad boss/companion into goofy sitcom or cartoon music! Strictly avoid words and tropes like 'quirky', 'comedic', 'jaunty', 'playful', 'clumsy', 'pompous muted bassoon', 'sneaky pizzicato strings', 'woodblock shuffles', 'clavinet stabs', or 'deadpan stings' unless the text is explicitly slapstick farce.",
-    "Instead, score the REAL human feeling underneath the narrator's voice (e.g., for an exhausted soldier biting his tongue on a hot flight home with an incompetent superior, write a grounded, mature, weary, slightly dusty ambient/minimalist cue: muted electric guitar or warm Rhodes, subtle steady low pulse, restrained acoustic texture, understated tension and fatigue).",
+    "Instead, judge whether the real human feeling calls for grounded score, subtle environmental ambience, or silence.",
     "Calibrate intensity honestly on a 1/5 to 5/5 scale. In 'avoid', explicitly exclude BOTH over-intense action clichés AND goofy/cartoonish comedy clichés.",
     `Reading-speed alignment: the text has ${alignment.wordCount} words (~${formatDuration(alignment.rawReadingSeconds)} silent reading at ${alignment.readingWpm} WPM).`,
-    `Dynamic length bounds: ${params.minSeconds}s (${minLabel}) to ${params.maxSeconds}s (${maxLabel}). Target recommendedSeconds closely around ${alignment.targetSeconds}s (${formatDuration(alignment.targetSeconds)}) so the music paces with the reader.`,
-    `Vocal setting: ${vocalLabel}.`,
+    `Dynamic length bounds: ${params.minSeconds}s (${minLabel}) to ${params.maxSeconds}s (${maxLabel}). Target recommendedSeconds closely around ${alignment.targetSeconds}s (${formatDuration(alignment.targetSeconds)}) so the audio paces with the reader.`,
+    `Vocal setting (if score): ${vocalLabel}.`,
     directionLine,
     "Map narrativeArc timestamps proportionally to the reader's progress through the prose from 0:00 up to recommendedSeconds, and keep every field tight, mature, grounded, and immediately editable.",
     "",
@@ -180,27 +290,89 @@ function buildAnalysisPrompt(params: AnalyzeSceneParams): string {
   ].join("\n");
 }
 
-export function buildInitialMusicPrompt(scene: Scene): string {
-  const minLabel = formatDuration(scene.minSeconds);
-  const maxLabel = formatDuration(scene.maxSeconds);
-  const alignment = computeReadingAlignment({
-    sceneText: scene.sceneText,
-    readingWpm: scene.readingWpm,
-    minSeconds: scene.minSeconds,
-    maxSeconds: scene.maxSeconds,
-  });
-  const vocalDirective =
-    scene.vocalMode === "vocal"
-      ? "Include expressive vocals and lyrics drawn from the scene's themes."
-      : "Strictly instrumental only: no vocals, no lyrics, no singing, no spoken word.";
+function buildChunkPrompt(params: ChunkSceneParams): string {
+  const totalWords = countWords(params.sceneText);
+  const minLabel = formatDuration(params.minSeconds);
+  const maxLabel = formatDuration(params.maxSeconds);
+  const directionLine = params.direction?.trim()
+    ? `User overall direction: ${params.direction.trim()}`
+    : "User overall direction: None specified.";
 
-  const rec = scene.musicalBrief?.recommendedSeconds;
+  return [
+    "You are a supervising film sound designer and storyboard director breaking a book scene or chapter into distinct thematic segments.",
+    "Read the ENTIRE text below carefully (zero truncation) and identify where meaningful THEMATIC, EMOTIONAL, PACING, OR SETTING SHIFTS occur (including explicit scene breaks like '* * *' as well as subtle tonal turns).",
+    "Rules for segmentation:",
+    "- Produce between 1 and 6 sequential segments (aim for 2 to 5 segments for multi-scene chapters or passages over ~300 words; use 1 segment only if the passage is short and tonally uniform).",
+    "- Preserve the COMPLETE original text verbatim across segment excerpts in exact reading order (every paragraph appears once).",
+    "- For EACH segment, decide honestly whether cinema sound design calls for 'score' (theme music), 'ambience' (subtle pure environmental soundbed like wind, distant helicopter rotors, rain, fire crackle with zero melody), or 'silence' ($0.00, stark quiet).",
+    "- Never default every segment to intense score: vary thoughtfully like a real film (e.g. subtle wind/axe ambience at dawn -> warm restrained folk score at the lantern square -> sudden silence or low dread when danger arrives).",
+    "- Guard against BOTH over-intense blockbuster action tropes AND goofy/quirky comedy tropes.",
+    `- Align each segment's brief.recommendedSeconds to that segment's word count at ${params.readingWpm} WPM, clamped to ${params.minSeconds}s (${minLabel})..${params.maxSeconds}s (${maxLabel}).`,
+    `- Vocal setting (for score segments): ${params.vocalMode === "vocal" ? "Vocal allowed" : "Strictly instrumental"}.`,
+    `- Total chapter length: ${totalWords} words.`,
+    directionLine,
+    "",
+    "<chapter>",
+    params.sceneText,
+    "</chapter>",
+  ].join("\n");
+}
+
+function buildAudioPromptFromSpec(spec: {
+  sceneText: string;
+  direction: string;
+  minSeconds: number;
+  maxSeconds: number;
+  readingWpm: number;
+  vocalMode: VocalMode;
+  audioMode: AudioMode;
+  musicalBrief: MusicalBrief | null;
+}): string {
+  const minLabel = formatDuration(spec.minSeconds);
+  const maxLabel = formatDuration(spec.maxSeconds);
+  const alignment = computeReadingAlignment({
+    sceneText: spec.sceneText,
+    readingWpm: spec.readingWpm,
+    minSeconds: spec.minSeconds,
+    maxSeconds: spec.maxSeconds,
+  });
+
+  const rec = spec.musicalBrief?.recommendedSeconds;
   const targetSec =
     typeof rec === "number" && Number.isFinite(rec)
-      ? Math.min(scene.maxSeconds, Math.max(scene.minSeconds, Math.round(rec)))
+      ? Math.min(spec.maxSeconds, Math.max(spec.minSeconds, Math.round(rec)))
       : alignment.targetSeconds;
 
-  const lengthDirective = `Target duration: approximately ${targetSec} seconds (${formatDuration(targetSec)}), aligned to reading ${alignment.wordCount} words at ${alignment.readingWpm} WPM within bounds ${scene.minSeconds}s (${minLabel}) to ${scene.maxSeconds}s (${maxLabel}).`;
+  const lengthDirective = `Target duration: approximately ${targetSec} seconds (${formatDuration(targetSec)}), aligned to reading ${alignment.wordCount} words at ${spec.readingWpm} WPM within bounds ${spec.minSeconds}s (${minLabel}) to ${spec.maxSeconds}s (${maxLabel}).`;
+
+  if (spec.audioMode === "ambience") {
+    const cue =
+      spec.musicalBrief?.ambienceCue?.trim() ||
+      spec.musicalBrief?.promptBrief?.trim() ||
+      "Subtle realistic environmental room tone and natural atmospheric background ambience matching the setting.";
+    const lines: string[] = [
+      "Create a purely non-musical, subtle diegetic environmental soundbed / cinema field recording for reading immersion.",
+      lengthDirective,
+      "STRICTLY NO MUSIC: no melody, no chords, no musical instruments, no piano, no strings, no guitars, no drums, no beats, no synth pads, no vocals, no singing, and no dramatic thriller risers.",
+      `Environmental soundscape focus: ${cue}`,
+      "Keep dynamics very gentle, steady, spacious, and unobtrusive so it sits quietly behind reading prose.",
+    ];
+    if (spec.direction.trim()) {
+      lines.push(`User direction: ${spec.direction.trim()}`);
+    }
+    if (spec.musicalBrief?.narrativeArc && spec.musicalBrief.narrativeArc.length > 0) {
+      lines.push("Subtle environmental shifts:");
+      for (const beat of spec.musicalBrief.narrativeArc) {
+        lines.push(`- ${beat.timestamp}: ${beat.cue}`);
+      }
+    }
+    return lines.join("\n");
+  }
+
+  const vocalDirective =
+    spec.vocalMode === "vocal"
+      ? "Include expressive vocals and lyrics drawn from the scene's themes."
+      : "Strictly instrumental only: no vocals, no lyrics, no singing, no spoken word.";
 
   const lines: string[] = [
     "Compose a custom theme track paced to match the author's intended tone and emotional stakes.",
@@ -208,12 +380,12 @@ export function buildInitialMusicPrompt(scene: Scene): string {
     vocalDirective,
   ];
 
-  if (scene.direction.trim()) {
-    lines.push(`User musical direction: ${scene.direction.trim()}`);
+  if (spec.direction.trim()) {
+    lines.push(`User musical direction: ${spec.direction.trim()}`);
   }
 
-  if (scene.musicalBrief) {
-    const b = scene.musicalBrief;
+  if (spec.musicalBrief) {
+    const b = spec.musicalBrief;
     lines.push("");
     lines.push("Musical Brief (follow this tone and intensity strictly):");
     if (b.title) lines.push(`Title: ${b.title}`);
@@ -234,12 +406,40 @@ export function buildInitialMusicPrompt(scene: Scene): string {
     }
   } else {
     lines.push("");
-    lines.push("Match the author's underlying tone and emotional stakes without over-dramatizing surface setting words.");
+    lines.push(
+      "Match the author's underlying tone and emotional stakes without over-dramatizing surface setting words.",
+    );
     lines.push("Book scene:");
-    lines.push(scene.sceneText);
+    lines.push(spec.sceneText);
   }
 
   return lines.join("\n");
+}
+
+export function buildInitialMusicPrompt(scene: Scene): string {
+  return buildAudioPromptFromSpec({
+    sceneText: scene.sceneText,
+    direction: scene.direction,
+    minSeconds: scene.minSeconds,
+    maxSeconds: scene.maxSeconds,
+    readingWpm: scene.readingWpm,
+    vocalMode: scene.vocalMode,
+    audioMode: scene.audioMode ?? "score",
+    musicalBrief: scene.musicalBrief,
+  });
+}
+
+export function buildSegmentMusicPrompt(scene: Scene, segment: SceneSegment): string {
+  return buildAudioPromptFromSpec({
+    sceneText: segment.excerpt,
+    direction: scene.direction,
+    minSeconds: scene.minSeconds,
+    maxSeconds: scene.maxSeconds,
+    readingWpm: scene.readingWpm,
+    vocalMode: scene.vocalMode,
+    audioMode: segment.audioMode,
+    musicalBrief: segment.musicalBrief,
+  });
 }
 
 export function buildSceneImagePrompt(scene: Scene): string {
@@ -258,6 +458,29 @@ export function buildSceneImagePrompt(scene: Scene): string {
   lines.push("<scene>");
   lines.push(excerpt);
   lines.push("</scene>");
+  return lines.join("\n");
+}
+
+export function buildSegmentImagePrompt(scene: Scene, segment: SceneSegment): string {
+  const excerpt = segment.excerpt.trim().slice(0, 4500);
+  const lines: string[] = [
+    "Create an evocative, cinematic widescreen editorial illustration capturing this specific story beat's atmosphere, setting, and lighting.",
+    "Strictly no text, no letters, no book titles, no typography, and no watermarks anywhere in the image.",
+    `Beat title: ${segment.title}`,
+  ];
+  if (segment.visualCue.trim()) {
+    lines.push(`Visual composition cue: ${segment.visualCue.trim()}`);
+  }
+  if (segment.musicalBrief?.mood) {
+    lines.push(`Emotional tone: ${segment.musicalBrief.mood}`);
+  }
+  if (scene.direction.trim()) {
+    lines.push(`Overall artistic hint: ${scene.direction.trim()}`);
+  }
+  lines.push("");
+  lines.push("<beat>");
+  lines.push(excerpt);
+  lines.push("</beat>");
   return lines.join("\n");
 }
 
@@ -437,6 +660,9 @@ export class LiveGeminiProvider implements GeminiProvider {
 
       const brief: MusicalBrief = {
         title: String(parsed.title ?? "Untitled Theme").trim(),
+        recommendedAudioMode: normalizeAudioMode(parsed.recommendedAudioMode),
+        audioRationale: parsed.audioRationale ? String(parsed.audioRationale).trim() : "",
+        ambienceCue: parsed.ambienceCue ? String(parsed.ambienceCue).trim() : "",
         authorTone: parsed.authorTone ? String(parsed.authorTone).trim() : "",
         intensity: parsed.intensity ? String(parsed.intensity).trim() : "",
         mood: String(parsed.mood ?? "").trim(),
@@ -464,6 +690,102 @@ export class LiveGeminiProvider implements GeminiProvider {
       };
     } catch (error) {
       throw formatGeminiError(error, "Direction analysis");
+    }
+  }
+
+  async chunkScene(params: ChunkSceneParams): Promise<ChunkSceneResult> {
+    try {
+      const interaction = (await this.textClient.interactions.create({
+        model: ANALYSIS_MODEL,
+        input: buildChunkPrompt(params),
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: SCENE_CHUNKS_SCHEMA,
+        },
+      })) as unknown as RawInteraction;
+
+      const text = extractTextFromInteraction(interaction);
+      if (!text) {
+        throw new Error(`Empty structured chunk response from ${ANALYSIS_MODEL}.`);
+      }
+
+      const parsed = JSON.parse(text) as {
+        segments?: Array<{
+          title?: string;
+          excerpt?: string;
+          shiftReason?: string;
+          visualCue?: string;
+          brief?: Partial<MusicalBrief>;
+        }>;
+      };
+
+      const rawSegments = Array.isArray(parsed.segments) ? parsed.segments : [];
+      if (rawSegments.length === 0) {
+        throw new Error("Thematic chunking returned zero segments.");
+      }
+
+      const segments: SceneChunkDraft[] = rawSegments.slice(0, 6).map((seg, idx) => {
+        const excerpt = String(seg?.excerpt ?? "").trim() || params.sceneText.trim();
+        const alignment = computeReadingAlignment({
+          sceneText: excerpt,
+          readingWpm: params.readingWpm,
+          minSeconds: params.minSeconds,
+          maxSeconds: params.maxSeconds,
+        });
+        const rawBrief = seg?.brief ?? {};
+        const rawRec = Number(rawBrief.recommendedSeconds);
+        const targetSeconds = Number.isFinite(rawRec)
+          ? Math.min(params.maxSeconds, Math.max(params.minSeconds, Math.round(rawRec)))
+          : alignment.targetSeconds;
+        const audioMode = normalizeAudioMode(rawBrief.recommendedAudioMode);
+        const audioRationale = String(rawBrief.audioRationale ?? "").trim();
+
+        const musicalBrief: MusicalBrief = {
+          title: String(rawBrief.title ?? seg?.title ?? `Beat ${idx + 1}`).trim(),
+          recommendedAudioMode: audioMode,
+          audioRationale,
+          ambienceCue: rawBrief.ambienceCue ? String(rawBrief.ambienceCue).trim() : "",
+          authorTone: rawBrief.authorTone ? String(rawBrief.authorTone).trim() : "",
+          intensity: rawBrief.intensity ? String(rawBrief.intensity).trim() : "",
+          mood: String(rawBrief.mood ?? "").trim(),
+          tempoBpm: String(rawBrief.tempoBpm ?? "").trim(),
+          instrumentation: String(rawBrief.instrumentation ?? "").trim(),
+          avoid: rawBrief.avoid ? String(rawBrief.avoid).trim() : "",
+          recommendedSeconds: targetSeconds,
+          narrativeArc: Array.isArray(rawBrief.narrativeArc)
+            ? rawBrief.narrativeArc.map((beat) => ({
+                timestamp: String(beat?.timestamp ?? "").trim(),
+                cue: String(beat?.cue ?? "").trim(),
+              }))
+            : [],
+          promptBrief: String(rawBrief.promptBrief ?? "").trim(),
+        };
+
+        return {
+          title: String(seg?.title ?? musicalBrief.title ?? `Beat ${idx + 1}`).trim(),
+          excerpt,
+          shiftReason: String(seg?.shiftReason ?? "").trim(),
+          wordCount: alignment.wordCount,
+          targetSeconds,
+          audioMode,
+          audioRationale,
+          visualCue: String(seg?.visualCue ?? "").trim(),
+          musicalBrief,
+        };
+      });
+
+      const usage = extractUsage(interaction);
+      const costUsd = calculateAnalysisCostUsd(usage);
+
+      return {
+        segments,
+        interactionId: interaction.id ?? null,
+        usage,
+        costUsd,
+      };
+    } catch (error) {
+      throw formatGeminiError(error, "Thematic chunking");
     }
   }
 

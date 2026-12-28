@@ -8,6 +8,8 @@ import { ResonareStore } from "../src/server/db.ts";
 import type {
   AnalyzeSceneParams,
   AnalyzeSceneResult,
+  ChunkSceneParams,
+  ChunkSceneResult,
   GeminiProvider,
   GenerateImageParams,
   GenerateMusicParams,
@@ -38,10 +40,12 @@ function createDeferred<T>(): Deferred<T> {
 
 class MockGeminiProvider implements GeminiProvider {
   readonly analyzeCalls: AnalyzeSceneParams[] = [];
+  readonly chunkCalls: ChunkSceneParams[] = [];
   readonly musicCalls: GenerateMusicParams[] = [];
   readonly imageCalls: GenerateImageParams[] = [];
   nextGate: Deferred<void> | null = null;
   failNextMusicWith: string | null = null;
+  nextRecommendedAudioMode: "score" | "ambience" | "silence" = "score";
   private counter = 0;
 
   async analyzeScene(params: AnalyzeSceneParams): Promise<AnalyzeSceneResult> {
@@ -52,9 +56,18 @@ class MockGeminiProvider implements GeminiProvider {
       outputTokens: 600,
       thoughtTokens: 400,
     };
+    const mode = this.nextRecommendedAudioMode;
     return {
       brief: {
         title: "Glass Lantern Waltz",
+        recommendedAudioMode: mode,
+        audioRationale:
+          mode === "ambience"
+            ? "Grounded helicopter setting works best with subtle rotor ambience."
+            : mode === "silence"
+              ? "Stark dialogue hits hardest in quiet stillness."
+              : "Emotional arc benefits from restrained chamber score.",
+        ambienceCue: "Subtle muted helicopter rotor thrum and humid cabin airflow.",
         authorTone: "Dry understated reflection",
         intensity: "2/5 - Restrained chamber groove",
         mood: "Quiet melancholy turning resolute",
@@ -69,6 +82,89 @@ class MockGeminiProvider implements GeminiProvider {
         promptBrief: "72 BPM nocturnal chamber piece for felt piano and solo cello.",
       },
       interactionId: `int_neon_${++this.counter}`,
+      usage,
+      costUsd: calculateAnalysisCostUsd(usage),
+    };
+  }
+
+  async chunkScene(params: ChunkSceneParams): Promise<ChunkSceneResult> {
+    this.chunkCalls.push(params);
+    const usage = {
+      inputTokens: 15_000,
+      cachedTokens: 0,
+      outputTokens: 1_200,
+      thoughtTokens: 800,
+    };
+    return {
+      segments: [
+        {
+          title: "Dawn Logging Camp",
+          excerpt: "Dawn at the base of the soaring mountains was a blade of cold air.",
+          shiftReason: "Quiet mountain morning work and daydreaming",
+          wordCount: 13,
+          targetSeconds: 60,
+          audioMode: "ambience",
+          audioRationale: "Crisp wind and distant axe strikes set the physical scene without music.",
+          visualCue: "Pre-dawn misty pine logging camp on a windswept mountain ridge.",
+          musicalBrief: {
+            title: "Mountain Dawn Wind",
+            recommendedAudioMode: "ambience",
+            audioRationale: "Crisp wind and distant axe strikes.",
+            ambienceCue: "Cold alpine wind through pine needles and distant woodchop.",
+            mood: "Crisp solitude",
+            tempoBpm: "Free-form ambience",
+            instrumentation: "None: pure environmental foley",
+            recommendedSeconds: 60,
+            narrativeArc: [{ timestamp: "0:00-1:00", cue: "Steady mountain wind" }],
+            promptBrief: "Subtle cold mountain wind ambience, zero instruments.",
+          },
+        },
+        {
+          title: "Lanterns in the Square",
+          excerpt: "Dusk settled, and the village square came alive with swaying lanterns.",
+          shiftReason: "Warm family gathering at dusk",
+          wordCount: 11,
+          targetSeconds: 75,
+          audioMode: "score",
+          audioRationale: "Warm acoustic hearth motif elevates family affection.",
+          visualCue: "Golden lantern-lit mountain village square with children and stew pot.",
+          musicalBrief: {
+            title: "Lantern Hearth",
+            recommendedAudioMode: "score",
+            audioRationale: "Warm acoustic motif.",
+            ambienceCue: "Soft fire crackle and distant village murmur.",
+            mood: "Tender domestic warmth",
+            tempoBpm: "84 BPM",
+            instrumentation: "Acoustic guitar, warm cello",
+            recommendedSeconds: 75,
+            narrativeArc: [{ timestamp: "0:00-1:15", cue: "Gentle acoustic melody" }],
+            promptBrief: "Warm restrained acoustic guitar and cello theme.",
+          },
+        },
+        {
+          title: "Rygar's Warning",
+          excerpt: "Laughter died in throats as Corporal Rygar emerged from the twilight.",
+          shiftReason: "Sudden hush and unspoken dread",
+          wordCount: 11,
+          targetSeconds: 45,
+          audioMode: "silence",
+          audioRationale: "Sudden silence mirrors the square falling dead quiet.",
+          visualCue: "Grey-cloaked Ranger emerging from twilight fog as villagers freeze.",
+          musicalBrief: {
+            title: "Hushed Warning",
+            recommendedAudioMode: "silence",
+            audioRationale: "Silence mirrors the hush.",
+            ambienceCue: "Quiet night air",
+            mood: "Hushed tension",
+            tempoBpm: "None",
+            instrumentation: "None",
+            recommendedSeconds: 45,
+            narrativeArc: [],
+            promptBrief: "Silence.",
+          },
+        },
+      ],
+      interactionId: `int_chunk_${++this.counter}`,
       usage,
       costUsd: calculateAnalysisCostUsd(usage),
     };
@@ -661,4 +757,166 @@ test("public take sharing & social previews: serves unauthenticated read-only ta
     (await resonare.app.request(`/api/public/share/${scene.id}/tk_nonexistent`)).status,
     404,
   );
+});
+
+test("phase 2 flags, audioMode decision (score/ambience/silence), and thematic chunking storyboard", async (t) => {
+  const dir = makeTempDir();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const provider = new MockGeminiProvider();
+  const resonare = createApp({
+    config: { dataDir: dir, appPassword: null, geminiApiKey: "mock-key" },
+    provider,
+  });
+  t.after(() => resonare.close());
+
+  // 1. Flags API defaults to enabled and can be toggled cleanly at runtime
+  const flagsRes = await resonare.app.request("/api/flags");
+  assert.equal(flagsRes.status, 200);
+  const flagsJson = (await flagsRes.json()) as {
+    flags: { audioDecision: boolean; sceneChunking: boolean };
+  };
+  assert.equal(flagsJson.flags.audioDecision, true);
+  assert.equal(flagsJson.flags.sceneChunking, true);
+
+  // Create scene
+  const createRes = await resonare.app.request("/api/scenes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      title: "Zenith Empire Ch. 1",
+      sceneText: "Dawn at the base of the soaring mountains...\n\n* * *\n\nDusk settled...",
+    }),
+  });
+  const { scene } = (await createRes.json()) as { scene: { id: string } };
+
+  // 2. Audio Decision: Ambience recommendation + non-musical soundbed prompt
+  provider.nextRecommendedAudioMode = "ambience";
+  const analyzeAmbRes = await resonare.app.request(`/api/scenes/${scene.id}/analyze`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  assert.equal(analyzeAmbRes.status, 200);
+  const { scene: ambScene } = (await analyzeAmbRes.json()) as { scene: { audioMode: string } };
+  assert.equal(ambScene.audioMode, "ambience");
+
+  const genAmbRes = await resonare.app.request(`/api/scenes/${scene.id}/generate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  assert.equal(genAmbRes.status, 202);
+  await resonare.waitForPendingJobs();
+  assert.match(provider.musicCalls[0].prompt, /STRICTLY NO MUSIC/);
+  assert.match(provider.musicCalls[0].prompt, /helicopter rotor thrum/);
+
+  // 3. Audio Decision: Silence blocks $0.10 Lyria call cleanly (400)
+  const silencePatch = await resonare.app.request(`/api/scenes/${scene.id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ audioMode: "silence" }),
+  });
+  assert.equal(silencePatch.status, 200);
+  const silenceGen = await resonare.app.request(`/api/scenes/${scene.id}/generate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  assert.equal(silenceGen.status, 400);
+  assert.equal(provider.musicCalls.length, 1);
+
+  // 4. Thematic Chunking splits into 3 beats (ambience, score, silence)
+  const chunkRes = await resonare.app.request(`/api/scenes/${scene.id}/chunk`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  assert.equal(chunkRes.status, 200);
+  const { scene: chunked } = (await chunkRes.json()) as {
+    scene: {
+      segments: Array<{ id: string; title: string; audioMode: string; takes: Array<{ id: string }>; images: Array<{ id: string; filename: string }> }>;
+    };
+  };
+  assert.equal(chunked.segments.length, 3);
+  assert.equal(chunked.segments[0].audioMode, "ambience");
+  assert.equal(chunked.segments[1].audioMode, "score");
+  assert.equal(chunked.segments[2].audioMode, "silence");
+
+  // Silent beat rejects audio generation (400)
+  const silentBeatGen = await resonare.app.request(
+    `/api/scenes/${scene.id}/segments/${chunked.segments[2].id}/generate`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({}) },
+  );
+  assert.equal(silentBeatGen.status, 400);
+
+  // Generate All (with art) queues ONLY the 2 non-silent audio beats + all 3 beat artworks
+  const genAllRes = await resonare.app.request(`/api/scenes/${scene.id}/segments/generate-all`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ includeArt: true }),
+  });
+  assert.equal(genAllRes.status, 202);
+  const genAllBody = (await genAllRes.json()) as { queuedAudio: number; queuedArt: number };
+  assert.equal(genAllBody.queuedAudio, 2);
+  assert.equal(genAllBody.queuedArt, 3);
+  await resonare.waitForPendingJobs();
+
+  const afterAll = (await (await resonare.app.request(`/api/scenes/${scene.id}`)).json()) as {
+    scene: {
+      segments: Array<{
+        id: string;
+        title: string;
+        takes: Array<{ id: string; audioFilename: string }>;
+        images: Array<{ id: string; filename: string }>;
+      }>;
+    };
+  };
+  assert.equal(afterAll.scene.segments[0].takes.length, 1);
+  assert.equal(afterAll.scene.segments[1].takes.length, 1);
+  assert.equal(afterAll.scene.segments[2].takes.length, 0);
+  assert.equal(afterAll.scene.segments[0].images.length, 1);
+  assert.equal(afterAll.scene.segments[1].images.length, 1);
+  assert.equal(afterAll.scene.segments[2].images.length, 1);
+
+  // Beat take can be shared publicly with its own beat excerpt and artwork!
+  const beatTake = afterAll.scene.segments[0].takes[0];
+  const beatShareRes = await resonare.app.request(
+    `/api/public/share/${scene.id}/${beatTake.id}`,
+  );
+  assert.equal(beatShareRes.status, 200);
+  const { share: beatShare } = (await beatShareRes.json()) as {
+    share: { segmentTitle: string; sceneText: string; audioMode: string; imageUrl: string | null };
+  };
+  assert.equal(beatShare.segmentTitle, "#1 Dawn Logging Camp");
+  assert.match(beatShare.sceneText, /blade of cold air/);
+  assert.equal(beatShare.audioMode, "ambience");
+  assert.ok(beatShare.imageUrl);
+
+  // Clearing segments removes segment audio & image files from disk cleanly
+  const beatAudioPath = path.join(dir, "audio", beatTake.audioFilename);
+  const beatImgPath = path.join(dir, "images", afterAll.scene.segments[0].images[0].filename);
+  assert.equal(existsSync(beatAudioPath), true);
+  assert.equal(existsSync(beatImgPath), true);
+
+  const clearRes = await resonare.app.request(`/api/scenes/${scene.id}/segments`, {
+    method: "DELETE",
+  });
+  assert.equal(clearRes.status, 200);
+  assert.equal(existsSync(beatAudioPath), false);
+  assert.equal(existsSync(beatImgPath), false);
+
+  // Toggling sceneChunking flag off disables chunk endpoints cleanly (404)
+  const disableRes = await resonare.app.request("/api/flags", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sceneChunking: false }),
+  });
+  assert.equal(disableRes.status, 200);
+  const disabledChunkRes = await resonare.app.request(`/api/scenes/${scene.id}/chunk`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  assert.equal(disabledChunkRes.status, 404);
 });

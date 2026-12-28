@@ -319,6 +319,12 @@ select {
   background: transparent;
 }
 
+.icon-btn-active {
+  border-color: var(--rs-accent);
+  color: var(--rs-accent);
+  background: var(--rs-surface);
+}
+
 /* Status bar (fixed height to avoid layout shift) */
 .status-strip {
   display: flex;
@@ -654,6 +660,147 @@ input[type="range"] {
   display: grid;
   grid-template-columns: 1fr 1fr;
   border: 1px solid var(--rs-control-line);
+}
+
+.radio-row-three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.radio-option-compact {
+  min-block-size: 40px;
+  padding: 0.375rem 0.5rem;
+  font-size: 0.875rem;
+}
+
+.audio-rationale-note {
+  padding: 0.625rem 0.75rem;
+  border-inline-start: 3px solid var(--rs-accent);
+  background: var(--rs-surface);
+  font-size: 0.875rem;
+  color: var(--rs-ink);
+  margin: 0;
+}
+
+/* Thematic Storyboard */
+.storyboard-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+  padding-block-end: 1.125rem;
+  border-block-end: 2px solid var(--rs-rule-strong);
+}
+
+.storyboard-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+}
+
+.beat-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  padding: 0.875rem;
+  border: 1px solid var(--rs-rule);
+  border-inline-start: 4px solid var(--rs-rule-strong);
+  background: var(--rs-bg);
+}
+
+.beat-card-playing {
+  border-inline-start-color: var(--rs-accent);
+}
+
+.beat-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.beat-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-inline-size: 0;
+}
+
+.beat-title {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--rs-ink);
+}
+
+.beat-num {
+  color: var(--rs-accent);
+}
+
+.beat-meta {
+  font-size: 0.8125rem;
+  color: var(--rs-muted);
+}
+
+.beat-note {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--rs-body);
+}
+
+.beat-rationale {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--rs-muted);
+}
+
+.beat-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.beat-actions .btn-quiet {
+  flex: 1 1 110px;
+}
+
+.beat-media {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.beat-media-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.beat-excerpt {
+  border-block-start: 1px solid var(--rs-rule);
+  padding-block-start: 0.5rem;
+}
+
+.beat-excerpt summary {
+  cursor: pointer;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--rs-muted);
+  min-block-size: 36px;
+  display: flex;
+  align-items: center;
+}
+
+.beat-excerpt summary:hover {
+  color: var(--rs-ink);
+}
+
+.beat-excerpt-text {
+  margin: 0.5rem 0 0;
+  font-family: var(--rs-font-serif);
+  font-size: 0.9375rem;
+  line-height: 1.6;
+  color: var(--rs-body);
+  white-space: pre-wrap;
+  max-inline-size: 60ch;
 }
 
 .radio-option {

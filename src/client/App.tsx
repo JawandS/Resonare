@@ -8,6 +8,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import {
+  DEFAULT_FEATURE_FLAGS,
   DEFAULT_MAX_SECONDS,
   DEFAULT_MIN_SECONDS,
   DEFAULT_READING_WPM,
@@ -20,17 +21,21 @@ import {
   formatDuration,
   formatUsd,
   type ApiKeyStatus,
+  type AudioMode,
   type AuthStatus,
   type CostSummary,
+  type FeatureFlags,
   type MusicalBrief,
   type PublicSharedTake,
   type Scene,
   type SceneImage,
+  type SceneSegment,
   type SceneSummary,
   type Take,
   type VocalMode,
 } from "../shared/types";
 import { ApiError, api } from "./api";
+import { StoryboardPanel } from "./StoryboardPanel";
 
 function IconMenu() {
   return (
@@ -335,12 +340,16 @@ function BroadsheetPlayer({
   src,
   downloadUrl,
   version,
+  autoPlay,
   onDuration,
+  onEnded,
 }: {
   src: string;
   downloadUrl: string;
   version: number;
-  onDuration: (seconds: number) => void;
+  autoPlay?: boolean;
+  onDuration?: (seconds: number) => void;
+  onEnded?: () => void;
 }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -353,6 +362,14 @@ function BroadsheetPlayer({
     setCurrentTime(0);
     setDuration(0);
   }, [src]);
+
+  useEffect(() => {
+    if (!autoPlay) return;
+    const el = audioRef.current;
+    if (el && el.paused) {
+      void el.play().catch(() => {});
+    }
+  }, [autoPlay, src]);
 
   const togglePlay = async () => {
     const el = audioRef.current;
@@ -386,13 +403,16 @@ function BroadsheetPlayer({
         preload="metadata"
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
-        onEnded={() => setPlaying(false)}
+        onEnded={() => {
+          setPlaying(false);
+          onEnded?.();
+        }}
         onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
         onLoadedMetadata={(e) => {
           const dur = e.currentTarget.duration;
           if (Number.isFinite(dur) && dur > 0) {
             setDuration(dur);
-            onDuration(dur);
+            onDuration?.(dur);
           }
         }}
       />
@@ -625,7 +645,9 @@ function SharedTakeView({ sceneId, takeId }: { sceneId: string; takeId: string }
           <article className="share-card">
             <div className="share-header">
               <div className="share-title-block">
-                <h1 className="share-title">{share.sceneTitle}</h1>
+                <h1 className="share-title">
+                  {share.segmentTitle ? `${share.sceneTitle}: ${share.segmentTitle}` : share.sceneTitle}
+                </h1>
                 <div className="share-meta tabular">
                   <span className="share-version">v{share.take.version}</span>
                   {(actualAudioSeconds ?? share.take.durationSeconds) !== null && (
@@ -637,7 +659,13 @@ function SharedTakeView({ sceneId, takeId }: { sceneId: string; takeId: string }
                     </>
                   )}
                   <span aria-hidden="true">·</span>
-                  <span>{share.vocalMode === "vocal" ? "Vocal" : "Instrumental"}</span>
+                  <span>
+                    {share.audioMode === "ambience"
+                      ? "Ambience"
+                      : share.vocalMode === "vocal"
+                        ? "Vocal"
+                        : "Instrumental"}
+                  </span>
                   <span aria-hidden="true">·</span>
                   <span>{(share.take.byteSize / 1024 / 1024).toFixed(2)} MB</span>
                 </div>
@@ -741,6 +769,7 @@ export function App() {
 function StudioApp() {
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [auth, setAuth] = useState<AuthStatus | null>(null);
+  const [flags, setFlags] = useState<FeatureFlags>(DEFAULT_FEATURE_FLAGS);
   const [scenes, setScenes] = useState<SceneSummary[]>([]);
   const [activeScene, setActiveScene] = useState<Scene | null>(null);
   const [costs, setCosts] = useState<CostSummary | null>(null);
@@ -755,6 +784,7 @@ function StudioApp() {
   const [maxSeconds, setMaxSeconds] = useState(DEFAULT_MAX_SECONDS);
   const [readingWpm, setReadingWpm] = useState(DEFAULT_READING_WPM);
   const [vocalMode, setVocalMode] = useState<VocalMode>("instrumental");
+  const [audioMode, setAudioMode] = useState<AudioMode>("score");
   const [musicalBrief, setMusicalBrief] = useState<MusicalBrief | null>(null);
   const [selectedTakeId, setSelectedTakeId] = useState<string | null>(null);
   const [selectedImageId, setSelectedImageId] = useState<string | null>(null);
@@ -763,7 +793,10 @@ function StudioApp() {
   const [editInstruction, setEditInstruction] = useState("");
 
   const [analyzing, setAnalyzing] = useState(false);
+  const [chunking, setChunking] = useState(false);
   const [generatingImage, setGeneratingImage] = useState(false);
+  const [generatingSegmentImages, setGeneratingSegmentImages] = useState<Record<string, boolean>>({});
+  const [continuousSegmentId, setContinuousSegmentId] = useState<string | null>(null);
   const [submittingJob, setSubmittingJob] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -802,6 +835,7 @@ function StudioApp() {
     setMaxSeconds(scene.maxSeconds);
     setReadingWpm(scene.readingWpm);
     setVocalMode(scene.vocalMode);
+    setAudioMode(scene.audioMode ?? "score");
     setMusicalBrief(scene.musicalBrief);
     const matchedPreferred =
       preferredTakeId && scene.takes.some((t) => t.id === preferredTakeId)
@@ -809,6 +843,7 @@ function StudioApp() {
         : null;
     setSelectedTakeId(matchedPreferred ?? scene.activeTakeId ?? scene.takes.at(-1)?.id ?? null);
     setSelectedImageId(scene.activeImageId ?? scene.images.at(-1)?.id ?? scene.image?.id ?? null);
+    setContinuousSegmentId(null);
     setActualAudioSeconds(null);
   }, []);
 
@@ -821,9 +856,11 @@ function StudioApp() {
     setMaxSeconds(DEFAULT_MAX_SECONDS);
     setReadingWpm(DEFAULT_READING_WPM);
     setVocalMode("instrumental");
+    setAudioMode("score");
     setMusicalBrief(null);
     setSelectedTakeId(null);
     setSelectedImageId(null);
+    setContinuousSegmentId(null);
     setActualAudioSeconds(null);
     setEditInstruction("");
     setErrorMessage(null);
@@ -880,7 +917,14 @@ function StudioApp() {
         if (cancelled) return;
         setAuth(status);
         if (status.authenticated) {
-          const [list] = await Promise.all([refreshLibrary(), refreshCosts()]);
+          const [list, , flagRes] = await Promise.all([
+            refreshLibrary(),
+            refreshCosts(),
+            api.getFlags().catch(() => null),
+          ]);
+          if (!cancelled && flagRes?.flags) {
+            setFlags(flagRes.flags);
+          }
           if (!cancelled && list.length > 0) {
             await openInitialScene(list);
           }
@@ -897,11 +941,14 @@ function StudioApp() {
   }, [openInitialScene, refreshCosts, refreshLibrary]);
 
   const isGenerating = activeScene?.status === "generating";
+  const hasGeneratingSegments = Boolean(
+    activeScene?.segments.some((s) => s.status === "generating"),
+  );
   const activeSceneId = activeScene?.id ?? null;
   const knownTakeCount = activeScene?.takes.length ?? 0;
 
   useEffect(() => {
-    if (!isGenerating || !activeSceneId) return;
+    if ((!isGenerating && !hasGeneratingSegments) || !activeSceneId) return;
     let stopped = false;
 
     const timer = window.setInterval(async () => {
@@ -913,16 +960,22 @@ function StudioApp() {
         if (next.musicalBrief) {
           setMusicalBrief((prev) => prev ?? next.musicalBrief);
         }
-        if (next.status !== "generating") {
+        setAudioMode(next.audioMode ?? "score");
+        const stillWorking =
+          next.status === "generating" ||
+          next.segments.some((s) => s.status === "generating");
+        if (!stillWorking) {
           void refreshLibrary();
           void refreshCosts();
-          if (next.status === "idle" && next.takes.length > knownTakeCount) {
+          if (isGenerating && next.status === "idle" && next.takes.length > knownTakeCount) {
             const latest = next.takes[next.takes.length - 1];
             setSelectedTakeId(latest.id);
             setActualAudioSeconds(null);
             setNotice(`Take v${latest.version} ready (${formatUsd(latest.costUsd)}).`);
-          } else if (next.status === "failed") {
+          } else if (isGenerating && next.status === "failed") {
             setErrorMessage(next.lastError || "Music generation failed.");
+          } else if (hasGeneratingSegments) {
+            setNotice("Storyboard audio updated.");
           }
         }
       } catch {
@@ -934,7 +987,14 @@ function StudioApp() {
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [activeSceneId, isGenerating, knownTakeCount, refreshCosts, refreshLibrary]);
+  }, [
+    activeSceneId,
+    hasGeneratingSegments,
+    isGenerating,
+    knownTakeCount,
+    refreshCosts,
+    refreshLibrary,
+  ]);
 
   useEffect(() => {
     if ("closedBy" in HTMLDialogElement.prototype) return;
@@ -1054,6 +1114,7 @@ function StudioApp() {
         maxSeconds,
         readingWpm,
         vocalMode,
+        audioMode,
         musicalBrief,
       });
       setActiveScene(res.scene);
@@ -1068,6 +1129,7 @@ function StudioApp() {
       maxSeconds,
       readingWpm,
       vocalMode,
+      audioMode,
       musicalBrief,
     });
     hydrateScene(res.scene);
@@ -1174,6 +1236,7 @@ function StudioApp() {
               ...prev,
               image: res.scene.image,
               images: res.scene.images,
+              segments: res.scene.segments,
               activeImageId: res.scene.activeImageId,
             }
           : res.scene,
@@ -1186,8 +1249,137 @@ function StudioApp() {
     }
   };
 
+  const handleChunkScene = async () => {
+    if (chunking || analyzing || isGenerating) return;
+    setErrorMessage(null);
+    setNotice(null);
+    if (!sceneText.trim()) {
+      setErrorMessage("Paste a book scene or chapter first.");
+      return;
+    }
+    setChunking(true);
+    try {
+      const saved = await ensureSavedScene();
+      const res = await api.chunkScene(saved.id, {
+        title: title.trim() || undefined,
+        sceneText: sceneText.trim(),
+        direction,
+        minSeconds,
+        maxSeconds,
+        readingWpm,
+        vocalMode,
+      });
+      hydrateScene(res.scene);
+      void refreshLibrary();
+      void refreshCosts();
+      setNotice(
+        `Split into ${res.scene.segments.length} thematic beats (Real ${formatUsd(res.costEvent.costUsd)}).`,
+      );
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        setAuth({ authRequired: true, authenticated: false });
+        return;
+      }
+      setErrorMessage(err instanceof Error ? err.message : "Thematic chunking failed.");
+    } finally {
+      setChunking(false);
+    }
+  };
+
+  const handleClearSegments = async () => {
+    if (!activeScene) return;
+    try {
+      const res = await api.clearSegments(activeScene.id);
+      setActiveScene(res.scene);
+      setContinuousSegmentId(null);
+      void refreshLibrary();
+      setNotice("Cleared thematic split.");
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to clear split.");
+    }
+  };
+
+  const handleUpdateSegmentMode = async (segmentId: string, mode: AudioMode) => {
+    if (!activeScene) return;
+    try {
+      const res = await api.updateSegment(activeScene.id, segmentId, { audioMode: mode });
+      setActiveScene(res.scene);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to update beat mode.");
+    }
+  };
+
+  const handleGenerateSegmentAudio = async (segment: SceneSegment) => {
+    if (!activeScene || segment.audioMode === "silence") return;
+    setErrorMessage(null);
+    try {
+      const res = await api.generateSegmentAudio(activeScene.id, segment.id, {
+        audioMode: segment.audioMode,
+      });
+      setActiveScene(res.scene);
+      setNotice(`Generating #${segment.position} ${segment.title} (${segment.audioMode})...`);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to start beat audio.");
+    }
+  };
+
+  const handleGenerateSegmentImage = async (segment: SceneSegment) => {
+    if (!activeScene || generatingSegmentImages[segment.id]) return;
+    setErrorMessage(null);
+    setGeneratingSegmentImages((prev) => ({ ...prev, [segment.id]: true }));
+    try {
+      const res = await api.generateSegmentImage(activeScene.id, segment.id);
+      setActiveScene(res.scene);
+      void refreshLibrary();
+      void refreshCosts();
+      setNotice(`Beat #${segment.position} artwork ready (${formatUsd(res.costEvent.costUsd)}).`);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Beat artwork failed.");
+    } finally {
+      setGeneratingSegmentImages((prev) => {
+        const next = { ...prev };
+        delete next[segment.id];
+        return next;
+      });
+    }
+  };
+
+  const handleGenerateSegmentBoth = (segment: SceneSegment) => {
+    if (segment.audioMode !== "silence") {
+      void handleGenerateSegmentAudio(segment);
+    }
+    void handleGenerateSegmentImage(segment);
+  };
+
+  const handleGenerateAllSegments = async (includeArt: boolean) => {
+    if (!activeScene) return;
+    setErrorMessage(null);
+    try {
+      const res = await api.generateAllSegments(activeScene.id, { includeArt });
+      setActiveScene(res.scene);
+      setNotice(
+        `Queued ${res.queuedAudio} audio${includeArt ? ` and ${res.queuedArt} artwork` : ""} jobs.`,
+      );
+      if (includeArt && res.queuedArt > 0) {
+        // Poll briefly even if only art was queued
+        window.setTimeout(async () => {
+          const latest = await api.getScene(activeScene.id).catch(() => null);
+          if (latest) setActiveScene(latest.scene);
+          void refreshLibrary();
+          void refreshCosts();
+        }, 5000);
+      }
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to queue storyboard jobs.");
+    }
+  };
+
   const startThemeGeneration = async (existingScene?: Scene) => {
     if (submittingJob || isGenerating) return;
+    if (flags.audioDecision && audioMode === "silence") {
+      setErrorMessage("Audio mode is Silence ($0.00). Switch to Ambience or Score to generate.");
+      return;
+    }
     setErrorMessage(null);
     if (!sceneText.trim()) {
       setErrorMessage("Paste a book scene or chapter first.");
@@ -1204,6 +1396,7 @@ function StudioApp() {
         maxSeconds,
         readingWpm,
         vocalMode,
+        audioMode,
         musicalBrief,
       });
       setActiveScene((prev) =>
@@ -1248,7 +1441,9 @@ function StudioApp() {
     try {
       const saved = await ensureSavedScene();
       void Promise.allSettled([
-        !isGenerating && !submittingJob ? startThemeGeneration(saved) : Promise.resolve(),
+        !isGenerating && !submittingJob && !(flags.audioDecision && audioMode === "silence")
+          ? startThemeGeneration(saved)
+          : Promise.resolve(),
         !generatingImage ? handleGenerateImage(saved) : Promise.resolve(),
       ]);
     } catch (err) {
@@ -1682,33 +1877,64 @@ function StudioApp() {
                 </div>
               </div>
 
-              <fieldset className="radio-fieldset">
-                <legend className="field-legend">Arrangement</legend>
-                <div className="radio-row">
-                  <label className="radio-option">
-                    <input
-                      type="radio"
-                      name="vocalMode"
-                      value="instrumental"
-                      className="visually-hidden"
-                      checked={vocalMode === "instrumental"}
-                      onChange={() => setVocalMode("instrumental")}
-                    />
-                    <span>Instrumental</span>
-                  </label>
-                  <label className="radio-option">
-                    <input
-                      type="radio"
-                      name="vocalMode"
-                      value="vocal"
-                      className="visually-hidden"
-                      checked={vocalMode === "vocal"}
-                      onChange={() => setVocalMode("vocal")}
-                    />
-                    <span>Vocal</span>
-                  </label>
-                </div>
-              </fieldset>
+              <div className="stack" style={{ gap: "0.75rem" }}>
+                {flags.audioDecision && (
+                  <fieldset className="radio-fieldset">
+                    <legend className="field-legend">Audio Mode</legend>
+                    <div className="radio-row radio-row-three">
+                      {(["score", "ambience", "silence"] as AudioMode[]).map((mode) => (
+                        <label className="radio-option radio-option-compact" key={mode}>
+                          <input
+                            type="radio"
+                            name="audioMode"
+                            value={mode}
+                            className="visually-hidden"
+                            checked={audioMode === mode}
+                            onChange={() => setAudioMode(mode)}
+                          />
+                          <span>
+                            {mode === "score"
+                              ? "Score"
+                              : mode === "ambience"
+                                ? "Ambience"
+                                : "Silence"}
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+                )}
+
+                {(!flags.audioDecision || audioMode === "score") && (
+                  <fieldset className="radio-fieldset">
+                    <legend className="field-legend">Arrangement</legend>
+                    <div className="radio-row">
+                      <label className="radio-option">
+                        <input
+                          type="radio"
+                          name="vocalMode"
+                          value="instrumental"
+                          className="visually-hidden"
+                          checked={vocalMode === "instrumental"}
+                          onChange={() => setVocalMode("instrumental")}
+                        />
+                        <span>Instrumental</span>
+                      </label>
+                      <label className="radio-option">
+                        <input
+                          type="radio"
+                          name="vocalMode"
+                          value="vocal"
+                          className="visually-hidden"
+                          checked={vocalMode === "vocal"}
+                          onChange={() => setVocalMode("vocal")}
+                        />
+                        <span>Vocal</span>
+                      </label>
+                    </div>
+                  </fieldset>
+                )}
+              </div>
             </div>
 
             <div className="field">
@@ -1743,31 +1969,62 @@ function StudioApp() {
               <button
                 type="button"
                 className="btn tabular"
-                disabled={analyzing || isGenerating || submittingJob}
+                disabled={analyzing || chunking || isGenerating || submittingJob}
                 onClick={() => void handleAnalyze()}
               >
                 {analyzing
                   ? "Analyzing..."
                   : `Preview Direction (≤ ${formatUsd(maxEstimate.previewMaxUsd)})`}
               </button>
+              {flags.sceneChunking && (
+                <button
+                  type="button"
+                  className="btn tabular"
+                  disabled={chunking || analyzing || isGenerating || submittingJob}
+                  onClick={() => void handleChunkScene()}
+                >
+                  {chunking
+                    ? "Splitting..."
+                    : `Split by Theme (≤ ${formatUsd(maxEstimate.previewMaxUsd)})`}
+                </button>
+              )}
               <button
                 type="submit"
                 className="btn tabular"
-                disabled={isGenerating || submittingJob || analyzing}
+                disabled={
+                  isGenerating ||
+                  submittingJob ||
+                  analyzing ||
+                  chunking ||
+                  (flags.audioDecision && audioMode === "silence")
+                }
               >
                 {isGenerating
                   ? "Generating..."
-                  : `Theme (${formatUsd(maxEstimate.musicMaxUsd)})`}
+                  : flags.audioDecision && audioMode === "silence"
+                    ? "Silence ($0.00)"
+                    : flags.audioDecision && audioMode === "ambience"
+                      ? `Ambience (${formatUsd(maxEstimate.musicMaxUsd)})`
+                      : `Theme (${formatUsd(maxEstimate.musicMaxUsd)})`}
               </button>
               <button
                 type="button"
                 className="btn btn-primary tabular"
-                disabled={analyzing || ((isGenerating || submittingJob) && generatingImage)}
+                disabled={
+                  analyzing ||
+                  chunking ||
+                  ((isGenerating || submittingJob || (flags.audioDecision && audioMode === "silence")) &&
+                    generatingImage)
+                }
                 onClick={() => void handleGenerateBoth()}
               >
                 {isGenerating || generatingImage
                   ? "Generating..."
-                  : `Theme + Art (≤ ${formatUsd(maxEstimate.musicMaxUsd + maxEstimate.imageMaxUsd)})`}
+                  : flags.audioDecision && audioMode === "silence"
+                    ? `Artwork Only (≤ ${formatUsd(maxEstimate.imageMaxUsd)})`
+                    : flags.audioDecision && audioMode === "ambience"
+                      ? `Ambience + Art (≤ ${formatUsd(maxEstimate.musicMaxUsd + maxEstimate.imageMaxUsd)})`
+                      : `Theme + Art (≤ ${formatUsd(maxEstimate.musicMaxUsd + maxEstimate.imageMaxUsd)})`}
               </button>
             </div>
 
@@ -1788,6 +2045,34 @@ function StudioApp() {
                     Clear Brief
                   </button>
                 </div>
+
+                {flags.audioDecision && musicalBrief.audioRationale && (
+                  <p className="audio-rationale-note">
+                    <strong>
+                      Recommended:{" "}
+                      {musicalBrief.recommendedAudioMode === "ambience"
+                        ? "Ambience"
+                        : musicalBrief.recommendedAudioMode === "silence"
+                          ? "Silence ($0.00)"
+                          : "Score"}
+                      :
+                    </strong>{" "}
+                    {musicalBrief.audioRationale}
+                  </p>
+                )}
+
+                {flags.audioDecision && audioMode === "ambience" && (
+                  <div className="field">
+                    <label htmlFor="brief-ambience">Ambience Soundbed Cue</label>
+                    <input
+                      id="brief-ambience"
+                      type="text"
+                      className="input"
+                      value={musicalBrief.ambienceCue ?? ""}
+                      onChange={(e) => handleBriefField("ambienceCue", e.target.value)}
+                    />
+                  </div>
+                )}
 
                 <div className="brief-grid">
                   <div className="field">
@@ -1898,6 +2183,38 @@ function StudioApp() {
         </section>
 
         <section className="studio-pane stack" aria-labelledby="takes-heading">
+          {flags.sceneChunking && activeScene && activeScene.segments.length > 0 && (
+            <StoryboardPanel
+              scene={activeScene}
+              imageMaxUsd={maxEstimate.imageMaxUsd}
+              generatingSegmentImages={generatingSegmentImages}
+              copiedTakeId={copiedTakeId}
+              continuousSegmentId={continuousSegmentId}
+              onStartContinuous={setContinuousSegmentId}
+              onClearSegments={() => void handleClearSegments()}
+              onUpdateSegmentMode={(segId, mode) => void handleUpdateSegmentMode(segId, mode)}
+              onGenerateSegmentAudio={(seg) => void handleGenerateSegmentAudio(seg)}
+              onGenerateSegmentImage={(seg) => void handleGenerateSegmentImage(seg)}
+              onGenerateSegmentBoth={(seg) => handleGenerateSegmentBoth(seg)}
+              onGenerateAll={(includeArt) => void handleGenerateAllSegments(includeArt)}
+              onDeleteTake={(take) => void handleDeleteTake(take)}
+              onDeleteImage={(img) => void handleDeleteImage(img)}
+              onCopyTakeLink={(sceneId, take) => void handleCopyTakeLink(sceneId, take)}
+              onSelectSegmentImage={(segId, imgId) => {
+                void api.updateSegment(activeScene.id, segId, { activeImageId: imgId });
+              }}
+              renderPlayer={(props) => <BroadsheetPlayer {...props} />}
+              icons={{
+                trash: <IconTrash />,
+                download: <IconDownload />,
+                link: <IconLink />,
+                check: <IconCheck />,
+                play: <IconPlay />,
+                pause: <IconPause />,
+              }}
+            />
+          )}
+
           <div className="artwork-section">
             <div className="section-header">
               <h2>Artwork</h2>
@@ -2112,19 +2429,20 @@ function StudioApp() {
       >
         <div className="masthead">
           <div className="masthead-left">
+            <button
+              type="button"
+              className="icon-btn icon-btn-active"
+              aria-label="Close library"
+              aria-expanded="true"
+              onClick={() => drawerDialogRef.current?.close()}
+            >
+              <IconMenu />
+            </button>
             <span className="brand">
               Resonare<span className="brand-mark">.</span>
             </span>
             <span className="app-version tabular">v{__APP_VERSION__}</span>
           </div>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Close library"
-            onClick={() => drawerDialogRef.current?.close()}
-          >
-            <IconClose />
-          </button>
         </div>
         <div style={{ overflowY: "auto", flex: 1 }}>{libraryList}</div>
       </dialog>

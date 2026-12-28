@@ -1,8 +1,11 @@
 import type {
   ApiKeyStatus,
+  AudioMode,
   AuthStatus,
   CostEvent,
   CostSummary,
+  FeatureFlagDescriptor,
+  FeatureFlags,
   MusicalBrief,
   PublicSharedTake,
   Scene,
@@ -66,6 +69,9 @@ export const api = {
 
   getCosts: () => requestJson<CostSummary>("/api/costs"),
 
+  getFlags: () =>
+    requestJson<{ flags: FeatureFlags; descriptors: FeatureFlagDescriptor[] }>("/api/flags"),
+
   costsCsvUrl: () => "/api/costs?format=csv",
 
   listScenes: () => requestJson<{ scenes: SceneSummary[] }>("/api/scenes"),
@@ -80,6 +86,7 @@ export const api = {
     maxSeconds: number;
     readingWpm: number;
     vocalMode: VocalMode;
+    audioMode?: AudioMode;
     musicalBrief?: MusicalBrief | null;
   }) =>
     requestJson<{ scene: Scene }>("/api/scenes", {
@@ -97,6 +104,7 @@ export const api = {
       maxSeconds?: number;
       readingWpm?: number;
       vocalMode?: VocalMode;
+      audioMode?: AudioMode;
       musicalBrief?: MusicalBrief | null;
       activeTakeId?: string | null;
       activeImageId?: string | null;
@@ -148,6 +156,7 @@ export const api = {
       maxSeconds: number;
       readingWpm: number;
       vocalMode: VocalMode;
+      audioMode?: AudioMode;
       musicalBrief?: MusicalBrief | null;
     },
   ) =>
@@ -155,6 +164,86 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+
+  chunkScene: (
+    id: string,
+    payload: {
+      title?: string;
+      sceneText: string;
+      direction: string;
+      minSeconds: number;
+      maxSeconds: number;
+      readingWpm: number;
+      vocalMode: VocalMode;
+    },
+  ) =>
+    requestJson<{ scene: Scene; costEvent: CostEvent }>(
+      `/api/scenes/${encodeURIComponent(id)}/chunk`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  clearSegments: (id: string) =>
+    requestJson<{ deleted: boolean; scene: Scene }>(
+      `/api/scenes/${encodeURIComponent(id)}/segments`,
+      { method: "DELETE" },
+    ),
+
+  updateSegment: (
+    sceneId: string,
+    segmentId: string,
+    payload: {
+      title?: string;
+      audioMode?: AudioMode;
+      visualCue?: string;
+      musicalBrief?: MusicalBrief | null;
+      activeTakeId?: string | null;
+      activeImageId?: string | null;
+    },
+  ) =>
+    requestJson<{ scene: Scene }>(
+      `/api/scenes/${encodeURIComponent(sceneId)}/segments/${encodeURIComponent(segmentId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  generateSegmentAudio: (
+    sceneId: string,
+    segmentId: string,
+    payload?: { audioMode?: AudioMode },
+  ) =>
+    requestJson<{ scene: Scene }>(
+      `/api/scenes/${encodeURIComponent(sceneId)}/segments/${encodeURIComponent(segmentId)}/generate`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload ?? {}),
+      },
+    ),
+
+  generateSegmentImage: (sceneId: string, segmentId: string) =>
+    requestJson<{ scene: Scene; image: SceneImage; costEvent: CostEvent }>(
+      `/api/scenes/${encodeURIComponent(sceneId)}/segments/${encodeURIComponent(segmentId)}/image`,
+      {
+        method: "POST",
+        body: JSON.stringify({}),
+      },
+    ),
+
+  generateAllSegments: (
+    sceneId: string,
+    payload: { includeArt?: boolean; force?: boolean },
+  ) =>
+    requestJson<{ scene: Scene; queuedAudio: number; queuedArt: number }>(
+      `/api/scenes/${encodeURIComponent(sceneId)}/segments/generate-all`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
 
   editTrack: (id: string, payload: { instruction: string; baseTakeId?: string }) =>
     requestJson<{ scene: Scene }>(`/api/scenes/${encodeURIComponent(id)}/edit`, {

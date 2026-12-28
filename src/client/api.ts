@@ -2,17 +2,16 @@ import type {
   ApiKeyStatus,
   AudioMode,
   AuthStatus,
-  CostEvent,
+  Book,
+  BookSummary,
+  Chapter,
+  ChapterKind,
+  ChapterScene,
   CostSummary,
   FeatureFlagDescriptor,
   FeatureFlags,
-  MusicalBrief,
   PublicSharedTake,
   ReferenceStorySummary,
-  Scene,
-  SceneImage,
-  SceneSummary,
-  VocalMode,
 } from "../shared/types";
 
 export class ApiError extends Error {
@@ -70,244 +69,114 @@ export const api = {
 
   getCosts: () => requestJson<CostSummary>("/api/costs"),
 
+  costsCsvUrl: () => "/api/costs?format=csv",
+
   getFlags: () =>
     requestJson<{ flags: FeatureFlags; descriptors: FeatureFlagDescriptor[] }>("/api/flags"),
 
-  listReferenceStories: () =>
-    requestJson<{ chapters: ReferenceStorySummary[] }>("/api/reference-stories"),
+  // Books -> Chapters -> Scenes
+  listBooks: () => requestJson<{ books: BookSummary[] }>("/api/books"),
 
-  importReferenceStory: (slug: string) =>
-    requestJson<{ scene: Scene }>(
-      `/api/reference-stories/${encodeURIComponent(slug)}/import`,
-      { method: "POST" },
-    ),
-
-  costsCsvUrl: () => "/api/costs?format=csv",
-
-  listScenes: () => requestJson<{ scenes: SceneSummary[] }>("/api/scenes"),
-
-  getScene: (id: string) => requestJson<{ scene: Scene }>(`/api/scenes/${encodeURIComponent(id)}`),
-
-  createScene: (payload: {
-    title?: string;
-    sceneText: string;
-    direction?: string;
-    minSeconds: number;
-    maxSeconds: number;
-    readingWpm: number;
-    vocalMode: VocalMode;
-    audioMode?: AudioMode;
-    musicalBrief?: MusicalBrief | null;
+  createBook: (payload: {
+    title: string;
+    author?: string;
+    synopsis?: string;
+    readingWpm?: number;
   }) =>
-    requestJson<{ scene: Scene }>("/api/scenes", {
+    requestJson<{ book: Book }>("/api/books", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
 
-  updateScene: (
-    id: string,
-    payload: {
-      title?: string;
-      sceneText?: string;
-      direction?: string;
-      minSeconds?: number;
-      maxSeconds?: number;
-      readingWpm?: number;
-      vocalMode?: VocalMode;
-      audioMode?: AudioMode;
-      musicalBrief?: MusicalBrief | null;
-      activeTakeId?: string | null;
-      activeImageId?: string | null;
-    },
+  updateBook: (
+    bookId: string,
+    payload: { title?: string; author?: string; synopsis?: string; readingWpm?: number },
   ) =>
-    requestJson<{ scene: Scene }>(`/api/scenes/${encodeURIComponent(id)}`, {
+    requestJson<{ book: Book }>(`/api/books/${encodeURIComponent(bookId)}`, {
       method: "PATCH",
       body: JSON.stringify(payload),
     }),
 
-  deleteScene: (id: string) =>
-    requestJson<{ deleted: boolean }>(`/api/scenes/${encodeURIComponent(id)}`, {
+  deleteBook: (bookId: string) =>
+    requestJson<{ deleted: boolean }>(`/api/books/${encodeURIComponent(bookId)}`, {
       method: "DELETE",
     }),
 
-  deleteTake: (sceneId: string, takeId: string) =>
-    requestJson<{ deleted: boolean; scene: Scene }>(
-      `/api/scenes/${encodeURIComponent(sceneId)}/takes/${encodeURIComponent(takeId)}`,
-      { method: "DELETE" },
-    ),
-
-  analyzeScene: (
-    id: string,
+  createChapter: (
+    bookId: string,
     payload: {
       title?: string;
-      sceneText: string;
-      direction: string;
-      minSeconds: number;
-      maxSeconds: number;
-      readingWpm: number;
-      vocalMode: VocalMode;
+      text: string;
+      kind?: ChapterKind;
+      direction?: string;
+      autoProduce?: boolean;
     },
   ) =>
-    requestJson<{ scene: Scene; musicalBrief: MusicalBrief; costEvent: CostEvent }>(
-      `/api/scenes/${encodeURIComponent(id)}/analyze`,
-      {
-        method: "POST",
-        body: JSON.stringify(payload),
-      },
-    ),
-
-  generateMusic: (
-    id: string,
-    payload: {
-      title?: string;
-      sceneText: string;
-      direction: string;
-      minSeconds: number;
-      maxSeconds: number;
-      readingWpm: number;
-      vocalMode: VocalMode;
-      audioMode?: AudioMode;
-      musicalBrief?: MusicalBrief | null;
-    },
-  ) =>
-    requestJson<{ scene: Scene }>(`/api/scenes/${encodeURIComponent(id)}/generate`, {
+    requestJson<{ chapter: Chapter }>(`/api/books/${encodeURIComponent(bookId)}/chapters`, {
       method: "POST",
       body: JSON.stringify(payload),
     }),
 
-  chunkScene: (
-    id: string,
-    payload: {
-      title?: string;
-      sceneText: string;
-      direction: string;
-      minSeconds: number;
-      maxSeconds: number;
-      readingWpm: number;
-      vocalMode: VocalMode;
-    },
+  getChapter: (chapterId: string) =>
+    requestJson<{ chapter: Chapter }>(`/api/chapters/${encodeURIComponent(chapterId)}`),
+
+  deleteChapter: (chapterId: string) =>
+    requestJson<{ deleted: boolean }>(`/api/chapters/${encodeURIComponent(chapterId)}`, {
+      method: "DELETE",
+    }),
+
+  produceChapter: (chapterId: string, payload?: { force?: boolean }) =>
+    requestJson<{ chapter: Chapter }>(`/api/chapters/${encodeURIComponent(chapterId)}/produce`, {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
+    }),
+
+  appendSceneToChapter: (
+    chapterId: string,
+    payload: { title?: string; text: string; direction?: string; autoProduce?: boolean },
   ) =>
-    requestJson<{ scene: Scene; costEvent: CostEvent }>(
-      `/api/scenes/${encodeURIComponent(id)}/chunk`,
-      {
-        method: "POST",
-        body: JSON.stringify(payload),
-      },
-    ),
+    requestJson<{ chapter: Chapter }>(`/api/chapters/${encodeURIComponent(chapterId)}/scenes`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 
-  clearSegments: (id: string) =>
-    requestJson<{ deleted: boolean; scene: Scene }>(
-      `/api/scenes/${encodeURIComponent(id)}/segments`,
-      { method: "DELETE" },
-    ),
-
-  updateSegment: (
+  updateChapterScene: (
     sceneId: string,
-    segmentId: string,
-    payload: {
-      title?: string;
-      audioMode?: AudioMode;
-      visualCue?: string;
-      musicalBrief?: MusicalBrief | null;
-      activeTakeId?: string | null;
-      activeImageId?: string | null;
-    },
+    payload: { audioMode?: AudioMode; needsImage?: boolean; title?: string },
   ) =>
-    requestJson<{ scene: Scene }>(
-      `/api/scenes/${encodeURIComponent(sceneId)}/segments/${encodeURIComponent(segmentId)}`,
+    requestJson<{ scene: ChapterScene; chapter: Chapter }>(
+      `/api/chapter-scenes/${encodeURIComponent(sceneId)}`,
       {
         method: "PATCH",
         body: JSON.stringify(payload),
       },
     ),
 
-  generateSegmentAudio: (
-    sceneId: string,
-    segmentId: string,
-    payload?: { audioMode?: AudioMode },
-  ) =>
-    requestJson<{ scene: Scene }>(
-      `/api/scenes/${encodeURIComponent(sceneId)}/segments/${encodeURIComponent(segmentId)}/generate`,
-      {
-        method: "POST",
-        body: JSON.stringify(payload ?? {}),
-      },
-    ),
+  chapterSceneAudioUrl: (sceneId: string, takeId: string, download = false) =>
+    `/api/chapter-scenes/${encodeURIComponent(sceneId)}/audio/${encodeURIComponent(takeId)}${
+      download ? "?download=1" : ""
+    }`,
 
-  generateSegmentImage: (sceneId: string, segmentId: string) =>
-    requestJson<{ scene: Scene; image: SceneImage; costEvent: CostEvent }>(
-      `/api/scenes/${encodeURIComponent(sceneId)}/segments/${encodeURIComponent(segmentId)}/image`,
-      {
-        method: "POST",
-        body: JSON.stringify({}),
-      },
-    ),
+  chapterSceneImageUrl: (sceneId: string, imageId: string, download = false) =>
+    `/api/chapter-scenes/${encodeURIComponent(sceneId)}/image/${encodeURIComponent(imageId)}${
+      download ? "?download=1" : ""
+    }`,
 
-  generateAllSegments: (
-    sceneId: string,
-    payload: { includeArt?: boolean; force?: boolean },
-  ) =>
-    requestJson<{ scene: Scene; queuedAudio: number; queuedArt: number }>(
-      `/api/scenes/${encodeURIComponent(sceneId)}/segments/generate-all`,
-      {
-        method: "POST",
-        body: JSON.stringify(payload),
-      },
-    ),
+  // Reference stories
+  listReferenceStories: () =>
+    requestJson<{ chapters: ReferenceStorySummary[] }>("/api/reference-stories"),
 
-  editTrack: (id: string, payload: { instruction: string; baseTakeId?: string }) =>
-    requestJson<{ scene: Scene }>(`/api/scenes/${encodeURIComponent(id)}/edit`, {
+  importReferenceToBook: (payload: {
+    slug: string;
+    autoProduce?: boolean;
+    readingWpm?: number;
+  }) =>
+    requestJson<{ book: Book; chapter: Chapter }>("/api/books/import-reference", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
 
-  audioUrl: (sceneId: string, takeId: string, download = false) =>
-    `/api/scenes/${encodeURIComponent(sceneId)}/takes/${encodeURIComponent(takeId)}/audio${
-      download ? "?download=1" : ""
-    }`,
-
-  generateImage: (
-    id: string,
-    payload: {
-      title?: string;
-      sceneText: string;
-      direction: string;
-      minSeconds: number;
-      maxSeconds: number;
-      readingWpm: number;
-      vocalMode: VocalMode;
-    },
-  ) =>
-    requestJson<{ scene: Scene; image: SceneImage; costEvent: CostEvent }>(
-      `/api/scenes/${encodeURIComponent(id)}/image`,
-      {
-        method: "POST",
-        body: JSON.stringify(payload),
-      },
-    ),
-
-  deleteImageTake: (sceneId: string, imageId: string) =>
-    requestJson<{ deleted: boolean; scene: Scene }>(
-      `/api/scenes/${encodeURIComponent(sceneId)}/images/${encodeURIComponent(imageId)}`,
-      { method: "DELETE" },
-    ),
-
-  deleteImage: (id: string) =>
-    requestJson<{ deleted: boolean; scene: Scene }>(
-      `/api/scenes/${encodeURIComponent(id)}/image`,
-      { method: "DELETE" },
-    ),
-
-  imageTakeUrl: (sceneId: string, imageId: string, download = false) =>
-    `/api/scenes/${encodeURIComponent(sceneId)}/images/${encodeURIComponent(imageId)}${
-      download ? "?download=1" : ""
-    }`,
-
-  imageUrl: (sceneId: string, versionKey: string, download = false) =>
-    `/api/scenes/${encodeURIComponent(sceneId)}/image?v=${encodeURIComponent(versionKey)}${
-      download ? "&download=1" : ""
-    }`,
-
+  // Legacy public take share route compatibility
   getPublicSharedTake: (sceneId: string, takeId: string) =>
     requestJson<{ share: PublicSharedTake }>(
       `/api/public/share/${encodeURIComponent(sceneId)}/${encodeURIComponent(takeId)}`,

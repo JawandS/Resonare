@@ -107,18 +107,19 @@ test("gemini prompt builder: aligns duration to WPM reading speed inside min/max
     minSeconds: 60,
     maxSeconds: 240,
   });
+  assert.equal(DEFAULT_READING_WPM, 400);
   assert.equal(midAlign.wordCount, 500);
-  assert.equal(midAlign.rawReadingSeconds, 120);
-  assert.equal(midAlign.targetSeconds, 120);
+  assert.equal(midAlign.rawReadingSeconds, 75);
+  assert.equal(midAlign.targetSeconds, 75);
   assert.equal(midAlign.clampedTo, null);
 
-  const fastAlign = computeReadingAlignment({
+  const slowAlign = computeReadingAlignment({
     sceneText: words500,
-    readingWpm: 400,
+    readingWpm: 250,
     minSeconds: 45,
     maxSeconds: 240,
   });
-  assert.equal(fastAlign.targetSeconds, 75);
+  assert.equal(slowAlign.targetSeconds, 120);
 
   const shortAlign = computeReadingAlignment({
     sceneText: "Fog curled over the harbor piers.",

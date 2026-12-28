@@ -4,6 +4,9 @@ import {
   countWords,
   formatDuration,
   type AudioMode,
+  type Chapter,
+  type ChapterKind,
+  type ChapterScene,
   type MusicalBrief,
   type Scene,
   type SceneSegment,
@@ -47,6 +50,7 @@ export interface AnalyzeSceneResult {
 
 export interface ChunkSceneParams {
   sceneText: string;
+  kind?: ChapterKind;
   direction?: string;
   minSeconds: number;
   maxSeconds: number;
@@ -62,6 +66,8 @@ export interface SceneChunkDraft {
   targetSeconds: number;
   audioMode: AudioMode;
   audioRationale: string;
+  needsImage: boolean;
+  imageRationale: string;
   visualCue: string;
   musicalBrief: MusicalBrief;
 }
@@ -224,16 +230,34 @@ const SCENE_CHUNKS_SCHEMA = {
           shiftReason: {
             type: "string",
             description:
-              "Short phrase (5 to 12 words) describing the thematic, emotional, or setting shift that starts this beat.",
+              "Short phrase (5 to 12 words) describing the thematic, emotional, or setting shift that starts this scene.",
+          },
+          needsImage: {
+            type: "boolean",
+            description:
+              "True ONLY if this scene has a strong, memorable visual centerpiece or emotional climax that genuinely benefits from a widescreen illustration displayed at the end of the scene. False for dialogue-heavy, transitional, or quiet scenes where an image would interrupt reading flow.",
+          },
+          imageRationale: {
+            type: "string",
+            description:
+              "One short sentence explaining why this scene should or should not display an end-of-scene illustration.",
           },
           visualCue: {
             type: "string",
             description:
-              "One vivid widescreen visual description of this beat's setting, lighting, composition, and mood for editorial artwork (no text/letters).",
+              "One vivid widescreen visual description of this scene's setting, lighting, composition, and mood for editorial artwork (no text/letters).",
           },
           brief: MUSICAL_BRIEF_SCHEMA,
         },
-        required: ["title", "excerpt", "shiftReason", "visualCue", "brief"],
+        required: [
+          "title",
+          "excerpt",
+          "shiftReason",
+          "needsImage",
+          "imageRationale",
+          "visualCue",
+          "brief",
+        ],
       },
     },
   },
@@ -297,19 +321,21 @@ function buildChunkPrompt(params: ChunkSceneParams): string {
   const directionLine = params.direction?.trim()
     ? `User overall direction: ${params.direction.trim()}`
     : "User overall direction: None specified.";
+  const isSingleScene = params.kind === "scene";
 
   return [
-    "You are a supervising film sound designer and storyboard director breaking a book scene or chapter into distinct thematic segments.",
-    "Read the ENTIRE text below carefully (zero truncation) and identify where meaningful THEMATIC, EMOTIONAL, PACING, OR SETTING SHIFTS occur (including explicit scene breaks like '* * *' as well as subtle tonal turns).",
-    "Rules for segmentation:",
-    "- Produce between 1 and 6 sequential segments (aim for 2 to 5 segments for multi-scene chapters or passages over ~300 words; use 1 segment only if the passage is short and tonally uniform).",
-    "- Preserve the COMPLETE original text verbatim across segment excerpts in exact reading order (every paragraph appears once).",
-    "- For EACH segment, decide honestly whether cinema sound design calls for 'score' (theme music), 'ambience' (subtle pure environmental soundbed like wind, distant helicopter rotors, rain, fire crackle with zero melody), or 'silence' ($0.00, stark quiet).",
-    "- Never default every segment to intense score: vary thoughtfully like a real film (e.g. subtle wind/axe ambience at dawn -> warm restrained folk score at the lantern square -> sudden silence or low dread when danger arrives).",
+    "You are a supervising film sound designer and illustrated-edition art director preparing a book chapter for an immersive continuous reading experience.",
+    "Read the ENTIRE text below carefully (zero truncation).",
+    isSingleScene
+      ? "Keep the text as 1 cohesive scene (segments array of length 1) preserving the entire text verbatim."
+      : "Identify where meaningful THEMATIC, EMOTIONAL, PACING, OR SETTING SHIFTS occur (including explicit scene breaks like '* * *' as well as clear tonal turns) and split the chapter into 1 to 6 sequential scenes covering the ENTIRE text verbatim in exact reading order (every paragraph appears once).",
+    "Rules for each scene:",
+    "- AUDIO MODE ('score' | 'ambience' | 'silence'): Judge like prestige cinema. Vary thoughtfully across scenes: use 'ambience' for grounded environmental passages (e.g. cold pine wind and axe work, distant helicopter rotors, rain on glass) with zero melody; use 'score' when music genuinely elevates emotion or climax; use 'silence' ($0.00) when stark stillness or abrupt hush hits hardest.",
+    "- VISUAL DECISION (needsImage: true | false): Be selective like a fine illustrated novel! Display an illustration at the END of a scene ONLY when that scene has a vivid visual set-piece, unforgettable setting reveal, or climactic moment (typically 1 to 2 images in a 4-scene chapter, NOT every scene). Set needsImage=false for transitional or dialogue-focused beats.",
     "- Guard against BOTH over-intense blockbuster action tropes AND goofy/quirky comedy tropes.",
-    `- Align each segment's brief.recommendedSeconds to that segment's word count at ${params.readingWpm} WPM, clamped to ${params.minSeconds}s (${minLabel})..${params.maxSeconds}s (${maxLabel}).`,
-    `- Vocal setting (for score segments): ${params.vocalMode === "vocal" ? "Vocal allowed" : "Strictly instrumental"}.`,
-    `- Total chapter length: ${totalWords} words.`,
+    `- Align each scene's brief.recommendedSeconds to that scene's word count at ${params.readingWpm} WPM, clamped to ${params.minSeconds}s (${minLabel})..${params.maxSeconds}s (${maxLabel}).`,
+    `- Vocal setting (for score scenes): ${params.vocalMode === "vocal" ? "Vocal allowed" : "Strictly instrumental"}.`,
+    `- Total length: ${totalWords} words.`,
     directionLine,
     "",
     "<chapter>",
@@ -481,6 +507,44 @@ export function buildSegmentImagePrompt(scene: Scene, segment: SceneSegment): st
   lines.push("<beat>");
   lines.push(excerpt);
   lines.push("</beat>");
+  return lines.join("\n");
+}
+
+export function buildChapterSceneMusicPrompt(chapter: Chapter, scene: ChapterScene): string {
+  return buildAudioPromptFromSpec({
+    sceneText: scene.excerpt,
+    direction: chapter.direction,
+    minSeconds: 45,
+    maxSeconds: 240,
+    readingWpm: chapter.readingWpm,
+    vocalMode: "instrumental",
+    audioMode: scene.audioMode,
+    musicalBrief: scene.musicalBrief,
+  });
+}
+
+export function buildChapterSceneImagePrompt(chapter: Chapter, scene: ChapterScene): string {
+  const excerpt = scene.excerpt.trim().slice(0, 4500);
+  const lines: string[] = [
+    "Create an evocative, cinematic widescreen editorial illustration designed to sit cleanly at the close of this book scene.",
+    "Strictly no text, no letters, no book titles, no typography, and no watermarks anywhere in the image.",
+    `Book: ${chapter.bookTitle}`,
+    `Chapter: ${chapter.title}`,
+    `Scene: ${scene.title}`,
+  ];
+  if (scene.visualCue.trim()) {
+    lines.push(`Visual composition cue: ${scene.visualCue.trim()}`);
+  }
+  if (scene.musicalBrief?.mood) {
+    lines.push(`Emotional tone: ${scene.musicalBrief.mood}`);
+  }
+  if (chapter.direction.trim()) {
+    lines.push(`Artistic direction: ${chapter.direction.trim()}`);
+  }
+  lines.push("");
+  lines.push("<scene>");
+  lines.push(excerpt);
+  lines.push("</scene>");
   return lines.join("\n");
 }
 
@@ -715,6 +779,8 @@ export class LiveGeminiProvider implements GeminiProvider {
           title?: string;
           excerpt?: string;
           shiftReason?: string;
+          needsImage?: boolean;
+          imageRationale?: string;
           visualCue?: string;
           brief?: Partial<MusicalBrief>;
         }>;
@@ -740,9 +806,11 @@ export class LiveGeminiProvider implements GeminiProvider {
           : alignment.targetSeconds;
         const audioMode = normalizeAudioMode(rawBrief.recommendedAudioMode);
         const audioRationale = String(rawBrief.audioRationale ?? "").trim();
+        const needsImage = typeof seg?.needsImage === "boolean" ? seg.needsImage : idx === 0;
+        const imageRationale = String(seg?.imageRationale ?? "").trim();
 
         const musicalBrief: MusicalBrief = {
-          title: String(rawBrief.title ?? seg?.title ?? `Beat ${idx + 1}`).trim(),
+          title: String(rawBrief.title ?? seg?.title ?? `Scene ${idx + 1}`).trim(),
           recommendedAudioMode: audioMode,
           audioRationale,
           ambienceCue: rawBrief.ambienceCue ? String(rawBrief.ambienceCue).trim() : "",
@@ -763,13 +831,15 @@ export class LiveGeminiProvider implements GeminiProvider {
         };
 
         return {
-          title: String(seg?.title ?? musicalBrief.title ?? `Beat ${idx + 1}`).trim(),
+          title: String(seg?.title ?? musicalBrief.title ?? `Scene ${idx + 1}`).trim(),
           excerpt,
           shiftReason: String(seg?.shiftReason ?? "").trim(),
           wordCount: alignment.wordCount,
           targetSeconds,
           audioMode,
           audioRationale,
+          needsImage,
+          imageRationale,
           visualCue: String(seg?.visualCue ?? "").trim(),
           musicalBrief,
         };

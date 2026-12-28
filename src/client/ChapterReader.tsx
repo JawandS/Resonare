@@ -1,0 +1,421 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  computeLiveWpm,
+  formatDuration,
+  formatUsd,
+  type Chapter,
+  type ChapterScene,
+  type ReadingSample,
+} from "../shared/types";
+import { api } from "./api";
+import { CrossfadeAudioEngine, type CrossfadeState } from "./crossfade";
+
+interface ChapterReaderProps {
+  chapter: Chapter;
+  onSaveWpm: (wpm: number) => Promise<void>;
+  onOpenAddScene: () => void;
+  onDeleteChapter: () => void;
+  onRetryProduction: () => void;
+  icons: {
+    play: ReactNode;
+    pause: ReactNode;
+    volumeOn: ReactNode;
+    volumeOff: ReactNode;
+    trash: ReactNode;
+    plus: ReactNode;
+    info: ReactNode;
+  };
+}
+
+function audioModeBadge(mode: ChapterScene["audioMode"]): string {
+  if (mode === "ambience") return "Ambience";
+  if (mode === "silence") return "Silence";
+  return "Score";
+}
+
+function splitParagraphs(text: string): string[] {
+  return text
+    .split(/\n\s*\n/)
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0 && p !== "* * *");
+}
+
+export function ChapterReader({
+  chapter,
+  onSaveWpm,
+  onOpenAddScene,
+  onDeleteChapter,
+  onRetryProduction,
+  icons,
+}: ChapterReaderProps) {
+  const [readingMode, setReadingMode] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [audioState, setAudioState] = useState<CrossfadeState>("idle");
+  const [activeSceneId, setActiveSceneId] = useState<string | null>(chapter.scenes[0]?.id ?? null);
+  const [showDirectorNotes, setShowDirectorNotes] = useState(false);
+  const [samples, setSamples] = useState<ReadingSample[]>([]);
+  const [savingWpm, setSavingWpm] = useState(false);
+  const [savedWpm, setSavedWpm] = useState<number | null>(null);
+
+  const engineRef = useRef<CrossfadeAudioEngine | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const sceneRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const activeSceneIdRef = useRef<string | null>(activeSceneId);
+  const sceneEnterTimeRef = useRef<number>(Date.now());
+  activeSceneIdRef.current = activeSceneId;
+
+  // Reset active scene & samples when switching chapters
+  useEffect(() => {
+    setActiveSceneId(chapter.scenes[0]?.id ?? null);
+    setSamples([]);
+    setSavedWpm(null);
+    setReadingMode(false);
+    sceneEnterTimeRef.current = Date.now();
+    engineRef.current?.pause();
+  }, [chapter.id]);
+
+  // Keep activeSceneId valid once scenes arrive from automated production
+  useEffect(() => {
+    if (!activeSceneId && chapter.scenes.length > 0) {
+      setActiveSceneId(chapter.scenes[0].id);
+    }
+  }, [activeSceneId, chapter.scenes]);
+
+  useEffect(() => {
+    const engine = new CrossfadeAudioEngine((state) => setAudioState(state));
+    engineRef.current = engine;
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+  }, []);
+
+  const activeScene = useMemo(
+    () => chapter.scenes.find((s) => s.id === activeSceneId) ?? chapter.scenes[0] ?? null,
+    [chapter.scenes, activeSceneId],
+  );
+
+  const activeAudioUrl = useMemo(() => {
+    if (!activeScene || activeScene.audioMode === "silence" || !activeScene.audioTake) {
+      return null;
+    }
+    return api.chapterSceneAudioUrl(activeScene.id, activeScene.audioTake.id);
+  }, [activeScene]);
+
+  const hasAnyAudio = useMemo(
+    () => chapter.scenes.some((s) => s.audioMode !== "silence" && Boolean(s.audioTake)),
+    [chapter.scenes],
+  );
+
+  // Smooth equal-power crossfade whenever the reader crosses into a new scene
+  useEffect(() => {
+    if (!readingMode || !engineRef.current) return;
+    void engineRef.current.playOrTransition(activeAudioUrl, 2600);
+  }, [readingMode, activeAudioUrl]);
+
+  // Continuous reading scroll observer: tracks which scene is being read and blurs audio smoothly
+  useEffect(() => {
+    if (chapter.scenes.length === 0) return;
+    const root = scrollContainerRef.current;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        let best: { id: string; ratio: number } | null = null;
+        for (const entry of entries) {
+          const id = (entry.target as HTMLElement).dataset.sceneId;
+          if (!id || !entry.isIntersecting) continue;
+          if (!best || entry.intersectionRatio > best.ratio) {
+            best = { id, ratio: entry.intersectionRatio };
+          }
+        }
+        if (best && best.id !== activeSceneIdRef.current) {
+          const prevScene = chapter.scenes.find((s) => s.id === activeSceneIdRef.current);
+          const now = Date.now();
+          if (readingMode && prevScene) {
+            setSamples((prev) => [
+              ...prev.slice(-11),
+              { words: prevScene.wordCount, durationMs: now - sceneEnterTimeRef.current },
+            ]);
+          }
+          sceneEnterTimeRef.current = now;
+          setActiveSceneId(best.id);
+        }
+      },
+      {
+        root: root && root.scrollHeight > root.clientHeight ? root : null,
+        rootMargin: "-20% 0px -45% 0px",
+        threshold: [0.05, 0.2, 0.5, 0.8],
+      },
+    );
+
+    for (const el of sceneRefs.current.values()) {
+      observer.observe(el);
+    }
+    return () => observer.disconnect();
+  }, [chapter.scenes, readingMode]);
+
+  const toggleReadingMode = async () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (readingMode) {
+      engine.pause();
+      setReadingMode(false);
+    } else {
+      sceneEnterTimeRef.current = Date.now();
+      setReadingMode(true);
+      await engine.playOrTransition(activeAudioUrl, 2200);
+    }
+  };
+
+  const toggleMute = () => {
+    const next = !muted;
+    setMuted(next);
+    engineRef.current?.setMuted(next);
+  };
+
+  const liveWpm = useMemo(() => computeLiveWpm(samples), [samples]);
+
+  const handleSaveLiveWpm = async () => {
+    if (!liveWpm || savingWpm) return;
+    setSavingWpm(true);
+    try {
+      await onSaveWpm(liveWpm);
+      setSavedWpm(liveWpm);
+    } finally {
+      setSavingWpm(false);
+    }
+  };
+
+  const isProducing = chapter.status === "analyzing" || chapter.status === "producing";
+
+  return (
+    <div className="chapter-workspace">
+      {/* Sticky Reading Mode Audio & Telemetry Bar */}
+      <div className="reader-sticky-bar">
+        <div className="reader-sticky-left">
+          <button
+            type="button"
+            className={`btn${readingMode ? " btn-primary" : ""}`}
+            disabled={!hasAnyAudio && chapter.scenes.length === 0}
+            onClick={() => void toggleReadingMode()}
+          >
+            {readingMode ? icons.pause : icons.play}
+            <span>{readingMode ? "Pause Reading" : "Read Mode"}</span>
+          </button>
+          {readingMode && hasAnyAudio && (
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label={muted ? "Unmute audio" : "Mute audio"}
+              onClick={toggleMute}
+            >
+              {muted ? icons.volumeOff : icons.volumeOn}
+            </button>
+          )}
+        </div>
+
+        <div className="reader-sticky-meta tabular">
+          {activeScene && (
+            <span className="reader-active-cue">
+              <span className="beat-num">#{activeScene.position}</span>{" "}
+              {activeScene.title} ·{" "}
+              <span className={activeScene.audioMode === "silence" ? "" : "status-live"}>
+                {audioState === "blending"
+                  ? "Blending..."
+                  : activeScene.audioMode === "silence"
+                    ? "Silence"
+                    : readingMode && activeScene.audioTake
+                      ? `${audioModeBadge(activeScene.audioMode)} Playing`
+                      : audioModeBadge(activeScene.audioMode)}
+              </span>
+            </span>
+          )}
+          <span className="reader-wpm-group">
+            <span>{liveWpm ? `${liveWpm} WPM` : `${chapter.readingWpm} WPM`}</span>
+            {liveWpm && liveWpm !== savedWpm && liveWpm !== chapter.readingWpm && (
+              <button
+                type="button"
+                className="reader-save-wpm"
+                disabled={savingWpm}
+                onClick={() => void handleSaveLiveWpm()}
+              >
+                {savingWpm ? "..." : `Save ${liveWpm}`}
+              </button>
+            )}
+          </span>
+        </div>
+
+        <div className="reader-sticky-actions">
+          <button
+            type="button"
+            className={`icon-btn${showDirectorNotes ? " icon-btn-active" : ""}`}
+            aria-label="Toggle scene breakdown notes"
+            aria-pressed={showDirectorNotes}
+            title="Scene breakdown & director notes"
+            onClick={() => setShowDirectorNotes((prev) => !prev)}
+          >
+            {icons.info}
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Append scene to chapter"
+            title="Add scene to chapter"
+            disabled={isProducing}
+            onClick={onOpenAddScene}
+          >
+            {icons.plus}
+          </button>
+          <button
+            type="button"
+            className="icon-btn icon-btn-danger"
+            aria-label="Delete chapter"
+            title="Delete chapter"
+            disabled={isProducing}
+            onClick={onDeleteChapter}
+          >
+            {icons.trash}
+          </button>
+        </div>
+      </div>
+
+      {/* Automated Production Progress Banner */}
+      {isProducing && (
+        <div className="production-strip tabular" role="status" aria-live="polite">
+          <span className="status-label status-live">
+            <span className="status-dot" aria-hidden="true" />
+            {chapter.progressLabel || "Automatically producing chapter..."}
+          </span>
+          {chapter.scenes.length > 0 && (
+            <span className="production-counts">
+              {chapter.scenes.filter((s) => s.audioStatus === "ready" || s.audioStatus === "skipped").length}
+              /{chapter.scenes.length} audio ·{" "}
+              {chapter.scenes.filter((s) => s.imageStatus === "ready" || s.imageStatus === "skipped").length}
+              /{chapter.scenes.length} visuals
+            </span>
+          )}
+        </div>
+      )}
+
+      {chapter.status === "failed" && (
+        <div className="production-strip production-strip-error" role="alert">
+          <span className="status-label status-error">
+            {chapter.lastError || "Automated production interrupted."}
+          </span>
+          <button type="button" className="btn-quiet" onClick={onRetryProduction}>
+            Resume
+          </button>
+        </div>
+      )}
+
+      {/* Continuous Scrollable Reading Surface */}
+      <div className="chapter-scroll" ref={scrollContainerRef}>
+        <article className="chapter-reading-column">
+          <header className="chapter-title-header">
+            <div className="chapter-book-kicker">{chapter.bookTitle}</div>
+            <h1 className="chapter-title">{chapter.title}</h1>
+            <div className="chapter-submeta tabular">
+              <span>{chapter.scenes.length} {chapter.scenes.length === 1 ? "scene" : "scenes"}</span>
+              <span aria-hidden="true">·</span>
+              <span>{chapter.readingWpm} WPM</span>
+              {chapter.totalCostUsd > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{formatUsd(chapter.totalCostUsd)}</span>
+                </>
+              )}
+            </div>
+          </header>
+
+          {showDirectorNotes && chapter.scenes.length > 0 && (
+            <section className="director-notes-panel" aria-label="Automated scene breakdown">
+              {chapter.scenes.map((sc) => (
+                <div key={sc.id} className="director-note-row">
+                  <div className="director-note-head tabular">
+                    <strong>
+                      #{sc.position} {sc.title}
+                    </strong>
+                    <span>
+                      {audioModeBadge(sc.audioMode)}
+                      {sc.audioTake?.durationSeconds
+                        ? ` (${formatDuration(sc.audioTake.durationSeconds)})`
+                        : ""}{" "}
+                      · {sc.needsImage ? "Image at end" : "No image"} · {sc.wordCount}w
+                    </span>
+                  </div>
+                  {sc.audioRationale && <p className="director-note-copy">{sc.audioRationale}</p>}
+                  {sc.imageRationale && <p className="director-note-copy">{sc.imageRationale}</p>}
+                </div>
+              ))}
+            </section>
+          )}
+
+          {chapter.scenes.length === 0 ? (
+            <div className="chapter-prose">
+              {splitParagraphs(chapter.rawText).map((p, idx) => (
+                <p key={idx}>{p}</p>
+              ))}
+            </div>
+          ) : (
+            <div className="chapter-scenes-flow">
+              {chapter.scenes.map((scene, idx) => {
+                const isActive = activeScene?.id === scene.id;
+                const paragraphs = splitParagraphs(scene.excerpt);
+                return (
+                  <section
+                    key={scene.id}
+                    data-scene-id={scene.id}
+                    ref={(el) => {
+                      if (el) sceneRefs.current.set(scene.id, el);
+                      else sceneRefs.current.delete(scene.id);
+                    }}
+                    className={`reading-scene${readingMode && isActive ? " reading-scene-active" : ""}`}
+                    onClick={() => {
+                      if (readingMode && activeSceneId !== scene.id) {
+                        setActiveSceneId(scene.id);
+                      }
+                    }}
+                  >
+                    {idx > 0 && (
+                      <div className="scene-break-rule" aria-hidden="true">
+                        <span>* * *</span>
+                      </div>
+                    )}
+
+                    <div className="reading-scene-label tabular">
+                      <span>{scene.title}</span>
+                      <span className="reading-scene-tag">
+                        {audioModeBadge(scene.audioMode)}
+                        {scene.audioStatus === "generating" ? " · Composing..." : ""}
+                        {scene.imageStatus === "generating" ? " · Painting..." : ""}
+                      </span>
+                    </div>
+
+                    <div className="chapter-prose">
+                      {paragraphs.map((p, pIdx) => (
+                        <p key={pIdx}>{p}</p>
+                      ))}
+                    </div>
+
+                    {/* End-of-Scene Image (displayed ONLY when this scene decided it needs an image) */}
+                    {scene.needsImage && scene.imageTake && (
+                      <figure className="scene-end-figure">
+                        <div className="artwork-frame">
+                          <img
+                            className="artwork-img"
+                            src={api.chapterSceneImageUrl(scene.id, scene.imageTake.id)}
+                            alt={`Illustration closing scene: ${scene.title}`}
+                            loading="lazy"
+                          />
+                        </div>
+                      </figure>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
+          )}
+        </article>
+      </div>
+    </div>
+  );
+}

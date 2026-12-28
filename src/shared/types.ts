@@ -1,19 +1,15 @@
 export type VocalMode = "instrumental" | "vocal";
 export type AudioMode = "score" | "ambience" | "silence";
 export type SceneStatus = "idle" | "generating" | "failed";
+export type ChapterKind = "chapter" | "scene";
+export type ChapterStatus = "idle" | "analyzing" | "producing" | "ready" | "failed";
+export type AssetStatus = "idle" | "generating" | "ready" | "skipped" | "failed";
 export type CostOperation = "analyze" | "generate" | "edit" | "image";
 
-export type FeatureFlagKey =
-  | "audioDecision"
-  | "sceneChunking"
-  | "readerMode"
-  | "referenceStory";
+export type FeatureFlagKey = "referenceStory";
 export type FeatureFlags = Record<FeatureFlagKey, boolean>;
 
 export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
-  audioDecision: true,
-  sceneChunking: true,
-  readerMode: true,
   referenceStory: true,
 };
 
@@ -237,6 +233,124 @@ export interface ReferenceStorySummary {
   wordCount: number;
 }
 
+export interface ChapterAudioTake {
+  id: string;
+  chapterSceneId: string;
+  version: number;
+  interactionId: string;
+  prompt: string;
+  songPlan: string;
+  audioFilename: string;
+  mimeType: string;
+  byteSize: number;
+  durationSeconds: number | null;
+  estimatedCostUsd: number;
+  costUsd: number;
+  createdAt: string;
+}
+
+export interface ChapterImageTake {
+  id: string;
+  chapterSceneId: string;
+  version: number;
+  interactionId: string | null;
+  prompt: string;
+  filename: string;
+  mimeType: string;
+  byteSize: number;
+  estimatedCostUsd: number;
+  costUsd: number;
+  createdAt: string;
+}
+
+export interface ChapterScene {
+  id: string;
+  chapterId: string;
+  position: number;
+  title: string;
+  excerpt: string;
+  shiftReason: string;
+  wordCount: number;
+  targetSeconds: number;
+  audioMode: AudioMode;
+  audioRationale: string;
+  needsImage: boolean;
+  imageRationale: string;
+  visualCue: string;
+  musicalBrief: MusicalBrief | null;
+  audioStatus: AssetStatus;
+  imageStatus: AssetStatus;
+  lastError: string | null;
+  activeTakeId: string | null;
+  activeImageId: string | null;
+  audioTake: ChapterAudioTake | null;
+  audioTakes: ChapterAudioTake[];
+  imageTake: ChapterImageTake | null;
+  imageTakes: ChapterImageTake[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChapterSummary {
+  id: string;
+  bookId: string;
+  position: number;
+  title: string;
+  kind: ChapterKind;
+  wordCount: number;
+  status: ChapterStatus;
+  progressLabel: string;
+  sceneCount: number;
+  readyAudioCount: number;
+  readyImageCount: number;
+  totalCostUsd: number;
+  updatedAt: string;
+}
+
+export interface Chapter {
+  id: string;
+  bookId: string;
+  bookTitle: string;
+  readingWpm: number;
+  position: number;
+  title: string;
+  kind: ChapterKind;
+  rawText: string;
+  direction: string;
+  status: ChapterStatus;
+  progressLabel: string;
+  lastError: string | null;
+  totalEstimatedCostUsd: number;
+  totalCostUsd: number;
+  scenes: ChapterScene[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BookSummary {
+  id: string;
+  title: string;
+  author: string;
+  synopsis: string;
+  readingWpm: number;
+  chapterCount: number;
+  totalCostUsd: number;
+  updatedAt: string;
+  chapters: ChapterSummary[];
+}
+
+export interface Book {
+  id: string;
+  title: string;
+  author: string;
+  synopsis: string;
+  readingWpm: number;
+  totalCostUsd: number;
+  createdAt: string;
+  updatedAt: string;
+  chapters: ChapterSummary[];
+}
+
 export interface PublicSharedTake {
   sceneId: string;
   sceneTitle: string;
@@ -270,8 +384,8 @@ export const MAX_TARGET_SECONDS = 300;
 export const DEFAULT_MIN_SECONDS = 45;
 export const DEFAULT_MAX_SECONDS = 240;
 export const MIN_READING_WPM = 120;
-export const MAX_READING_WPM = 450;
-export const DEFAULT_READING_WPM = 250; // Average high school silent reading speed
+export const MAX_READING_WPM = 600;
+export const DEFAULT_READING_WPM = 400; // Calibrated default reading speed
 
 export function normalizeReadingWpm(value?: number): number {
   if (typeof value !== "number" || Number.isNaN(value)) {

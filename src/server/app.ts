@@ -7,6 +7,7 @@ import {
   estimateMaxBoundCosts,
   formatDuration,
   type AudioMode,
+  type ChapterKind,
   type CostEvent,
   type FeatureFlags,
   type MusicalBrief,
@@ -20,6 +21,7 @@ import {
   setSessionCookie,
   verifyPassword,
 } from "./auth.ts";
+import { BooksStore } from "./books-store.ts";
 import { loadConfig, type AppConfig } from "./config.ts";
 import { decryptSecret, encryptSecret, maskApiKey } from "./crypto.ts";
 import { ResonareStore } from "./db.ts";
@@ -32,6 +34,8 @@ import {
   ANALYSIS_MODEL,
   IMAGE_MODEL,
   MUSIC_MODEL,
+  buildChapterSceneImagePrompt,
+  buildChapterSceneMusicPrompt,
   buildInitialMusicPrompt,
   buildSceneImagePrompt,
   buildSegmentImagePrompt,
@@ -255,6 +259,7 @@ function streamAudioResponse(
 export function createApp(options: CreateAppOptions = {}): ResonareApp {
   const config = loadConfig(options.config);
   const store = options.store ?? new ResonareStore(config.dbPath, config.audioDir, config.imageDir);
+  const books = new BooksStore(store.getDatabase());
 
   let lazyProvider: GeminiProvider | null = options.provider ?? null;
   const resolveApiKey = (): { key: string | null; source: "custom" | "env" | "none" } => {
@@ -359,6 +364,590 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       direction: "",
     });
     return c.json({ scene }, 201);
+  });
+
+  // =========================================================================
+  // Books -> Chapters -> Scenes Management API & Automated Production Pipeline
+  // =========================================================================
+
+  const produceChapterSceneAssets = async (
+    chapterId: string,
+    sceneId: string,
+    opts: { audio?: boolean; image?: boolean; force?: boolean },
+  ): Promise<{ audioOk: boolean; imageOk: boolean }> => {
+    const chapter = books.getChapter(chapterId);
+    const scene = books.getChapterScene(sceneId);
+    if (!chapter || !scene) return { audioOk: false, imageOk: false };
+    const provider = getProvider();
+    const maxEstimate = estimateMaxBoundCosts({
+      sceneTextLength: scene.excerpt.length,
+      maxSeconds: 240,
+    });
+
+    const wantAudio = opts.audio !== false;
+    const wantImage = opts.image !== false;
+
+    const audioTask = async (): Promise<boolean> => {
+      if (!wantAudio) return true;
+      if (scene.audioMode === "silence") {
+        books.setChapterSceneAssetStatus(sceneId, "audio", "skipped");
+        return true;
+      }
+      if (!opts.force && scene.audioTake) {
+        books.setChapterSceneAssetStatus(sceneId, "audio", "ready");
+        return true;
+      }
+      books.setChapterSceneAssetStatus(sceneId, "audio", "generating");
+      const takeId = books.allocateAudioTakeId();
+      const audioFilename = `${chapterId}-${takeId}.mp3`;
+      const audioPath = path.join(config.audioDir, audioFilename);
+      try {
+        const prompt = buildChapterSceneMusicPrompt(chapter, scene);
+        const result = await provider.generateMusic({ prompt });
+        await writeFile(audioPath, result.audioBuffer);
+
+        store.recordCostEvent({
+          sceneId: chapterId,
+          sceneTitle: `${chapter.bookTitle} · ${chapter.title} · #${scene.position} ${scene.title}`,
+          takeId,
+          operation: "generate",
+          model: MUSIC_MODEL,
+          interactionId: result.interactionId,
+          estimatedCostUsd: maxEstimate.musicMaxUsd,
+          costUsd: result.costUsd,
+          pricingNote: `$0.10 flat/${scene.audioMode} (scene #${scene.position}, ${chapter.readingWpm} WPM)`,
+        });
+
+        books.addChapterSceneAudioTake(sceneId, {
+          takeId,
+          interactionId: result.interactionId,
+          prompt,
+          songPlan: result.songPlan,
+          audioFilename,
+          mimeType: result.mimeType || "audio/mpeg",
+          byteSize: result.audioBuffer.byteLength,
+          durationSeconds: parseMp3DurationSeconds(result.audioBuffer),
+          estimatedCostUsd: maxEstimate.musicMaxUsd,
+          costUsd: result.costUsd,
+        });
+        return true;
+      } catch (err) {
+        await unlinkSafe(audioPath);
+        const msg = err instanceof Error ? err.message : "Scene audio generation failed.";
+        books.setChapterSceneAssetStatus(sceneId, "audio", "failed", msg);
+        return false;
+      }
+    };
+
+    const imageTask = async (): Promise<boolean> => {
+      if (!wantImage) return true;
+      if (!scene.needsImage) {
+        books.setChapterSceneAssetStatus(sceneId, "image", "skipped");
+        return true;
+      }
+      if (!opts.force && scene.imageTake) {
+        books.setChapterSceneAssetStatus(sceneId, "image", "ready");
+        return true;
+      }
+      books.setChapterSceneAssetStatus(sceneId, "image", "generating");
+      const imageId = books.allocateImageTakeId();
+      let imagePath = "";
+      try {
+        const prompt = buildChapterSceneImagePrompt(chapter, scene);
+        const result = await provider.generateImage({ prompt });
+        const ext =
+          result.mimeType.includes("jpeg") || result.mimeType.includes("jpg") ? "jpg" : "png";
+        const filename = `${chapterId}-${imageId}.${ext}`;
+        imagePath = path.join(config.imageDir, filename);
+        await writeFile(imagePath, result.imageBuffer);
+
+        store.recordCostEvent({
+          sceneId: chapterId,
+          sceneTitle: `${chapter.bookTitle} · ${chapter.title} · #${scene.position} ${scene.title}`,
+          takeId: imageId,
+          operation: "image",
+          model: IMAGE_MODEL,
+          interactionId: result.interactionId,
+          usage: result.usage,
+          estimatedCostUsd: maxEstimate.imageMaxUsd,
+          costUsd: result.costUsd,
+          pricingNote: `$0.0336/1K image + tokens (scene #${scene.position})`,
+        });
+
+        books.addChapterSceneImageTake(sceneId, {
+          imageId,
+          interactionId: result.interactionId,
+          prompt,
+          filename,
+          mimeType: result.mimeType,
+          byteSize: result.imageBuffer.byteLength,
+          estimatedCostUsd: maxEstimate.imageMaxUsd,
+          costUsd: result.costUsd,
+        });
+        return true;
+      } catch (err) {
+        if (imagePath) await unlinkSafe(imagePath);
+        const msg = err instanceof Error ? err.message : "Scene artwork generation failed.";
+        books.setChapterSceneAssetStatus(sceneId, "image", "failed", msg);
+        return false;
+      }
+    };
+
+    const [audioOk, imageOk] = await Promise.all([audioTask(), imageTask()]);
+    return { audioOk, imageOk };
+  };
+
+  const enqueueChapterProduction = (
+    chapterId: string,
+    opts: { force?: boolean } = {},
+  ): "started" | "not_found" | "conflict" => {
+    const lock = books.tryBeginChapterProduction(chapterId);
+    if (lock !== "started") return lock;
+
+    const job = (async () => {
+      try {
+        let chapter = books.getChapter(chapterId);
+        if (!chapter) return;
+        const provider = getProvider();
+
+        // Stage 1: Automatically break chapter into scenes + decide audioMode & needsImage
+        if (chapter.scenes.length === 0 || opts.force) {
+          if (!provider.chunkScene) {
+            throw new Error("Provider does not support chapter scene analysis.");
+          }
+          books.setChapterProgress(
+            chapterId,
+            "analyzing",
+            chapter.kind === "scene"
+              ? "Analyzing scene tone, audio mode, and visual cue..."
+              : "Breaking chapter into scenes and deciding audio & visuals...",
+          );
+          const maxEstimate = estimateMaxBoundCosts({
+            sceneTextLength: chapter.rawText.length,
+            maxSeconds: 240,
+          });
+          const analysis = await provider.chunkScene({
+            sceneText: chapter.rawText,
+            kind: chapter.kind,
+            direction: chapter.direction,
+            minSeconds: 45,
+            maxSeconds: 240,
+            readingWpm: chapter.readingWpm,
+            vocalMode: "instrumental",
+          });
+          store.recordCostEvent({
+            sceneId: chapterId,
+            sceneTitle: `${chapter.bookTitle} · ${chapter.title}`,
+            operation: "analyze",
+            model: ANALYSIS_MODEL,
+            interactionId: analysis.interactionId,
+            usage: analysis.usage,
+            estimatedCostUsd: maxEstimate.previewMaxUsd,
+            costUsd: analysis.costUsd,
+            pricingNote: `$3.00/1M in, $0.15/1M cached, $15.00/1M out+thought (chapter director: ${analysis.segments.length} scenes)`,
+          });
+          const replaced = books.replaceChapterScenes(chapterId, analysis.segments);
+          await Promise.all([
+            ...replaced.removedAudioFilenames.map((f) =>
+              unlinkSafe(path.join(config.audioDir, path.basename(f))),
+            ),
+            ...replaced.removedImageFilenames.map((f) =>
+              unlinkSafe(path.join(config.imageDir, path.basename(f))),
+            ),
+          ]);
+          chapter = books.getChapter(chapterId);
+          if (!chapter) return;
+        }
+
+        // Stage 2: Automatically produce audio (score/ambience) & end-of-scene images (needsImage)
+        const totalScenes = chapter.scenes.length;
+        books.setChapterProgress(
+          chapterId,
+          "producing",
+          `Producing 0 of ${totalScenes} scenes...`,
+        );
+
+        let completed = 0;
+        let failures = 0;
+
+        // Run up to 2 scenes concurrently; within each scene, audio & artwork run in parallel
+        for (let i = 0; i < chapter.scenes.length; i += 2) {
+          const batch = chapter.scenes.slice(i, i + 2);
+          const results = await Promise.all(
+            batch.map(async (sc) => {
+              const r = await produceChapterSceneAssets(chapterId, sc.id, {
+                audio: true,
+                image: true,
+                force: opts.force,
+              });
+              completed += 1;
+              books.setChapterProgress(
+                chapterId,
+                "producing",
+                `Producing ${completed} of ${totalScenes} scenes...`,
+              );
+              return r;
+            }),
+          );
+          for (const r of results) {
+            if (!r.audioOk || !r.imageOk) failures += 1;
+          }
+        }
+
+        const finalChapter = books.getChapter(chapterId);
+        if (!finalChapter) return;
+        const audioReady = finalChapter.scenes.filter((s) => s.audioStatus === "ready").length;
+        const imgReady = finalChapter.scenes.filter((s) => s.imageStatus === "ready").length;
+        const silentCount = finalChapter.scenes.filter((s) => s.audioMode === "silence").length;
+        const summaryParts = [
+          `${finalChapter.scenes.length} ${finalChapter.scenes.length === 1 ? "scene" : "scenes"}`,
+          `${audioReady} audio`,
+          ...(silentCount > 0 ? [`${silentCount} silent`] : []),
+          `${imgReady} ${imgReady === 1 ? "image" : "images"}`,
+        ];
+
+        if (failures > 0 && audioReady === 0 && imgReady === 0 && silentCount === 0) {
+          books.setChapterProgress(
+            chapterId,
+            "failed",
+            "Production failed",
+            "One or more scene generation calls failed.",
+          );
+        } else {
+          books.setChapterProgress(chapterId, "ready", summaryParts.join(" · "), null);
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Chapter production failed.";
+        books.setChapterProgress(chapterId, "failed", "Production failed", message);
+      }
+    })();
+
+    trackJob(job);
+    return "started";
+  };
+
+  app.get("/api/books", (c) => {
+    return c.json({ books: books.listBooks() });
+  });
+
+  app.post("/api/books", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      title?: string;
+      author?: string;
+      synopsis?: string;
+      readingWpm?: number;
+    };
+    const title = typeof body.title === "string" ? body.title.trim() : "";
+    if (!title) {
+      return c.json({ error: "Book title is required." }, 400);
+    }
+    const book = books.createBook({
+      title,
+      author: typeof body.author === "string" ? body.author : "",
+      synopsis: typeof body.synopsis === "string" ? body.synopsis : "",
+      readingWpm: typeof body.readingWpm === "number" ? body.readingWpm : undefined,
+    });
+    return c.json({ book }, 201);
+  });
+
+  app.post("/api/books/import-reference", async (c) => {
+    if (!getFlagsState().flags.referenceStory) {
+      return c.json({ error: "Reference story importer is disabled." }, 404);
+    }
+    const body = (await c.req.json().catch(() => ({}))) as {
+      slug?: string;
+      autoProduce?: boolean;
+      readingWpm?: number;
+    };
+    const slug = typeof body.slug === "string" ? body.slug : "zenith-ch-1";
+    const ref = REFERENCE_STORY_CHAPTERS.find((ch) => ch.slug === slug);
+    if (!ref) {
+      return c.json({ error: "Reference chapter not found." }, 404);
+    }
+
+    let book = books.findBookByTitle("Zenith Empire");
+    if (!book) {
+      book = books.createBook({
+        title: "Zenith Empire",
+        author: "JawandS",
+        synopsis:
+          "In the windswept frontier mountains of the Zenith Empire, fifteen-year-old Cassian Graves loses his mountain village to a corrupted ward failure and begins his road toward Windmoore.",
+        readingWpm: typeof body.readingWpm === "number" ? body.readingWpm : undefined,
+      });
+    } else if (typeof body.readingWpm === "number") {
+      book = books.updateBook(book.id, { readingWpm: body.readingWpm }) ?? book;
+    }
+
+    const cleanTitle = ref.title.replace(/^Zenith Empire:\s*/i, "");
+    const chapter = books.createChapter(book.id, {
+      title: cleanTitle,
+      text: ref.sceneText,
+      kind: "chapter",
+    });
+    if (!chapter) {
+      return c.json({ error: "Failed to create chapter." }, 500);
+    }
+
+    const autoProduce = body.autoProduce !== false;
+    if (autoProduce) {
+      enqueueChapterProduction(chapter.id);
+    }
+    return c.json(
+      { book: books.getBook(book.id), chapter: books.getChapter(chapter.id) },
+      autoProduce ? 202 : 201,
+    );
+  });
+
+  app.get("/api/books/:bookId", (c) => {
+    const book = books.getBook(c.req.param("bookId"));
+    if (!book) return c.json({ error: "Book not found." }, 404);
+    return c.json({ book });
+  });
+
+  app.patch("/api/books/:bookId", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      title?: string;
+      author?: string;
+      synopsis?: string;
+      readingWpm?: number;
+    };
+    const book = books.updateBook(c.req.param("bookId"), body);
+    if (!book) return c.json({ error: "Book not found." }, 404);
+    return c.json({ book });
+  });
+
+  app.delete("/api/books/:bookId", async (c) => {
+    const res = books.deleteBook(c.req.param("bookId"));
+    if (!res.deleted) return c.json({ error: "Book not found." }, 404);
+    await Promise.all([
+      ...res.audioFilenames.map((f) => unlinkSafe(path.join(config.audioDir, path.basename(f)))),
+      ...res.imageFilenames.map((f) => unlinkSafe(path.join(config.imageDir, path.basename(f)))),
+    ]);
+    return c.json({ deleted: true });
+  });
+
+  app.post("/api/books/:bookId/chapters", async (c) => {
+    const bookId = c.req.param("bookId");
+    const body = (await c.req.json().catch(() => ({}))) as {
+      title?: string;
+      text?: string;
+      kind?: ChapterKind;
+      direction?: string;
+      autoProduce?: boolean;
+    };
+    const text = typeof body.text === "string" ? body.text.trim() : "";
+    if (!text) {
+      return c.json({ error: "Chapter or scene text is required." }, 400);
+    }
+
+    const chapter = books.createChapter(bookId, {
+      title: typeof body.title === "string" ? body.title : undefined,
+      text,
+      kind: body.kind === "scene" ? "scene" : "chapter",
+      direction: typeof body.direction === "string" ? body.direction : "",
+    });
+    if (!chapter) return c.json({ error: "Book not found." }, 404);
+
+    const autoProduce = body.autoProduce !== false;
+    if (autoProduce) {
+      enqueueChapterProduction(chapter.id);
+    }
+    return c.json({ chapter: books.getChapter(chapter.id) }, autoProduce ? 202 : 201);
+  });
+
+  app.get("/api/chapters/:chapterId", (c) => {
+    const chapter = books.getChapter(c.req.param("chapterId"));
+    if (!chapter) return c.json({ error: "Chapter not found." }, 404);
+    return c.json({ chapter });
+  });
+
+  app.patch("/api/chapters/:chapterId", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      title?: string;
+      rawText?: string;
+      direction?: string;
+    };
+    const chapter = books.updateChapter(c.req.param("chapterId"), body);
+    if (!chapter) return c.json({ error: "Chapter not found." }, 404);
+    return c.json({ chapter });
+  });
+
+  app.delete("/api/chapters/:chapterId", async (c) => {
+    const res = books.deleteChapter(c.req.param("chapterId"));
+    if (!res.deleted) return c.json({ error: "Chapter not found." }, 404);
+    await Promise.all([
+      ...res.audioFilenames.map((f) => unlinkSafe(path.join(config.audioDir, path.basename(f)))),
+      ...res.imageFilenames.map((f) => unlinkSafe(path.join(config.imageDir, path.basename(f)))),
+    ]);
+    return c.json({ deleted: true });
+  });
+
+  app.post("/api/chapters/:chapterId/produce", async (c) => {
+    const chapterId = c.req.param("chapterId");
+    const body = (await c.req.json().catch(() => ({}))) as { force?: boolean };
+    const status = enqueueChapterProduction(chapterId, { force: Boolean(body.force) });
+    if (status === "not_found") return c.json({ error: "Chapter not found." }, 404);
+    if (status === "conflict") {
+      return c.json({ error: "Chapter production is already in progress." }, 409);
+    }
+    return c.json({ chapter: books.getChapter(chapterId) }, 202);
+  });
+
+  app.post("/api/chapters/:chapterId/scenes", async (c) => {
+    const chapterId = c.req.param("chapterId");
+    const chapter = books.getChapter(chapterId);
+    if (!chapter) return c.json({ error: "Chapter not found." }, 404);
+
+    const body = (await c.req.json().catch(() => ({}))) as {
+      title?: string;
+      text?: string;
+      direction?: string;
+      autoProduce?: boolean;
+    };
+    const text = typeof body.text === "string" ? body.text.trim() : "";
+    if (!text) return c.json({ error: "Scene text is required." }, 400);
+
+    const autoProduce = body.autoProduce !== false;
+    const job = (async () => {
+      try {
+        const provider = getProvider();
+        if (!provider.chunkScene) throw new Error("Provider does not support scene analysis.");
+        books.setChapterProgress(chapterId, "analyzing", "Analyzing new scene...");
+        const maxEstimate = estimateMaxBoundCosts({ sceneTextLength: text.length, maxSeconds: 240 });
+        const analysis = await provider.chunkScene({
+          sceneText: text,
+          kind: "scene",
+          direction: body.direction ?? chapter.direction,
+          minSeconds: 45,
+          maxSeconds: 240,
+          readingWpm: chapter.readingWpm,
+          vocalMode: "instrumental",
+        });
+        store.recordCostEvent({
+          sceneId: chapterId,
+          sceneTitle: `${chapter.bookTitle} · ${chapter.title}`,
+          operation: "analyze",
+          model: ANALYSIS_MODEL,
+          interactionId: analysis.interactionId,
+          usage: analysis.usage,
+          estimatedCostUsd: maxEstimate.previewMaxUsd,
+          costUsd: analysis.costUsd,
+          pricingNote: `$3.00/1M in, $0.15/1M cached, $15.00/1M out+thought (append scene)`,
+        });
+        const draft = analysis.segments[0];
+        if (body.title?.trim()) draft.title = body.title.trim();
+        const appended = books.appendChapterScene(chapterId, draft);
+        if (appended && autoProduce) {
+          books.setChapterProgress(chapterId, "producing", `Producing ${appended.title}...`);
+          await produceChapterSceneAssets(chapterId, appended.id, { audio: true, image: true });
+        }
+        const finalCh = books.getChapter(chapterId);
+        if (finalCh) {
+          const audioReady = finalCh.scenes.filter((s) => s.audioStatus === "ready").length;
+          const imgReady = finalCh.scenes.filter((s) => s.imageStatus === "ready").length;
+          books.setChapterProgress(
+            chapterId,
+            "ready",
+            `${finalCh.scenes.length} scenes · ${audioReady} audio · ${imgReady} images`,
+          );
+        }
+      } catch (err) {
+        books.setChapterProgress(
+          chapterId,
+          "failed",
+          "Failed to add scene",
+          err instanceof Error ? err.message : "Scene append failed.",
+        );
+      }
+    })();
+
+    trackJob(job);
+    return c.json({ chapter: books.getChapter(chapterId) }, 202);
+  });
+
+  app.patch("/api/chapter-scenes/:sceneId", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      title?: string;
+      excerpt?: string;
+      audioMode?: AudioMode;
+      audioRationale?: string;
+      needsImage?: boolean;
+      imageRationale?: string;
+      visualCue?: string;
+      musicalBrief?: MusicalBrief | null;
+      activeTakeId?: string | null;
+      activeImageId?: string | null;
+    };
+    const scene = books.updateChapterScene(c.req.param("sceneId"), body);
+    if (!scene) return c.json({ error: "Scene not found." }, 404);
+    return c.json({ scene, chapter: books.getChapter(scene.chapterId) });
+  });
+
+  app.post("/api/chapter-scenes/:sceneId/produce", async (c) => {
+    const sceneId = c.req.param("sceneId");
+    const scene = books.getChapterScene(sceneId);
+    if (!scene) return c.json({ error: "Scene not found." }, 404);
+    const body = (await c.req.json().catch(() => ({}))) as {
+      audio?: boolean;
+      image?: boolean;
+    };
+    const wantAudio = body.audio !== undefined ? Boolean(body.audio) : true;
+    const wantImage = body.image !== undefined ? Boolean(body.image) : true;
+    trackJob(
+      produceChapterSceneAssets(scene.chapterId, sceneId, {
+        audio: wantAudio,
+        image: wantImage,
+        force: true,
+      }).then(() => undefined),
+    );
+    return c.json({ scene: books.getChapterScene(sceneId) }, 202);
+  });
+
+  app.get("/api/chapter-scenes/:sceneId/audio/:takeId", (c) => {
+    const take = books.getAudioTake(c.req.param("takeId"));
+    if (!take || take.chapterSceneId !== c.req.param("sceneId")) {
+      return c.json({ error: "Audio take not found." }, 404);
+    }
+    const filePath = path.join(config.audioDir, path.basename(take.audioFilename));
+    if (!existsSync(filePath)) return c.json({ error: "Audio file not found." }, 404);
+    const scene = books.getChapterScene(take.chapterSceneId);
+    const downloadName =
+      c.req.query("download") === "1"
+        ? safeDownloadFilename(scene?.title ?? "resonare-scene", take.version)
+        : null;
+    return streamAudioResponse(
+      c,
+      filePath,
+      take.mimeType,
+      downloadName,
+      "private, max-age=31536000, immutable",
+    );
+  });
+
+  app.get("/api/chapter-scenes/:sceneId/image/:imageId", (c) => {
+    const img = books.getImageTake(c.req.param("imageId"));
+    if (!img || img.chapterSceneId !== c.req.param("sceneId")) {
+      return c.json({ error: "Image take not found." }, 404);
+    }
+    const filePath = path.join(config.imageDir, path.basename(img.filename));
+    if (!existsSync(filePath)) return c.json({ error: "Image file not found." }, 404);
+    const fileSize = statSync(filePath).size;
+    const headers = new Headers({
+      "Content-Type": img.mimeType || "image/png",
+      "Content-Length": String(fileSize),
+      "Cache-Control": "private, max-age=31536000, immutable",
+    });
+    if (c.req.query("download") === "1") {
+      const scene = books.getChapterScene(img.chapterSceneId);
+      const downloadName = safeImageDownloadFilename(
+        scene?.title ?? "resonare-scene",
+        img.mimeType,
+        img.version,
+      );
+      headers.set("Content-Disposition", `attachment; filename="${downloadName}"`);
+    }
+    const stream = Readable.toWeb(createReadStream(filePath)) as ReadableStream;
+    return new Response(stream, { status: 200, headers });
   });
 
   // Encrypted frontend API key management (authenticated)
@@ -787,7 +1376,6 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
 
     try {
       const provider = getProvider();
-      const flags = getFlagsState().flags;
       const result = await provider.analyzeScene({
         sceneText: scene.sceneText,
         direction: scene.direction,
@@ -795,7 +1383,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
         maxSeconds: scene.maxSeconds,
         readingWpm: scene.readingWpm,
         vocalMode: scene.vocalMode,
-        enableAudioDecision: flags.audioDecision,
+        enableAudioDecision: true,
       });
 
       const costEvent = store.recordCostEvent({
@@ -812,7 +1400,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
 
       const updated = store.updateScene(id, {
         musicalBrief: result.brief,
-        ...(flags.audioDecision && result.brief.recommendedAudioMode
+        ...(result.brief.recommendedAudioMode
           ? { audioMode: result.brief.recommendedAudioMode }
           : {}),
       });
@@ -824,11 +1412,8 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
     }
   });
 
-  // Thematic Scene Chunking (gated by sceneChunking flag)
+  // Thematic Scene Chunking (promoted core feature)
   app.post("/api/scenes/:id/chunk", async (c) => {
-    if (!getFlagsState().flags.sceneChunking) {
-      return c.json({ error: "Scene chunking is disabled." }, 404);
-    }
     const id = c.req.param("id");
     let scene = store.getScene(id);
     if (!scene) {
@@ -914,9 +1499,6 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
   });
 
   app.delete("/api/scenes/:id/segments", async (c) => {
-    if (!getFlagsState().flags.sceneChunking) {
-      return c.json({ error: "Scene chunking is disabled." }, 404);
-    }
     const id = c.req.param("id");
     const cleared = store.clearSceneSegments(id);
     if (!cleared.scene) {
@@ -934,9 +1516,6 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
   });
 
   app.patch("/api/scenes/:id/segments/:segmentId", async (c) => {
-    if (!getFlagsState().flags.sceneChunking) {
-      return c.json({ error: "Scene chunking is disabled." }, 404);
-    }
     const id = c.req.param("id");
     const segmentId = c.req.param("segmentId");
     const body = (await c.req.json().catch(() => ({}))) as {
@@ -1076,9 +1655,6 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
   };
 
   app.post("/api/scenes/:id/segments/:segmentId/generate", async (c) => {
-    if (!getFlagsState().flags.sceneChunking) {
-      return c.json({ error: "Scene chunking is disabled." }, 404);
-    }
     const id = c.req.param("id");
     const segmentId = c.req.param("segmentId");
     const body = (await c.req.json().catch(() => ({}))) as { audioMode?: AudioMode };
@@ -1109,9 +1685,6 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
   });
 
   app.post("/api/scenes/:id/segments/:segmentId/image", async (c) => {
-    if (!getFlagsState().flags.sceneChunking) {
-      return c.json({ error: "Scene chunking is disabled." }, 404);
-    }
     const id = c.req.param("id");
     const segmentId = c.req.param("segmentId");
     const segment = store.getSegment(id, segmentId);
@@ -1128,9 +1701,6 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
   });
 
   app.post("/api/scenes/:id/segments/generate-all", async (c) => {
-    if (!getFlagsState().flags.sceneChunking) {
-      return c.json({ error: "Scene chunking is disabled." }, 404);
-    }
     const id = c.req.param("id");
     const scene = store.getScene(id);
     if (!scene) {
@@ -1184,13 +1754,12 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       musicalBrief?: MusicalBrief | null;
     };
 
-    const flags = getFlagsState().flags;
     const preCheck = store.getScene(id);
     if (!preCheck) {
       return c.json({ error: "Scene not found." }, 404);
     }
     const requestedAudioMode = body.audioMode ?? preCheck.audioMode;
-    if (flags.audioDecision && requestedAudioMode === "silence") {
+    if (requestedAudioMode === "silence") {
       return c.json(
         { error: "Audio mode is Silence ($0.00). Switch to Ambience or Score to generate audio." },
         400,
@@ -1247,7 +1816,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
             maxSeconds: activeSnapshot.maxSeconds,
             readingWpm: activeSnapshot.readingWpm,
             vocalMode: activeSnapshot.vocalMode,
-            enableAudioDecision: flags.audioDecision,
+            enableAudioDecision: true,
           });
           store.recordCostEvent({
             sceneId: id,
@@ -1261,7 +1830,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
             pricingNote: `$3.00/1M in, $0.15/1M cached, $15.00/1M out+thought (auto-brief before compose)`,
           });
           const nextMode =
-            flags.audioDecision && !body.audioMode && analysis.brief.recommendedAudioMode
+            !body.audioMode && analysis.brief.recommendedAudioMode
               ? analysis.brief.recommendedAudioMode
               : activeSnapshot.audioMode;
           const withBrief = store.updateScene(id, {
@@ -1271,7 +1840,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
           if (withBrief) {
             activeSnapshot = withBrief;
           }
-          if (flags.audioDecision && activeSnapshot.audioMode === "silence") {
+          if (activeSnapshot.audioMode === "silence") {
             store.failJob(
               id,
               analysis.brief.audioRationale ||

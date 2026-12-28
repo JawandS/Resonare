@@ -1681,6 +1681,10 @@ export class ResonareStore {
     this.db.prepare(`DELETE FROM app_settings WHERE key = ?`).run(key);
   }
 
+  getDatabase(): DatabaseSync {
+    return this.db;
+  }
+
   close(): void {
     this.db.close();
   }

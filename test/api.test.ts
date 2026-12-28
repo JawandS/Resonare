@@ -105,6 +105,8 @@ class MockGeminiProvider implements GeminiProvider {
           targetSeconds: 60,
           audioMode: "ambience",
           audioRationale: "Crisp wind and distant axe strikes set the physical scene without music.",
+          needsImage: true,
+          imageRationale: "Opening alpine timberline establishes the world visually.",
           visualCue: "Pre-dawn misty pine logging camp on a windswept mountain ridge.",
           musicalBrief: {
             title: "Mountain Dawn Wind",
@@ -127,6 +129,8 @@ class MockGeminiProvider implements GeminiProvider {
           targetSeconds: 75,
           audioMode: "score",
           audioRationale: "Warm acoustic hearth motif elevates family affection.",
+          needsImage: false,
+          imageRationale: "Dialogue-driven dinner scene flows best without visual interruption.",
           visualCue: "Golden lantern-lit mountain village square with children and stew pot.",
           musicalBrief: {
             title: "Lantern Hearth",
@@ -149,6 +153,8 @@ class MockGeminiProvider implements GeminiProvider {
           targetSeconds: 45,
           audioMode: "silence",
           audioRationale: "Sudden silence mirrors the square falling dead quiet.",
+          needsImage: true,
+          imageRationale: "Striking visual entrance of the Ranger out of twilight fog.",
           visualCue: "Grey-cloaked Ranger emerging from twilight fog as villagers freeze.",
           musicalBrief: {
             title: "Hushed Warning",
@@ -770,14 +776,13 @@ test("phase 2 flags, audioMode decision (score/ambience/silence), and thematic c
   });
   t.after(() => resonare.close());
 
-  // 1. Flags API defaults to enabled and can be toggled cleanly at runtime
+  // 1. Flags API defaults and runtime toggling
   const flagsRes = await resonare.app.request("/api/flags");
   assert.equal(flagsRes.status, 200);
   const flagsJson = (await flagsRes.json()) as {
-    flags: { audioDecision: boolean; sceneChunking: boolean };
+    flags: { referenceStory: boolean };
   };
-  assert.equal(flagsJson.flags.audioDecision, true);
-  assert.equal(flagsJson.flags.sceneChunking, true);
+  assert.equal(flagsJson.flags.referenceStory, true);
 
   // Create scene
   const createRes = await resonare.app.request("/api/scenes", {
@@ -906,20 +911,6 @@ test("phase 2 flags, audioMode decision (score/ambience/silence), and thematic c
   assert.equal(existsSync(beatAudioPath), false);
   assert.equal(existsSync(beatImgPath), false);
 
-  // Toggling sceneChunking flag off disables chunk endpoints cleanly (404)
-  const disableRes = await resonare.app.request("/api/flags", {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sceneChunking: false }),
-  });
-  assert.equal(disableRes.status, 200);
-  const disabledChunkRes = await resonare.app.request(`/api/scenes/${scene.id}/chunk`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({}),
-  });
-  assert.equal(disabledChunkRes.status, 404);
-
   // 5. Reference story chapters (MysticScribe Zenith Empire) import and flag gating
   const refListRes = await resonare.app.request("/api/reference-stories");
   assert.equal(refListRes.status, 200);
@@ -946,4 +937,119 @@ test("phase 2 flags, audioMode decision (score/ambience/silence), and thematic c
     body: JSON.stringify({ referenceStory: false }),
   });
   assert.equal((await resonare.app.request("/api/reference-stories")).status, 404);
+});
+
+test("v2.0 Books -> Chapters -> Scenes automated pipeline, selective end-of-scene images, and Bearer management API", async (t) => {
+  const dir = makeTempDir();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const provider = new MockGeminiProvider();
+  const resonare = createApp({
+    config: { dataDir: dir, appPassword: "my-studio-passphrase", geminiApiKey: "mock-key" },
+    provider,
+  });
+  t.after(() => resonare.close());
+
+  const bearerHeaders = {
+    "Content-Type": "application/json",
+    Authorization: "Bearer my-studio-passphrase",
+  };
+
+  // Unauthenticated books endpoint is gated (401)
+  assert.equal((await resonare.app.request("/api/books")).status, 401);
+
+  // Create book calibrated to 400 WPM via Bearer API
+  const bookRes = await resonare.app.request("/api/books", {
+    method: "POST",
+    headers: bearerHeaders,
+    body: JSON.stringify({ title: "Zenith Empire", author: "JawandS", readingWpm: 400 }),
+  });
+  assert.equal(bookRes.status, 201);
+  const { book } = (await bookRes.json()) as { book: { id: string; readingWpm: number } };
+  assert.equal(book.readingWpm, 400);
+
+  // Add a full chapter -> returns 202 and runs full automated pipeline (split + audio + selective images)
+  const chRes = await resonare.app.request(`/api/books/${book.id}/chapters`, {
+    method: "POST",
+    headers: bearerHeaders,
+    body: JSON.stringify({
+      title: "Chapter 1: Another Dawn",
+      text: "Dawn on the ridge...\n\n* * *\n\nLanterns in the square...\n\n* * *\n\nRygar arrived.",
+      kind: "chapter",
+    }),
+  });
+  assert.equal(chRes.status, 202);
+  const { chapter: queued } = (await chRes.json()) as { chapter: { id: string } };
+
+  await resonare.waitForPendingJobs();
+
+  const readyRes = await resonare.app.request(`/api/chapters/${queued.id}`, {
+    headers: bearerHeaders,
+  });
+  assert.equal(readyRes.status, 200);
+  const { chapter } = (await readyRes.json()) as {
+    chapter: {
+      status: string;
+      scenes: Array<{
+        id: string;
+        audioMode: string;
+        needsImage: boolean;
+        audioStatus: string;
+        imageStatus: string;
+        audioTake: { id: string; audioFilename: string } | null;
+        imageTake: { id: string; filename: string } | null;
+      }>;
+    };
+  };
+
+  assert.equal(chapter.status, "ready");
+  assert.equal(chapter.scenes.length, 3);
+
+  // Scene 1: ambience + needsImage=true -> both ready
+  assert.equal(chapter.scenes[0].audioMode, "ambience");
+  assert.equal(chapter.scenes[0].audioStatus, "ready");
+  assert.equal(chapter.scenes[0].imageStatus, "ready");
+  assert.ok(chapter.scenes[0].audioTake);
+  assert.ok(chapter.scenes[0].imageTake);
+
+  // Scene 2: score + needsImage=false -> audio ready, image skipped!
+  assert.equal(chapter.scenes[1].audioMode, "score");
+  assert.equal(chapter.scenes[1].audioStatus, "ready");
+  assert.equal(chapter.scenes[1].imageStatus, "skipped");
+  assert.equal(chapter.scenes[1].imageTake, null);
+
+  // Scene 3: silence + needsImage=true -> audio skipped, image ready!
+  assert.equal(chapter.scenes[2].audioMode, "silence");
+  assert.equal(chapter.scenes[2].audioStatus, "skipped");
+  assert.equal(chapter.scenes[2].audioTake, null);
+  assert.equal(chapter.scenes[2].imageStatus, "ready");
+  assert.ok(chapter.scenes[2].imageTake);
+
+  // Range streaming works for chapter scene audio & image serving works
+  const audioRange = await resonare.app.request(
+    `/api/chapter-scenes/${chapter.scenes[0].id}/audio/${chapter.scenes[0].audioTake!.id}`,
+    { headers: { Authorization: "Bearer my-studio-passphrase", Range: "bytes=0-7" } },
+  );
+  assert.equal(audioRange.status, 206);
+  assert.equal(audioRange.headers.get("content-length"), "8");
+
+  const imgServe = await resonare.app.request(
+    `/api/chapter-scenes/${chapter.scenes[0].id}/image/${chapter.scenes[0].imageTake!.id}`,
+    { headers: { Authorization: "Bearer my-studio-passphrase" } },
+  );
+  assert.equal(imgServe.status, 200);
+
+  // Delete book cleans up all scene audio and image files on disk
+  const audioDisk = path.join(dir, "audio", chapter.scenes[0].audioTake!.audioFilename);
+  const imgDisk = path.join(dir, "images", chapter.scenes[0].imageTake!.filename);
+  assert.equal(existsSync(audioDisk), true);
+  assert.equal(existsSync(imgDisk), true);
+
+  const delBook = await resonare.app.request(`/api/books/${book.id}`, {
+    method: "DELETE",
+    headers: bearerHeaders,
+  });
+  assert.equal(delBook.status, 200);
+  assert.equal(existsSync(audioDisk), false);
+  assert.equal(existsSync(imgDisk), false);
 });

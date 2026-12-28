@@ -96,6 +96,13 @@ export function clearSessionCookie(c: Context): void {
 
 export function isAuthenticated(c: Context, appPassword: string | null): boolean {
   if (!appPassword) return true;
+  const authHeader = c.req.header("authorization");
+  if (authHeader && authHeader.toLowerCase().startsWith("bearer ")) {
+    const token = authHeader.slice(7).trim();
+    if (token && verifyPassword(token, appPassword)) {
+      return true;
+    }
+  }
   const cookie = getCookie(c, SESSION_COOKIE_NAME);
   return verifySessionToken(cookie, appPassword);
 }

@@ -6,26 +6,328 @@ export interface ReferenceStoryChapter {
   sceneText: string;
 }
 
+const CHAPTER_1_TEXT = `First light on the upper timberline smelled of frozen pitch and wet iron.
+
+Cassian stood ankle-deep in woodchips, axe resting across one shoulder, waiting for the mountain draft to settle. Down in the valley, fog lay thick over the river bends, hiding the roofs of the village. Up here the air moved in three distinct currents every morning: a thin shiver off the snowpack, a crosswind that rattled the dead needles, and then a long, steady draw up the ridge. He had been reading those shifts since he was tall enough to carry wedges for his father.
+
+He spat on his palms, set his boots, and drove the bit into seasoned wind-oak. The pale heartwood gave with a crisp crack that echoed once off the granite shelf above the camp. After the fifth trunk fell and limbed clean, he leaned the haft against the stump, pulled his stub of charcoal and a dog-eared tally book from his coat, and logged the timber count for the autumn levy. Along the bottom margin, where Overseer Rane's clerks never bothered to look, his thumb steadied the page while he sketched the ribbed hull and triple wing-sails of an Imperial sky-ship banking into cloud.
+
+A thick knuckle rapped his collarbone. "Clerk won't stamp a drawing, lad." Jorek shifted a coil of hemp rope onto his other shoulder, breath pluming white in the cold. "Two more cords before noon, or Rane's collector takes the difference out of your father's flour."
+
+Cassian shut the ledger and slid it back inside his tunic. "Just checking the tally."
+
+"Sure you are." Jorek squinted up the ridge toward the narrow switchback where two grey-cloaked Rangers passed between the pines, their long blades slung dry beneath oiled leather. "Keep your head up. Draft feels wrong today."
+
+Cassian had felt it too, ten minutes earlier, when the third gust had died halfway across the clearing instead of climbing the slope. The pines stood strangely still. Even the jays had gone quiet along the scrub line.
+
+* * *
+
+By dusk the wind was back, carrying woodsmoke and roasted turnips across the village square. Tallow lanterns swung on iron hooks outside the timber hall, throwing warm yellow pools across packed dirt while children chased paper kites through the sparks.
+
+"Hands in the basin before you touch a bowl," his mother said without turning from the cauldron. She still caught his sleeve as he passed, scrubbing a smear of pine sap from his temple with the corner of her apron.
+
+Behind the fire pit, his ten-year-old sister Tessa climbed onto an overturned keg, waving his stolen tally book above her head. "Make way for Captain Cassian of the High Wind!" she announced to three laughing boys. "All hands to the ledger!"
+
+Cassian lunged around the hearth, snagging her by the belt while she shrieked and tucked the book tight against her ribs. Across the fire, his father stirred the mutton stew with a broad wooden paddle, smiling down at the pot. The lines beside his eyes had deepened since summer. "Give him back his ship, Tess. Another year and the recruiters will come up the pass looking for tall boys anyway."
+
+Near the western lane, the laughter thinned and stopped.
+
+A man stepped out of the twilight, boots coated in pale road dust, the iron badge of the Ranger Corps dull against his grey wool coat. Corporal Rygar Stormwake walked past the hearth without glancing at the stew pots and stopped beside Elder Karra near the wellhead.
+
+His voice carried low beneath the snap of spruce logs. "How long since the ridge formation was fed?"
+
+Karra folded her hands inside her sleeves and looked at the ground. "The jade wagon from Overseer Rane's storehouse was promised at harvest. Then the first frost."
+
+Rygar's mouth pressed flat. "Three months dry?"
+
+"We petitioned twice, Corporal. He says the border garrisons come first."
+
+Near the fire, Tessa lowered the sketchbook. Her voice came small in the sudden quiet. "Elder Karra? Is something wrong with the wards?"
+
+Rygar turned slowly. The hardness left his jaw, replaced by the practiced calm of an older soldier speaking to a child. "Nothing for you to worry over, little one. Finish your supper."
+
+High above the roofs, carved into the black granite of the ridge, a faint vein of pale green light guttered twice and went dark.
+
+* * *
+
+Cassian woke to dead silence.
+
+He lay still under his wool quilt, listening. The rafters were not creaking. The shutters were not knocking against their latches. For the first time in his memory, there was no wind on the mountain at all.
+
+Then the floorboards vibrated under his cot: a dull, heavy thud, followed by another.
+
+He threw the quilt aside and reached the window just as the nearest ward-pillar on the slope burst in a shower of green sparks. A sound tore through the valley like wet canvas ripping ten miles wide. Down in the square, the dark air split vertically in a ragged seam of dull red light.
+
+Shapes spilled out of it at a dead run. They moved low on four broad paws, lean ribs heaving, pale saliva dripping from jaws too wide for wolves. Their feet made almost no sound on the dirt.
+
+A lantern cart went over in a spray of oil. Thatch caught along the neighbor's eaves with a dry roar, and then the gable end of Cassian's own house buckled inward as something massive struck the timber wall.
+
+Smoke poured through the hall. Through the yellow glare he saw his mother pinned at the knee beneath a split oak tie-beam, one arm thrown over Tessa as burning reeds dropped from the loft.
+
+"Cass!" Tessa's voice broke into a cough.
+
+He threw himself onto the beam, fingers digging into hot splinters until his palms bled. He braced his boots against the floor planks and heaved. The oak shifted an inch, enough for Tessa to drag her shoulder free, when the ridgepole above them cracked like a felled trunk.
+
+His mother looked straight at him through the smoke. She shoved Tessa hard toward the threshold and raised one palm toward Cassian as the roof came down in a wall of sparks and broken slate.
+
+Heat slammed him backward into the yard. He rolled over wet mud, throat raw, watching his father step in front of the collapsed porch with a two-handed felling axe. His father swung cleanly, catching the foremost hound across the shoulder, driving it sideways into the fence posts. Two more came out of the smoke from the blind side and bore him down before he could wrench the steel free.
+
+Cassian tried to stand and his knees folded under him.
+
+An iron grip caught the back of his collar and hauled him upright. "Run!" Rygar's voice cut through the roar of burning pine. The Ranger stepped between Cassian and the lane, blade sweeping once in a tight horizontal arc. A compressed edge of wind snapped off the steel, severing the nearest hound clean through the chest and throwing its mate into the ditch.
+
+"East into the oaks! Do not turn around!"
+
+Cassian stumbled backward, then spun and ran into the dark trees with the heat of the square pressing against his spine.
+
+* * *
+
+Half a mile up the timberline, hidden beneath the low boughs of an old wind-oak, Cassian dropped to all fours and heaved until his ribs ached and nothing remained in his stomach. Soot coated his tongue. When he looked down at his hands in the gloom, they were black with ash and slick where the splinters had opened his palms.
+
+Down through the crooked trunks, the village burned in a low, steady smudge of orange.
+
+A dry branch snapped twenty paces downslope.
+
+Cassian scrambled backward against the trunk, grabbing a fistful of pine roots.
+
+"Hold still, boy." The voice came thin and ragged out of the dark.
+
+Rygar staggered between the trees, left arm clamped hard against his ribs. His grey coat was soaked black from armpit to hip, and every breath left him with a wet, shallow rasp. He went down on one knee beside Cassian and stayed there, head bowed.
+
+"My sister," Cassian whispered. His voice sounded like someone else's. "My father. Did anyone else get out?"
+
+Rygar stared into the pine needles for a long time. "They came straight through the center of the square," he said quietly. "Too many at once. I cleared the south lane as far as I could. I think we're all that made the trees."
+
+The words seemed to arrive from very far away. Cassian looked past Rygar's face at the steady dark shine welling between the Ranger's fingers. Without thinking, he unclasped his wool cloak, tore a wide strip along the hem with his teeth, and folded the rest into a thick pad. He knelt beside Rygar and pressed it firmly against the torn leather over the Ranger's ribs.
+
+Rygar drew a sharp breath through his teeth, watching him, and did not push him away.
+
+Cassian bound the cloth tight around the man's torso, knotting it twice with mechanical precision. If he kept his eyes on the cloth, his hands stayed steady.
+
+"Cassian," Rygar said softly when the knot was drawn.
+
+"Don't." The word came out flat and hard. "Just sit still."
+
+Rygar leaned his shoulders back against the oak bark and let his eyes close for a few seconds. Above them, high in the needles, the mountain wind began to stir again, cool and indifferent.
+
+"Windmoore is three days south along the ridge road," Rygar said at last, opening his eyes. "We leave before first light."
+
+Cassian sat back on his heels, staring at the faint orange glow below the trees, and gave a single stiff nod.`;
+
+const CHAPTER_2_TEXT = `Morning arrived grey and wet, with low cloud snagging on the cedar tops.
+
+Cassian jerked awake from a thin, dreamless doze, every joint locked from sleeping on bare roots. His palms stung where the blisters had dried overnight. Ten feet away, Rygar sat cross-legged on a flat stone with his eyes closed, palms resting on his knees. After a minute the Ranger gave up, exhaled sharply, and stood. Beneath the makeshift cloak bandage, a dark stain had spread wide across his wool tunic, edged with a faint, sickly purple.
+
+"Pack the waterskin," Rygar said, voice scraped thin from smoke. "We move while the fog holds."
+
+They left the hollow without speaking. The woods south of the ridge were unnaturally quiet: no jays, no squirrels rattling dead bark, only wet moss under their boots and the dry rustle of Rygar's coat.
+
+* * *
+
+By midday the trail dropped into a narrow gully where snowmelt ran clear over dark slate. Rygar stopped every quarter-mile now, leaning a forearm against wet birch bark until the tremor passed out of his legs. Twice Cassian reached out to take his weight. Once Rygar let him. The second time the Ranger shook him off with a curt look and kept walking.
+
+At the creek Cassian knelt on the gravel, cupped icy water, and scrubbed the soot from his cheeks and eyes. The cold cut through the dull numbness behind his forehead.
+
+He stayed crouched by the bank, watching the water clear over the stones. "Why didn't the ridge stones ring?"
+
+Behind him, Rygar sat down carefully on a mossy boulder. "Because there was no jade left in the sockets."
+
+Cassian turned his head. "Elder Karra paid the autumn tax early. We hauled forty cords of wind-oak down the pass for that shipment."
+
+"I know what your village hauled," Rygar said, staring across the gully.
+
+Heat climbed into Cassian's throat, sharp and sudden after hours of numbness. He stood up, water dripping from his knuckles. "Then where was it? You're the Ranger assigned to this ridge. You walked through our square yesterday knowing those stones were dead."
+
+"Watch your mouth, boy." Rygar's voice stayed low, though his fingers curled against his knee. "I filed three dispatches to the district office. Overseer Rane held the jade back at Windmoore. Sold the high-grade stones to private merchant guilds and wrote our ridge off as low-risk."
+
+Cassian took a step closer, chest heaving. "You let him?"
+
+Rygar rose slowly, one hand still pressed hard to his side, his face grey with pain and old anger. "And what would you have had me do, woodcutter? Walk into Rane's manor and draw steel on a Foundation-realm overseer? He sits two full realms above a border corporal. He could crush my windpipe from across a courtyard without rising from his chair."
+
+The anger drained out of Cassian's shoulders all at once, leaving behind something colder and heavier. He looked down at his muddy boots. "You pulled me out of the yard," he muttered. "I shouldn't have said that."
+
+Rygar held his gaze for a beat, then turned back toward the southern slope. "Save your apologies and your rage. We still have forty miles of timber between us and the city walls, and whatever crossed that seam did not stop at one village."
+
+* * *
+
+They stopped well after dark in a dry hollow under an overhang of shale, lighting a small smokeless fire of dead alder twigs to roast a hare Cassian had snared near the creek.
+
+When the meat was done, Cassian untied the cloak wrap to clean the gash beneath Rygar's ribs. He went still when the cloth came away. The edges of the wound were swollen tight, and thin black veins branched outward beneath the pale skin like ink soaking into wet parchment, pulsing faintly with the Ranger's heartbeat.
+
+"Demonic taint," Rygar said calmly, watching Cassian's face. "Burns out the spirit channels if a healer doesn't purge it in time. Rinse it with boiled water and wrap it fresh. Keep your cuts clear of the blood."
+
+Cassian poured warm water from the tin cup with careful, stiff hands while Rygar bit down on his knuckle without making a sound. Neither spoke until the clean strip of linen was tied off.
+
+"Your sister," Rygar said quietly as he pulled his coat back over his shoulder. "The one waving your book by the fire. Was there anyone else down in Windmoore? An uncle, a cousin?"
+
+Cassian shook his head, staring at the coals. "Everyone lived on the ridge."
+
+Rygar let out a slow breath and leaned his head against the shale. "When I entered the Royal Wind Military Academy at seventeen, I carried the same weight in my pack. A border raid on the river flats. Twelve years later, it hasn't gotten any lighter."
+
+Cassian glanced up. He had never heard a Ranger talk about where they came from. "The Academy trains border patrols?"
+
+"It trains soldiers to stay upright when their ribs are broken and their friends are dead," Rygar said, turning a twig between his thumb and finger. "Anyone can swing a sword on a sunny drill yard. Discipline is what's left after the panic burns through you."
+
+Cassian stared at the small orange flames, thinking of his knees buckling in the mud while his father faced three hounds alone. "What if nothing is left?"
+
+"Then you build something," Rygar answered simply. "Brick by brick. Starting tonight."
+
+* * *
+
+An hour later, a dead pine bough cracked cleanly fifty yards up the slope.
+
+Rygar's good hand clamped onto Cassian's shoulder, pinning him flat beside the dying coals. "Not a breath," he breathed into the dark.
+
+Cassian's fingers closed around the fire-hardened ash branch he had whittled at dusk. The hollow went dead quiet. Above the shale lip, the spruce needles barely moved.
+
+Then, low between two dark trunks across the gully, a pair of dull red points flickered open, held steady for three long seconds, and blinked out.
+
+Beside him, Rygar's fingers twitched against his hilt, drawing only a thin, ragged shiver of air before his breathing hitched in pain. The shadow beyond the trees did not advance. Slowly, the night breeze returned through the gully.
+
+Rygar let go of Cassian's shoulder, eyes fixed on the timberline. "Listen carefully," he murmured. "You're fifteen. Have you ever drawn Qi?"
+
+Cassian swallowed, cheeks warming even in the dark. "No. Elder Karra talked about sensing the air when we were younger, but there was always the quota. My father needed two hands on the saw."
+
+"I know." Rygar adjusted his grip on the bandage. "A Base Mortal cannot walk into Windmoore with nothing and survive what's coming. Certainly not if you plan on ever standing in the same room as a man like Rane."
+
+He exhaled slowly, steadying his voice. "The first gate is Qi Awakening. Stop treating the wind like weather pushing against your skin. Draw your breath down behind your ribs and feel the current moving inside the air itself. Once you catch that thread, you begin Body Cleansing, burning out the heaviness in your marrow, and then Body Refinement until your frame can actually hold power without tearing apart. That is the road to Mystic Initiate."
+
+"And past Initiate?" Cassian asked softly.
+
+Rygar gave a dry, tired huff that was almost a laugh. "Survive tomorrow first, lad. Then ask me about realms." He nodded toward the spare blanket. "Get four hours. If we push hard at dawn, we'll see the smoke of Windmoore before sunset."
+
+Cassian pulled the wool to his chin and lay staring at the narrow strip of stars above the shale. For the first time in two days, his mind was not replaying the collapse of the roof. He drew a slow breath, trying to feel the cold thread hidden inside the night air, until exhaustion finally pulled him under.
+
+Across the gray ash of the fire, Rygar did not lie down.
+
+He pressed his palm over the soaking black cloth at his ribs and stared up the slope. Beyond the spruce trunks, two faint red coals opened again in the dark, closer than before, joined a heartbeat later by two more.
+
+Rygar drew his sword an inch from the scabbard to loosen the frost, rested his hand on the pommel, and waited for the boy to finish his rest.`;
+
+const CHAPTER_3_TEXT = `The embers had gone completely grey when the fourth pair of eyes appeared along the ridge.
+
+Rygar sat motionless against the shale, feeling the hot throb of tainted blood soaking through his shirt. His left arm had gone numb from elbow to wrist twenty minutes ago. Even drawing enough Qi to steady his stance felt like pulling wire through a fresh cut.
+
+Beside him, Cassian stirred as a cold draft slid down the gully. His blanket slipped off one shoulder. He blinked once into the gloom, saw the naked blade resting across Rygar's knees, and came wide awake without making a sound.
+
+"How many?" Cassian whispered.
+
+"Four," Rygar said without shifting his gaze from the spruce line. "They've been tracking the taint since the creek. Listen to me. When the lead beast commits, you take the downhill draw toward the trade road and you do not stop running."
+
+Cassian's hand tightened around his sharpened ash pole. "You can barely lift your left arm. I can watch your back."
+
+"You'll die in three seconds and get me killed trying to cover you." Rygar turned his head just far enough for Cassian to see the cold certainty in his eyes. "Look at how they circle. Two wide on the flank, one testing the center. Wait for the lunge, break left down the wash, and keep the morning star over your left shoulder."
+
+He reached inside his coat with his stained fingers, pulled the worn iron Ranger badge free of its leather cord, and pressed it hard into Cassian's palm. The metal was warm from his chest.
+
+"Give this to the gate sentinels at Windmoore. Tell them the ridge ward failed and the jade never arrived. Tell the Church." His rough fingers closed over Cassian's knuckles for a single heartbeat. "Survive, Cassian. That is my last order."
+
+Cassian looked at the iron disk, then up at the Ranger's bloodless face. His throat closed tight. "Yes, Corporal."
+
+* * *
+
+The center hound dropped its shoulders and lunged across the dead coals.
+
+Rygar met it two strides out of the hollow. Even crippled, his sword work was terrifyingly clean: a single rising cut that split the hound's muzzle and hurled a bright crescent of compressed air through the pine needles, staggering the two flanking beasts back into the brush. Steel struck bone with a wet, ringing shock.
+
+"Go!" Rygar roared as the fourth hound slammed into his blind side.
+
+Cassian's boots dug into the gravel. Every instinct screamed at him to swing his ash pole and step beside the man who had pulled him out of the fire. The warm iron badge bit into his palm.
+
+He turned and vaulted the shale lip into the downhill wash.
+
+Thorns tore across his forearms as he plunged through scrub juniper, lungs burning in the freezing air. Behind him came the sharp crack of wind-steel, a snarl cut off mid-throat, and then a long, ragged cry that ended far too soon.
+
+Cassian kept his eyes on the slope ahead, tears freezing on his cheekbones.
+
+Forty yards above a narrow rock cleft, something heavy crashed through the hazel thickets to his left. He glanced back and saw a single hound bounding down the deer track, one ear shredded, dark blood matting its chest. It cleared a fallen log in one stride and closed half the distance between them.
+
+Cassian's foot slid on wet shale. He caught himself on a birch trunk, chest heaving, staring across an eight-foot drop where spring runoff had carved a jagged fissure across the path. Too wide to jump. No time to climb around.
+
+The hound gathered its haunches ten paces away.
+
+Stop treating the wind like weather.
+
+Cassian dragged air deep down behind his ribs, past the panic, past the ache in his throat. For half a heartbeat the sound of the forest dropped away. In the cold space inside his lungs, something bright and sharp snapped awake, flooding down his calves like ice water.
+
+The hound sprang.
+
+Cassian kicked off the wet slate as the current caught beneath his heels. The wind did not carry him gently: it hurled him forward with a dizzying rush that nearly tore the breath from his teeth. He cleared the fissure by two feet, hit the far bank hard on one shoulder, and rolled through wet bracken while claws scraped furiously against the rock lip behind him and slipped down into the ravine.
+
+He scrambled upright, gasping, hands shaking from the sudden electric hum still tingling in his fingertips. In a rainwater puddle beside his boot, his reflection stared back pale and mud-streaked. Near his left temple, a single lock of his dark hair had turned stark silver.
+
+He did not stop to touch it. He clenched the iron badge and ran south.
+
+* * *
+
+The trees broke an hour after sunrise.
+
+Below the final ridge lay a broad cobbled trade road winding through terraced fields toward the limestone curtain walls of Windmoore. Even from half a mile out, the city looked vast: weathered watchtowers ringed with pale glowing ward-glyphs, smoke rising from smithies and bakeries, and three high mooring masts jutting above the citadel where an Imperial courier skiff tugged gently at its anchor lines.
+
+Cassian stumbled onto the cobbles, legs stiff as wet timber. Every step jarred up through his hips. By the time he reached the shadow of the north gatehouse, two sentinels in blue-tasseled brigandine had stepped forward with halberds lowered across the arch.
+
+"Halt there, lad. State your village and business."
+
+Cassian stopped three paces from the steel tips and lifted his right fist, opening his bruised fingers to show the scarred iron badge.
+
+"Corporal Rygar Stormwake," he croaked, voice cracking on the name. "Upper ridge. The jade never came. The ward broke."
+
+The taller sentinel stepped close, took one look at the Ranger sigil and the dark dried blood across Cassian's sleeves, and spun toward the gatehouse window. "Open the wicket! Fetch a sanctum litter now!"
+
+Cassian tried to take one more step toward the open arch. The cobbles tilted smoothly sideways, the sunlight narrowed to a thin white ring, and the road came up to meet his knees.
+
+* * *
+
+He woke to the sharp, bitter smell of boiled yarrow and clean wool.
+
+High narrow windows let slanting afternoon light across whitewashed stone. Beneath him lay an actual mattress with coarse, dry linen. On a three-legged stool beside the bed sat a steaming clay bowl of barley broth and, beside it, Rygar's iron badge, wiped clean of soot and dried blood.
+
+An elderly priest in plain grey vestments rose from a bench near the door. "Easy. Take water first, then the broth."
+
+Cassian pushed himself up on one elbow, swallowing against a throat like dry bark. He reached past the water cup and closed his fingers around the cool iron badge. "Did a patrol go back up the ridge? Did they find him?"
+
+The priest set the water cup carefully on the stool, his expression steady and quiet. "A fast squad rode out at noon. They found three dead hounds at the shale hollow, boy. Corporal Stormwake did not make the road."
+
+Cassian lowered his eyes to the scratched metal in his palm. His thumb traced the dented border once, then closed tight. He did not let himself cry.
+
+"He told me to give this to the Church," Cassian said quietly. "And to tell them Overseer Rane held back the jade stones for three months."
+
+The priest went very still for a second, his gaze dropping to the badge. "Your message has already been sealed and sent up to the citadel. Eat what you can now. You have done everything the Corporal asked of you."
+
+When the priest stepped out, iron bells began to toll the third afternoon hour from the high spire above the city, their slow brass hum vibrating faintly through the stone sill.
+
+Cassian sat on the edge of the bed and finished the broth, spoon by spoon, tasting salt and warmth. Each swallow felt like an anchor dropping into solid ground. When he leaned back against the headboard, the faint breeze drifting through the high window felt different against his skin: a clear, steady current waiting to be answered.
+
+Before sunset, a young woman with a Ranger's green sash knotted at her hip stepped quietly into the ward. She looked from the silver lock at Cassian's temple down to the iron badge resting beside his plate, then held out a folded sheet stamped in dark crimson wax.
+
+"From the High Deacon," she said. "The inquiry convenes tomorrow morning. They want to hear what happened on the ridge, word for word."
+
+Cassian took the letter, broke nothing yet, and laid it neatly atop the badge. Outside, the wind rose over the limestone roofs of Windmoore, humming softly along the mooring cables of the high towers.`;
+
+function countWordsSimple(text: string): number {
+  return text.trim().split(/\s+/).filter(Boolean).length;
+}
+
 export const REFERENCE_STORY_CHAPTERS: readonly ReferenceStoryChapter[] = [
   {
-    "slug": "zenith-ch-1",
-    "series": "Zenith Empire (MysticScribe)",
-    "title": "Zenith Empire : Chapter 1: Another Dawn",
-    "wordCount": 1346,
-    "sceneText": "Dawn at the base of the soaring mountains was a blade of cold air.\n\nIt sliced through the pre-dawn gloom of the logging camp, raising gooseflesh on Cassian’s arms as he paused, axe held aloft. Below, mist coiled like a sleeping dragon in the valley, but up here, the wind was king. He waited, a ritual as ingrained as breathing, for its command. One gust, a searching whisper. A second, a playful shove. The third, a steady, powerful push.\n\nHe inhaled the sharp scent of pine resin and swung. The axe bit deep into wind-oak, the *thump-shiver* of the impact a familiar beat against the silence. It was hard, honest work, but his mind was rarely on the wood. Setting the axe down, he felt the muscles in his shoulders pulse with a familiar ache as he pulled a worn ledger from his pouch. Beside the charcoal smudges marking the log count for the imminent tax, his fingers moved with a life of their own. A few swift, furtive strokes, and the curved sail of a sky-ship bloomed on the page, a phantom chasing storms only he could see.\n\nA heavy hand clapped his shoulder. \"Dreaming won't fill the quota, boy,\" Jorek, the camp’s oldest woodcutter, grunted. \"Overseer Rane's men don't count sketches.\"\n\nCassian forced a grin, tucking the ledger away. The name Rane left a sour taste in his mouth, the ghost of a man known only by his ever-increasing demands. Beyond them, a blur of people indicated a Ranger squad on patrol, their presence a stark promise of safety. A sudden, icy current of air snaked around his neck, a touch of winter in the growing warmth of morning. The world seemed to hold its breath.\n\nHe shook off the unease, though it clung like a splinter beneath the skin. Dawn's wind was usually a gentle caress, soft and familiar. Today, it pressed sharper. It carried warning in its touch.\n\n* * *\n\nDusk settled, and the village square came alive with the flickering orange glow of swaying lanterns. The air, thick with the smell of roasting meat and woodsmoke, vibrated with the shrieks of children chasing paper breeze-kites.\n\n\"You'll bring the entire forest to the table if you don't wash,\" his mother scolded, her voice stern but her touch gentle as she ruffled his hair. Flecks of sap went flying as her calloused fingers went to work with familiar patience.\n\n\"Captain Cassian, ruler of the skies!\" his younger sister, Tessa, crowed. She had filched his sketchbook and was now parading it around the fire pit, a ten-year-old whirlwind with his father's gale-blue eyes. Cassian feigned a lunge, his heart swelling with a fierce, quiet love.\n\n\"Let the boy eat, Tess,\" his father admonished, stirring the stew. His smile was warm but his eyes were distant, seeing the impending quota and the ever-looming shadow of Overseer Rane. \"The Imperial Army can have him for their sky-ships soon enough.\"\n\nThe cheerful hum of the square faltered. Laughter died in throats as a figure emerged from the twilight, his presence bringing a heavy blanket of silence.\n\nCorporal Rygar Stormwake moved with the careful deliberation demanded of those in the Ranger Corps. His gaze, a restless, stormy grey, swept over the gathered villagers. \n\nRygar stepped close to Elder Karra, voice low beneath the crackle of the bonfire. \"When was the last time the detection formation was renewed?\" She didn’t meet his gaze. Her reply came soft, hollow. \"Overseer Rane’s jade shipment, it’s still delayed.\" His jaw tensed. \"Third month running?\"\n\nBefore Karra could answer, Tessa’s voice broke through the silence, high and trembling. “Are we going to be okay, Elder Karra?”\n\nRygar straightened. The lines around his eyes tightened as he forced a smile, firm and false. \"Of course, little one. Everything is just fine.\"\n\nFar above, etched into the mountainside, the glowing channels of ward-light flickered, as if something vast veiled in shadow had passed.\n\n* * *\n\nMidnight came with an absolute, ringing silence. Cassian awoke in his cot, his heart pounding against his ribs. The wind was gone.\n\nA low, percussive *thump. thump. thump.* vibrated through the floorboards. He scrambled to the window just as a crackling explosion of green lightning emerged from the nearest ward in the detection formation.\n\nA shriek tore the air, not of a beast but of the realm itself crying in pain. A wound of crimson light opened in the square. From its depths spilled shapes of running shadow: Demonic-Hounds, their massive paws silent on the packed earth, their eyes glowing with fierce insanity.\n\nThe house erupted with unholy flames, hissing as they incinerated thatch and wood. He saw his mother, her leg trapped beneath a fallen beam, her eyes wild as she searched for him across the chaos. He saw Tessa screaming, clutching her arm.\n\n\"Cass!\"\n\nHe dove toward them, his hands scrabbling at the heavy oak. He strained, muscles screaming, and the beam shifted. But the roof above groaned, then collapsed in a torrent of fire and splintered wood. The last thing he saw was his mother's hand, reaching, before she was gone.\n\nThe world continued to dissolve, fire roaring, sobs tearing his throat raw. Through the smoke, Cassian saw his father rise, stance wide, and hurl a logging axe with the fury of a man who saw his world collapse. The weapon spun end over end toward an onrushing hound, its fangs slick with blood of another. It didn't slow. Cassian screamed as his father fell, swallowed by shadow and flame.\n\nAs his legs gave out a hand seized his collar, hauling him from the mud. \"Go now! There's nothing you can do!\" Rygar's voice was a thunderclap. His sword sang, a silver arc of sword-wind erupting, bisecting two hounds.\n\nCassian ran, numb and stumbling, the world behind him a funeral pyre.\n\n* * *\n\nDeep in the forest, veiled in quiet shadow, Cassian collapsed to his knees. His stomach lurched and he doubled over, retching into the moss, his hands trembling. The sickness beat inside his skull, clung to his skin like soot and blood that should have been there.\n\nThrough the trees, past the gnarled veil of wind-oak, the village still burned. Its glow pulsed dimly, flickering like a dying heart.\n\nA branch cracked.\n\nCassian flinched and scrambled back, a broken gasp escaping his lips.\n\n\"Stay quiet, boy,\" came a low, ragged voice.\n\nRygar staggered into view, one arm clutched tight against his side. Blood soaked his leathers, dark and thick. His breath rasped like torn canvas.\n\nCassian froze, heart hammering. \"How—what happened—are they—\" The words tangled and broke in his throat.\n\n\"There was nothing more I could do,\" Rygar said quietly, grimacing as he sank to one knee. \"There were too many… I think…\" He shook his head. \"I think we’re all that’s left.\"\n\nBut the words didn’t land. They passed through Cassian like the breeze through a torn sail. His eyes were fixed on the gash beneath Rygar’s arm, the blood still flowing. Wordless, he pulled his cloak free and pressed it hard against the wound.\n\nRygar hissed, but didn’t stop him.\n\nCassian worked by instinct, hands moving in short, clipped motions, binding the cloth, tightening the wrap. There was no room for memories this moment. No room for screams or fire or reaching hands.\n\nRygar watched him in silence, face drawn, the lines around his mouth deepening.\n\nAfter a while, he spoke again, gentler this time. \"Cassian...\"\n\n\"No.\" The word snapped out sharper than steel. Cassian's jaw was tight, his hands shaking as he tied the last knot in the cloth. \"Don't.\"\n\nRygar didn't press.\n\nInstead, he leaned back against the roots of a tree, breathing through his teeth. For a long moment, the only sound was the wind returning, rustling the canopy above them like a forgotten lullaby.\n\n\"We need to keep moving. Windmoore’s the closest city. If we push hard, we might reach the outer ridges in a few days.\"\n\nCassian didn’t answer, but he nodded a single time. Mechanical. Hollow. All he could see was ash and flame."
+    slug: "zenith-ch-1",
+    series: "Zenith Empire (MysticScribe)",
+    title: "Zenith Empire: Chapter 1 - Another Dawn",
+    wordCount: countWordsSimple(CHAPTER_1_TEXT),
+    sceneText: CHAPTER_1_TEXT,
   },
   {
-    "slug": "zenith-ch-2",
-    "series": "Zenith Empire (MysticScribe)",
-    "title": "Zenith Empire : Chapter 2: The Journey to Windmoore",
-    "wordCount": 1419,
-    "sceneText": "Dawn crawled across the sky, dragging a pale cold morning in its wake.\n\nCassian jerked awake, breath catching. His muscles protested as he sat up, every joint stiff. Memory quickly followed: flames, ash, and screams. \n\nRygar sat nearby, failing to enter a meditative state, the wound in his side pulsing in an ominous black. \"We need to move,\" said Rygar, voice raw from a day spent in ash. It wasn't a suggestion. \n\nCassian nodded. He understood. Movement was more than survival, it was hope.\n\nThey gathered their things in silence. Even the trees seemed to lean away from the direction of the former village.\n\n* * *\n\nRygar moved with grim purpose, one hand clamped over his side. Each step was deliberate, his boots dragging through fresh growth. His face stayed tight and unreadable, but the tremble in his arm told the truth.\n\nCassian followed close behind, eyes scanning the ruined woods, ears tuned to the hush between wind gusts. The forest offered nothing, no birds, no beasts, no threats. Just the sound of their own breath and the brittle crunch of their steps.\n\nTime slipped past without words. Occasionally, Rygar paused, leaning on a charred trunk, his breath sharp and uneven. Cassian offered a hand without speaking. Sometimes Rygar took it. Other times he waved it off with a glare, his pride hanging by a thread.\n\nThey came to a stream no wider than a boot. The water was clear but shallow, barely moving, reflecting the scorched canopy above. Cassian crouched at the edge, cupped his hands, and splashed his face. The chill steadied him, clearing the fog in his head.\n\nHe felt Rygar's gaze before he looked up.\n\n\"Why didn't the detection formation warn us?\" Cassian asked. His voice cracked, low and dry.\n\nRygar hesitated, eyes distant. \"We didn't have the jade to power it.\"\n\nCassian stared at him. \"What?\"\n\nRygar didn't meet his eyes. \"Couldn't afford it.\"\n\nThe words sat heavy in the air. Cassian felt heat bloom in his chest. \"Whose fault was that?\"\n\n\"It doesn't matter,\" Rygar said, voice rough. \"They're gone. You can honor them by surviving.\"\n\nCassian rose slowly. His hands curled into fists. \"That's not enough. Was it your fault? Did you fail us?\"\n\nRygar's head shot up, eyes dark and fists clenched . \"It was Overseer Rane,\" Rygar snapped, jaw tight. \"Always has been. He withheld the jade. Left us defenseless.\"\n\nHe stepped forward, jaw tight. \"What are you going to do? Challenge him? He's two realms higher - his glance alone would be the end of you.\"\n\nCassian's anger faltered. Shame crept in, slow and cold. He looked away, throat tight.\n\n\"I'm sorry,\" he said.\n\nRygar turned, pressing his hand harder to the wound at his side. His voice was quieter now.\n\n\"We can't stop moving, the demons might not have been purged yet.\"\n\n* * *\n\nThe sun retreated, hiding behind the thick veil of night. Camp was a rough patch of earth with a simple fire to heat a recently caught rabbit.\n\nCassian unwrapped Rygar's bandages. The wound was angry: flesh swollen, shot through with black, spiderwebbing veins that pulsed with every heartbeat. The sight froze him.\n\nHe tried to clean it, hands careful but clumsy. Rygar gritted his teeth, letting out sharp breaths. The silence grew heavy and awkward.\n\n\"Did you leave anyone behind?\" Rygar asked. His voice had lost its edge, quieter now, almost gentle.\n\nCassian shook his head, eyes stinging. \"They were all there. When the fire came… all of them.\"\n\nRygar gave a slow nod, eyes closing for a moment. \"Everyone carries a loss that won't let them rest,\" he said, his voice rough with old weight. \"That's why I became a Ranger. Why I joined the Academy.\"\n\nCassian looked up, surprised. Rygar almost never spoke about his past. The mention of the Kingdom's Military Academy hung in the air, a ripple in the silence neither of them had expected.\n\n\"It taught you how to fight?\" Cassian asked, tentative.\n\n\"It taught me discipline,\" Rygar said, drawing the word out as if he could taste the memories it contained. \"Showed me how to push past what I thought I could endure. And when you go further than you thought possible... you find out who you really are.\"\n\nCassian wondered what he would find, if pushed. Fear twisted in his chest. Not just of dying, or failing Rygar, but of surviving, of what kind of person would be left if everything else was burned away.\n\nRygar caught his look. \"Strength isn't just Qi and Mystic Arts. It's surviving when you want to break. It's finding a reason to get up every time the world knocks you down.\"\n\nCassian nodded, not sure if he understood, but wanting to believe.\n\n* * *\n\nSomewhere in the darkness, a branch snapped, a predator, or the forest reminding them that not everything in the forest was as easy to kill as a rabbit.\n\nRygar's hand closed around Cassian's shoulder, fierce for a man so weakened. \"Quiet,\" he hissed.\n\nCassian's heart pounded, blood hot in his ears. He fumbled with a sharp stick he had scavenged on their journey.\n\nThey waited. The night pressed close, silent for a heartbeat, then two. In the hollow between breaths, Cassian caught movement, a glint, red as a coal, blinking from deep between the trunks.\n\nHe wanted to believe it was just an animal, but the images of demonic beasts were burned too deep. Rygar's fingers twitched, trying to summon what little Qi remained in his scorched spirit veins.\n\nThen the eye blinked and vanished. The forest seemed to exhale, a gentle breeze filling the silence. Rygar's voice came low and steady, cutting through the quiet.\n\n\"We need to talk.\"\n\nCassian turned toward him, wary. \"About what?\"\n\n\"You're fifteen, maybe sixteen,\" Rygar said, not unkindly. \"And you haven't started cultivating.\"\n\nCassian looked away, heat rising to his face. \"No. I haven't.\"\n\nRygar gave a slow nod, expecting the answer. \"It's not your fault. I know how isolated your village was. How hard you all worked, just to meet the next quota.\"\n\nHe shifted, his hand tightening on the bandage at his side. \"But if you're going to make it to Windmoore, and if you want to stand a chance once you get there, you'll need more than desire. Being a Base Mortal isn't enough.\"\n\nCassian swallowed. \"The elders mentioned Qi once or twice. Said the first step was sensing it, but we never had time to sit and meditate. There was always another tree to fall, another cart to load.\"\n\nRygar's expression softened. \"You'll have time now. You need to make time.\"\n\nHe closed his eyes for a moment, letting his breath settle. \"When I entered Qi Awakening, it was like something inside me finally opened. I could feel the world breathing with me. Every inhale pulled more than air, it pulled the energy of reality itself: Qi.\"\n\nCassian leaned forward, captivated. \"I heard a few in the village managed it, but they never spoke of it openly. Most didn't want to be seen neglecting their duties.\"\n\n\"That's not uncommon,\" Rygar said. \"But once you can feel Qi, truly feel it, your journey begins. Then you start refining the body. You cleanse it, temper it, train it to hold power. That's how you prepare to become a Mystic.\"\n\n\"And after that?\" Cassian asked, his voice quieter now. \"No one back home ever made it that far.\"\n\nRygar let out a tired breath, somewhere between a chuckle and a sigh. \"One step at a time, lad. Finish Body Cleansing and Body Refinement, then we'll talk.\"\n\nHe leaned back, eyes flickering toward the stars above the trees. \"Rest. If we make good time tomorrow, Windmoore's within reach.\"\n\nCassian wrapped his blanket tighter around his shoulders and lay down beside the fading fire. For the first time in days, the ache in his chest loosened. He imagined Qi in the air around him, waiting. The thought was strange, wondrous. For the first time since the flames, something like hope found its way in.\n\nSleep took him gently.\n\nRygar stayed awake.\n\nHe pressed his palm to the wound at his side, where blood, tinged black, had slowly begun to seep from the wrap. The fire had dwindled to faint embers, and the forest had gone still again.\n\nJust before he closed his eyes, he caught a flicker in the trees. A glint of red, too intense to be anything natural.\nRygar said nothing.\n\nHe simply watched, and waited."
+    slug: "zenith-ch-2",
+    series: "Zenith Empire (MysticScribe)",
+    title: "Zenith Empire: Chapter 2 - The Road to Windmoore",
+    wordCount: countWordsSimple(CHAPTER_2_TEXT),
+    sceneText: CHAPTER_2_TEXT,
   },
   {
-    "slug": "zenith-ch-3",
-    "series": "Zenith Empire (MysticScribe)",
-    "title": "Zenith Empire : Chapter 3: Arriving at Windmoore",
-    "wordCount": 1696,
-    "sceneText": "* * *\n\nA flicker in the trees—a glint of red, sharp and hungry as a knife point—rooted Rygar in place at the dying campfire. He squinted into the darkness. The blackness seemed to breathe around him, swallowing the weak glow of embers, swallowing his pain, swallowing even the hope that daybreak might bring sanctuary.\n\nHe gripped his wound with one hand, feeling the sick heat seeping from between his fingers. Blood, thick and tinged with shadow. Not enough time. Not enough strength left.\n\nCassian stirred at his side as a gust carried the sharp scent of pine and wet earth. The boy’s blanket slipped from his shoulders, exposing the faded green of his traveling tunic, now dirt-stained and torn. Cassian blinked awake, still caught between nightmare and reality. His eyes found Rygar in the gloom—and paused.\n\n“What is it?” Cassian whispered, voice raw with lingering fear.\n\nRygar didn’t look away from the trees. “Stay still. If anything attacks, you run. No arguments.” The authority in his tone brooked no contradiction, but the boy’s jaw tightened regardless.\n\nCassian’s pulse thundered in his ears, the memory of burning walls and falling ash fresh behind his eyes. Run again? Leave another behind? But Rygar stood unflinching, back straight, a monument carved from fatigue and old duty.\n\nThen the red light moved. Twin eyes, low to the ground, flickering behind brambles—followed by a shape, all sinew and warped fur. Another. And another. Four sets of predatory eyes, circling them in the predawn hush.\n\nA low, guttural growl rippled through the air. Demonic-hounds. Rygar’s lips curled back, baring his teeth in answer.\n\n“They smell the blood. Stay behind me,” he said, shifting his stance. Pain stiffened his movements, but he drew his sword in a single smooth arc—a motion Cassian had seen countless times, but never with such grim finality.\n\nCassian’s legs twitched, ready to bolt or fight. Not child. Not helpless. Not again. The promise burned beneath his ribs, small and stubborn.\n\n“See how they move, Cassian,” Rygar murmured, never taking his gaze from the hounds. “They flank—never drop their stares. Wait for the lead to lunge. If you find an opening, take it. Don’t look back. You promise me that, boy.”\n\nThe words snagged in Cassian’s chest. He wanted to argue, to prove he could stand and fight beside Rygar, but the lesson in Rygar’s eyes rooted him in place. Not all courage is standing still.\n\n“I promise,” he forced out, though shame burned his cheeks.\n\nRygar nodded, as if that were enough. He pressed something cool and heavy into Cassian’s palm—the battered Ranger badge, edges worn smooth by years of service. “Take it. Deliver it to the Church at Windmoore.” His hand lingered for a moment on Cassian’s wrist, rough fingers trembling. “Survive. It’s my last order.”\n\nAll protests died under Rygar’s stare. Cassian nodded, swallowing hard against the grief and old, ugly anger that threatened to break loose.\n\n* * *\n\nSteel flashed. Rygar surged forward, meeting the hounds in the muck and needles beyond the fire’s last glow. Cassian saw only a blur—Rygar’s sword arm a streak of silver, the air shuddering as fur and fang collided with will and iron. The beasts snarled, circling, teeth bared against flashing steel. Rygar grunted, pain guttural in his throat, but held them.\n\nCassian hesitated a heartbeat longer, guilt roiling in his belly. I can’t just run—I can’t. The badge pressed cold against his palm, grounding him. Rygar’s order pressed colder in his mind.\n\nGo.\n\nHe turned and bolted into the underbrush, branches scraping his skin. Heart in his mouth, vision tunneling, feet thudding clumsily over roots and stones. But the forest wasn’t silent. Behind him, the hounds howled—a sound stretched thin with hunger and rage. The rhythm of Rygar’s battle faded quickly, swallowed by shadows and distance.\n\nCassian crashed through the woods, desperate to find Windmoore before the darkness caught up. The wound from the past refused to heal: the burning village, mother’s arms severed from him by flame and falling roof. The guilt—a beast with sightless eyes—never far behind.\n\nA snarl too close—he whirled, glimpsing a demonic-hound bounding through the brush with unnatural speed. He stumbled, catching himself on a low-hanging branch. His lungs burned; his legs barely remembered how to move.\n\nInstinct screamed, but inside the panic something else stirred—a tremble, not of fear, but of memory. Rygar’s voice in training: “Draw breath until the world fills you. Then listen. The wind always whispers an answer.”\n\nSo Cassian tried. He sucked in air, sharp as knives. The world contracted, then expanded. He felt everything at once—the cold, the ache, the raw terror, but also something else, something bright. Energy, thrumming beneath his skin.\n\nThe hound lunged, slavering jaws snapping inches from his calf. Cassian slammed his eyes shut and let desperation become action. The badge clenched in his fist flared cold—was it only his imagination, or did it pulse with something more?\n\nHe leapt. This time, the wind seemed to catch him—Qi swirling in his chest, legs buoyed by impossible grace. He landed awkwardly on the other side of a narrow crevice, rolling in leaves and filth, but alive. The hound’s claws raked the earth where he’d stood an instant before.\n\nCassian scrambled up and plunged through the branches, leaving the snarling beast behind. The taste of power lingered, tangy and wild.\n\nHe kept moving, the edge of exhaustion only a half-step behind.\n\nA fleeting glance at his reflection in a pool—moon-pale, rimmed with exhaustion. In his hair, a single filament glinted silver: a mark, perhaps, or a warning. He blinked, and the image was gone.\n\n* * *\n\nAs the world shifted from black to damp grey, the trees thinned and the ground sloped down toward a ribbon of road. Cassian clattered out of the brush, gasping, legs trembling. In the orange haze of sunrise, Windmoore’s walls rose before him—massive, stubborn things etched with old ward-glyphs and streaks of charcoal where some previous fire had licked too close.\n\nFor a moment he only stared, each breath a battle. The badge was in his palm still—Rygar’s last order, Rygar’s last hope, feeding him one more step.\n\nHis boots scuffed along the empty trade road, city walls looming higher with every stumble. The gates were half-shrouded in mist, guarding silence and secrets. Sentinels in blue-tasseled armor watched from their posts—were they real, or only more ghosts?\n\nCassian lifted the badge, arm quivering with effort. “Help,” he managed, voice breaking. “Ranger badge…hounds…the Church…”\n\nOne Sentinel—taller, beard bristling—exchanged a glance with his companion. A moment’s suspicion, then recognition. “Open the wicket. Quickly,” the first one barked, urgency fracturing the morning calm.\n\nCassian tried to take another step, but the world laughed, spinning away beneath him. He dropped hard to his knees, stone cold against his skin. Through his spinning vision, he saw the badge—sharp and solid, last tether to the living. Then darkness shuddered in, slow and complete.\n\nJust before Cassian passed out, he thought—not for the first time—of Rygar’s words: Survive. That’s my last order.\n\n* * *\n\nWakefulness came piece by piece, measured out in light and quiet sounds. The air tasted of herbs—sharp, just shy of bitter. Linen sheets scratched against his forearms, far cleaner than anything he’d touched in weeks.\n\nCassian’s eyes fluttered open. Daylight crept through a small, high window, painting the walls with bands of sun. Across from him, an elderly man in city priest’s vestments adjusted a bowl of steaming broth.\n\n“He’s awake,” the priest said softly, voice warm as old wool. “Easy now. You’re in Windmoore’s sanctum. Rangers found you by the gates just before dawn.”\n\nThe words swam in Cassian’s mind. Safe. For now.\n\nHe glanced at the bedside table—Rygar’s badge, cleaned and polished, glinted faintly. Its presence steadied him. Cassian reached out with trembling fingers and closed them around the metal, pressing it to his chest as if it might stitch together something broken inside.\n\n“Where—Rygar?” he managed, throat dry as paper.\n\nThe priest’s eyes softened, sadness weighing down his neat features. “He did not come to our gates, boy. The badge and your message have been sent on. You did what had to be done.”\n\nCassian swallowed, sudden grief threatening to drown him. He blinked quickly, refusing tears. Instead, he flexed his fingers around the badge and made a vow.\n\n“No more running. I’ll become strong enough. I swear it—no one else will die for me.”\n\nThe words felt thin at first—frail as spider thread—but they caught and held.\n\nThe priest watched quietly, then nodded. “Rest. Eat what you can. There will be questions soon, but for now—only healing.”\n\nHe left Cassian to the hush. Beyond the window, the bells of Windmoore sounded: iron and wind, chiming the hour into the waking city. Shadows crept short and then stretched again as the sun journeyed across the sky.\n\nCassian ate slowly, every movement deliberate—broth, bread, a cup of water, each a small return to life. With every swallow, he felt the echo of Rygar’s lessons—endure, persevere, adapt. Each pain, each ache was proof that he’d survived. And surviving, he told himself, was the first step.\n\nThat afternoon, a young woman—a Ranger, by the green sash at her waist—slipped into the infirmary. She studied Cassian with wary eyes, then held out a sealed letter. “From the High Deacon. You’re to appear when you’re able. They want your story.”\n\nCassian accepted the letter. His hands still trembled, but his heart felt steadier. The path was uncertain, the city vast and strange, but he would not falter. Rygar’s last order was not a burden, but a torch pressed into his keeping.\n\nThe wind at the window caught in the edge of the badge, setting it agleam for an instant, like a flake of dawn’s first light. Cassian smiled, almost against his will.\n\nFor the first time since the flames, hope did not feel like betrayal.\n\nSomewhere beyond the walls, rumors whispered through the city—of Rangers lost, of demons at the border, of darkness stirring in the wild hills. But here, within stone and sun, Cassian gathered his strength.\n\nHis journey had only just begun.\n\n* * *\n\nWord count: 2,334 words"
-  }
+    slug: "zenith-ch-3",
+    series: "Zenith Empire (MysticScribe)",
+    title: "Zenith Empire: Chapter 3 - The Gates of Windmoore",
+    wordCount: countWordsSimple(CHAPTER_3_TEXT),
+    sceneText: CHAPTER_3_TEXT,
+  },
 ];

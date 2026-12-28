@@ -263,12 +263,33 @@ export interface ChapterImageTake {
   createdAt: string;
 }
 
+export type ImageFocus = "environment" | "character" | "moment";
+
+export interface CharacterTimelineState {
+  id: string;
+  characterId: string;
+  chapterId: string;
+  chapterPosition: number;
+  scenePosition: number;
+  stateLabel: string;
+  appearanceDelta: string;
+  referenceImageFilename: string | null;
+  createdAt: string;
+}
+
+export interface SceneCharacterState {
+  name: string;
+  stateLabel: string;
+  appearanceDelta: string;
+}
+
 export interface BookCharacter {
   id: string;
   bookId: string;
   name: string;
   aliases: string[];
   visualProfile: string;
+  states: CharacterTimelineState[];
   createdAt: string;
   updatedAt: string;
 }
@@ -285,9 +306,11 @@ export interface ChapterScene {
   audioMode: AudioMode;
   audioRationale: string;
   needsImage: boolean;
+  imageFocus: ImageFocus;
   imageRationale: string;
   visualCue: string;
   characterNames: string[];
+  characterStates: SceneCharacterState[];
   musicalBrief: MusicalBrief | null;
   audioStatus: AssetStatus;
   imageStatus: AssetStatus;

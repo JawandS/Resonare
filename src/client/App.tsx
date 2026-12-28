@@ -217,6 +217,15 @@ function IconInfo() {
   );
 }
 
+function IconLock() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <rect x="4.5" y="9" width="11" height="8" stroke="currentColor" strokeWidth="1.6" />
+      <path d="M7 9V6.5a3 3 0 0 1 6 0V9" stroke="currentColor" strokeWidth="1.6" />
+    </svg>
+  );
+}
+
 async function copyTextToClipboard(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard?.writeText) {
@@ -460,73 +469,6 @@ function getInitialTheme(): ThemeMode {
   return "dark";
 }
 
-function AuthGate({ onAuthenticated }: { onAuthenticated: () => void }) {
-  const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!password.trim() || submitting) return;
-    setSubmitting(true);
-    setError(null);
-    try {
-      await api.login(password);
-      onAuthenticated();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Sign in failed.");
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <main className="auth-shell">
-      <form className="auth-card" onSubmit={handleSubmit} aria-labelledby="auth-heading">
-        <h1 id="auth-heading" className="brand">
-          Resonare<span className="brand-mark">.</span>
-        </h1>
-        <div className="field">
-          <label htmlFor="app-password">Passphrase</label>
-          <div className="password-row">
-            <input
-              id="app-password"
-              name="password"
-              type={showPassword ? "text" : "password"}
-              className="input"
-              autoComplete="current-password"
-              required
-              value={password}
-              onChange={(e) => {
-                setPassword(e.target.value);
-                if (error) setError(null);
-              }}
-            />
-            <button
-              type="button"
-              className="icon-btn"
-              aria-pressed={showPassword}
-              aria-label={showPassword ? "Hide passphrase" : "Show passphrase"}
-              onClick={() => setShowPassword((prev) => !prev)}
-            >
-              <IconEye shown={showPassword} />
-            </button>
-          </div>
-        </div>
-        {error && (
-          <p className="error-text" role="alert">
-            {error}
-          </p>
-        )}
-        <button type="submit" className="btn btn-primary" disabled={submitting}>
-          {submitting ? "Signing in..." : "Enter"}
-        </button>
-      </form>
-    </main>
-  );
-}
-
 function SharedTakeView({ sceneId, takeId }: { sceneId: string; takeId: string }) {
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [share, setShare] = useState<PublicSharedTake | null>(null);
@@ -739,10 +681,15 @@ function BookApp() {
 
   const [referenceChapters, setReferenceChapters] = useState<ReferenceStorySummary[]>([]);
   const [importingSlug, setImportingSlug] = useState<string | null>(null);
+  const [loginPassword, setLoginPassword] = useState("");
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [loggingIn, setLoggingIn] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const drawerDialogRef = useRef<HTMLDialogElement | null>(null);
+  const authDialogRef = useRef<HTMLDialogElement | null>(null);
   const costDialogRef = useRef<HTMLDialogElement | null>(null);
   const keyDialogRef = useRef<HTMLDialogElement | null>(null);
   const newBookDialogRef = useRef<HTMLDialogElement | null>(null);
@@ -804,15 +751,15 @@ function BookApp() {
         const status = await api.authStatus();
         if (cancelled) return;
         setAuth(status);
+        const [bookList, flagRes] = await Promise.all([
+          refreshBooks(),
+          api.getFlags().catch(() => null),
+        ]);
         if (status.authenticated) {
-          const [bookList, , flagRes] = await Promise.all([
-            refreshBooks(),
-            refreshCosts(),
-            api.getFlags().catch(() => null),
-          ]);
-          if (!cancelled && flagRes?.flags) setFlags(flagRes.flags);
-          if (!cancelled) await openInitialChapter(bookList);
+          void refreshCosts();
         }
+        if (!cancelled && flagRes?.flags) setFlags(flagRes.flags);
+        if (!cancelled) await openInitialChapter(bookList);
       } catch (err) {
         if (!cancelled) {
           setErrorMessage(err instanceof Error ? err.message : "Failed to load application.");
@@ -1087,62 +1034,71 @@ function BookApp() {
   const handleLogout = async () => {
     await api.logout();
     setAuth({ authRequired: true, authenticated: false });
+    setCosts(null);
+  };
+
+  const handleUnlockSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!loginPassword.trim() || loggingIn) return;
+    setLoggingIn(true);
+    setLoginError(null);
+    try {
+      await api.login(loginPassword);
+      setLoginPassword("");
+      setAuth({ authRequired: true, authenticated: true });
+      authDialogRef.current?.close();
+      void refreshCosts();
+      void refreshBooks();
+    } catch (err) {
+      setLoginError(err instanceof Error ? err.message : "Sign in failed.");
+    } finally {
+      setLoggingIn(false);
+    }
   };
 
   if (!auth) {
     return <main className="auth-shell" aria-busy="true" />;
   }
 
-  if (auth.authRequired && !auth.authenticated) {
-    return (
-      <AuthGate
-        onAuthenticated={async () => {
-          setAuth({ authRequired: true, authenticated: true });
-          const [bookList, , flagRes] = await Promise.all([
-            refreshBooks(),
-            refreshCosts(),
-            api.getFlags().catch(() => null),
-          ]);
-          if (flagRes?.flags) setFlags(flagRes.flags);
-          await openInitialChapter(bookList);
-        }}
-      />
-    );
-  }
+  const canEdit = !auth.authRequired || auth.authenticated;
 
   const booksNavList = (
     <>
       <div className="library-head">
         <span className="library-title">Books ({books.length})</span>
-        <div className="takes-actions">
-          {flags.referenceStory && (
+        {canEdit && (
+          <div className="takes-actions">
+            {flags.referenceStory && (
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Import Zenith Empire chapter"
+                title="Reference chapters (Zenith Empire)"
+                onClick={() => void openSamplesModal()}
+              >
+                <IconBook />
+              </button>
+            )}
             <button
               type="button"
               className="icon-btn"
-              aria-label="Import Zenith Empire chapter"
-              title="Reference chapters (Zenith Empire)"
-              onClick={() => void openSamplesModal()}
+              aria-label="New book"
+              title="New book"
+              onClick={() => {
+                drawerDialogRef.current?.close();
+                newBookDialogRef.current?.showModal();
+              }}
             >
-              <IconBook />
+              <IconPlus />
             </button>
-          )}
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="New book"
-            title="New book"
-            onClick={() => {
-              drawerDialogRef.current?.close();
-              newBookDialogRef.current?.showModal();
-            }}
-          >
-            <IconPlus />
-          </button>
-        </div>
+          </div>
+        )}
       </div>
 
       {books.length === 0 ? (
-        <p className="empty-state">Add a book or load a reference chapter to begin.</p>
+        <p className="empty-state">
+          {canEdit ? "Add a book or load a reference chapter to begin." : "No books published yet."}
+        </p>
       ) : (
         <div className="books-tree">
           {books.map((book) => (
@@ -1152,29 +1108,31 @@ function BookApp() {
                   <span className="book-group-title">{book.title}</span>
                   <span className="book-group-meta tabular">
                     {book.readingWpm} WPM
-                    {book.totalCostUsd > 0 ? ` · ${formatUsd(book.totalCostUsd)}` : ""}
+                    {canEdit && book.totalCostUsd > 0 ? ` · ${formatUsd(book.totalCostUsd)}` : ""}
                   </span>
                 </div>
-                <div className="book-group-actions">
-                  <button
-                    type="button"
-                    className="icon-btn icon-btn-sm"
-                    aria-label={`Add chapter or scene to ${book.title}`}
-                    title="Add chapter or scene"
-                    onClick={() => openAddChapterModal(book.id)}
-                  >
-                    <IconPlus />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn icon-btn-sm icon-btn-danger"
-                    aria-label={`Delete book ${book.title}`}
-                    title="Delete book"
-                    onClick={() => void handleDeleteBook(book)}
-                  >
-                    <IconTrash />
-                  </button>
-                </div>
+                {canEdit && (
+                  <div className="book-group-actions">
+                    <button
+                      type="button"
+                      className="icon-btn icon-btn-sm"
+                      aria-label={`Add chapter or scene to ${book.title}`}
+                      title="Add chapter or scene"
+                      onClick={() => openAddChapterModal(book.id)}
+                    >
+                      <IconPlus />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn icon-btn-sm icon-btn-danger"
+                      aria-label={`Delete book ${book.title}`}
+                      title="Delete book"
+                      onClick={() => void handleDeleteBook(book)}
+                    >
+                      <IconTrash />
+                    </button>
+                  </div>
+                )}
               </div>
 
               {book.chapters.length === 0 ? (
@@ -1244,15 +1202,17 @@ function BookApp() {
         </div>
 
         <div className="masthead-actions">
-          <button
-            type="button"
-            className="spend-btn tabular"
-            aria-label={`View cost ledger, real total spend ${totalSpendLabel}`}
-            onClick={() => void openCostLedger()}
-          >
-            <span className="spend-label">Real Spend</span>
-            <span className="spend-amount">{totalSpendLabel}</span>
-          </button>
+          {canEdit && (
+            <button
+              type="button"
+              className="spend-btn tabular"
+              aria-label={`View cost ledger, real total spend ${totalSpendLabel}`}
+              onClick={() => void openCostLedger()}
+            >
+              <span className="spend-label">Real Spend</span>
+              <span className="spend-amount">{totalSpendLabel}</span>
+            </button>
+          )}
           <button
             type="button"
             className="icon-btn"
@@ -1262,24 +1222,42 @@ function BookApp() {
           >
             {theme === "dark" ? <IconSun /> : <IconMoon />}
           </button>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Configure Gemini API key"
-            title="Gemini API key"
-            onClick={() => void openApiKeyModal()}
-          >
-            <IconKey />
-          </button>
-          {auth.authRequired && (
+          {canEdit ? (
+            <>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Configure Gemini API key"
+                title="Gemini API key"
+                onClick={() => void openApiKeyModal()}
+              >
+                <IconKey />
+              </button>
+              {auth.authRequired && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Sign out"
+                  title="Sign out"
+                  onClick={() => void handleLogout()}
+                >
+                  <IconLogout />
+                </button>
+              )}
+            </>
+          ) : (
             <button
               type="button"
               className="icon-btn"
-              aria-label="Sign out"
-              title="Sign out"
-              onClick={() => void handleLogout()}
+              aria-label="Sign in to generate new chapters"
+              title="Sign in to author & generate"
+              onClick={() => {
+                setLoginError(null);
+                setLoginPassword("");
+                authDialogRef.current?.showModal();
+              }}
             >
-              <IconLogout />
+              <IconLock />
             </button>
           )}
         </div>
@@ -1313,6 +1291,7 @@ function BookApp() {
           {activeChapter ? (
             <ChapterReader
               chapter={activeChapter}
+              canEdit={canEdit}
               onSaveWpm={handleSaveWpm}
               onOpenAddScene={() => {
                 setAppendSceneTitle("");
@@ -1335,25 +1314,41 @@ function BookApp() {
             <div className="welcome-empty">
               <h2>Your Books</h2>
               <p>
-                Add a book and paste a chapter or scene. Resonare automatically splits scenes,
-                assigns score, ambience, or silence, paints closing visuals when appropriate, and
-                blends audio as you read.
+                {canEdit
+                  ? "Add a book and paste a chapter or scene. Resonare automatically splits scenes, assigns subtle score or ambience, paints selective closing visuals, and blends audio as you read."
+                  : "Sign in to create books and generate chapters."}
               </p>
               <div className="action-row">
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => newBookDialogRef.current?.showModal()}
-                >
-                  New Book
-                </button>
-                {flags.referenceStory && (
+                {canEdit ? (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => newBookDialogRef.current?.showModal()}
+                    >
+                      New Book
+                    </button>
+                    {flags.referenceStory && (
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={() => void openSamplesModal()}
+                      >
+                        Load Zenith Empire
+                      </button>
+                    )}
+                  </>
+                ) : (
                   <button
                     type="button"
-                    className="btn"
-                    onClick={() => void openSamplesModal()}
+                    className="btn btn-primary"
+                    onClick={() => {
+                      setLoginError(null);
+                      setLoginPassword("");
+                      authDialogRef.current?.showModal();
+                    }}
                   >
-                    Load Zenith Empire
+                    Sign In
                   </button>
                 )}
               </div>
@@ -1361,6 +1356,64 @@ function BookApp() {
           )}
         </main>
       </div>
+
+      {/* Author Unlock Passphrase dialog (reading stays public) */}
+      <dialog
+        ref={authDialogRef}
+        aria-labelledby="unlock-dialog-title"
+        {...({ closedby: "any" } as Record<string, string>)}
+      >
+        <form className="dialog-body" onSubmit={handleUnlockSubmit}>
+          <div className="section-header">
+            <h1 id="unlock-dialog-title">Sign In to Author</h1>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Close"
+              onClick={() => authDialogRef.current?.close()}
+            >
+              <IconClose />
+            </button>
+          </div>
+          <div className="field">
+            <label htmlFor="unlock-passphrase">Passphrase</label>
+            <div className="password-row">
+              <input
+                id="unlock-passphrase"
+                name="password"
+                type={showLoginPassword ? "text" : "password"}
+                className="input"
+                autoComplete="current-password"
+                required
+                value={loginPassword}
+                onChange={(e) => {
+                  setLoginPassword(e.target.value);
+                  if (loginError) setLoginError(null);
+                }}
+              />
+              <button
+                type="button"
+                className="icon-btn"
+                aria-pressed={showLoginPassword}
+                aria-label={showLoginPassword ? "Hide passphrase" : "Show passphrase"}
+                onClick={() => setShowLoginPassword((prev) => !prev)}
+              >
+                <IconEye shown={showLoginPassword} />
+              </button>
+            </div>
+          </div>
+          {loginError && (
+            <p className="error-text" role="alert">
+              {loginError}
+            </p>
+          )}
+          <div className="dialog-actions">
+            <button type="submit" className="btn btn-primary" disabled={loggingIn}>
+              {loggingIn ? "Signing in..." : "Unlock"}
+            </button>
+          </div>
+        </form>
+      </dialog>
 
       {/* Mobile Books drawer (top-left hamburger stays anchored to open & close in place) */}
       <dialog

@@ -1,5 +1,5 @@
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
-import { unlink, writeFile } from "node:fs/promises";
+import { readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { Hono, type Context } from "hono";
@@ -453,8 +453,57 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       const imageId = books.allocateImageTakeId();
       let imagePath = "";
       try {
-        const prompt = buildChapterSceneImagePrompt(chapter, scene, chapter.characters);
-        const result = await provider.generateImage({ prompt });
+        const freshChapter = books.getChapter(chapterId) ?? chapter;
+        const referenceImages: Array<{ data: Buffer; mimeType: string; label?: string }> = [];
+        const referenceCharacterNames: string[] = [];
+
+        const matchedCharacters =
+          scene.imageFocus === "environment"
+            ? []
+            : freshChapter.characters.filter((ch) => {
+                const names = [ch.name, ...ch.aliases].map((n) => n.toLowerCase()).filter(Boolean);
+                const explicit = new Set(scene.characterNames.map((n) => n.toLowerCase()));
+                if (explicit.size > 0) {
+                  return names.some((n) => explicit.has(n));
+                }
+                const searchText = `${scene.title}\n${scene.visualCue}\n${scene.excerpt}`.toLowerCase();
+                return names.some((n) => searchText.includes(n));
+              });
+
+        const seenRefFiles = new Set<string>();
+        for (const ch of matchedCharacters) {
+          if (referenceImages.length >= 2) break;
+          const priorWithImg = [...ch.states]
+            .filter(
+              (st) =>
+                st.referenceImageFilename &&
+                (st.chapterPosition < freshChapter.position ||
+                  (st.chapterPosition === freshChapter.position && st.scenePosition < scene.position)),
+            )
+            .at(-1);
+          if (!priorWithImg?.referenceImageFilename || seenRefFiles.has(priorWithImg.referenceImageFilename)) {
+            continue;
+          }
+          const refPath = path.join(config.imageDir, path.basename(priorWithImg.referenceImageFilename));
+          if (!existsSync(refPath)) continue;
+          try {
+            const data = await readFile(refPath);
+            const mimeType = refPath.endsWith(".jpg") || refPath.endsWith(".jpeg") ? "image/jpeg" : "image/png";
+            referenceImages.push({ data, mimeType, label: ch.name });
+            referenceCharacterNames.push(ch.name);
+            seenRefFiles.add(priorWithImg.referenceImageFilename);
+          } catch {
+            // Skip unreadable reference file
+          }
+        }
+
+        const prompt = buildChapterSceneImagePrompt(freshChapter, scene, freshChapter.characters, {
+          referenceCharacterNames,
+        });
+        const result = await provider.generateImage({
+          prompt,
+          ...(referenceImages.length > 0 ? { referenceImages } : {}),
+        });
         const ext =
           result.mimeType.includes("jpeg") || result.mimeType.includes("jpg") ? "jpg" : "png";
         const filename = `${chapterId}-${imageId}.${ext}`;
@@ -484,6 +533,24 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
           estimatedCostUsd: maxEstimate.imageMaxUsd,
           costUsd: result.costUsd,
         });
+
+        // Anchor this generated image on the timeline state of any featured characters for future scenes
+        for (const ch of matchedCharacters) {
+          const st = scene.characterStates.find(
+            (s) =>
+              s.name.toLowerCase() === ch.name.toLowerCase() ||
+              ch.aliases.some((a) => a.toLowerCase() === s.name.toLowerCase()),
+          );
+          books.upsertCharacterTimelineState({
+            characterId: ch.id,
+            chapterId,
+            chapterPosition: freshChapter.position,
+            scenePosition: scene.position,
+            stateLabel: st?.stateLabel || scene.title,
+            appearanceDelta: st?.appearanceDelta || "",
+            referenceImageFilename: filename,
+          });
+        }
         return true;
       } catch (err) {
         if (imagePath) await unlinkSafe(imagePath);
@@ -565,9 +632,32 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
           ]);
           chapter = books.getChapter(chapterId);
           if (!chapter) return;
+
+          // Record chronological character states extracted across every scene in this chapter
+          for (const sc of chapter.scenes) {
+            for (const st of sc.characterStates) {
+              const matched = chapter.characters.find(
+                (ch) =>
+                  ch.name.toLowerCase() === st.name.toLowerCase() ||
+                  ch.aliases.some((a) => a.toLowerCase() === st.name.toLowerCase()),
+              );
+              if (matched) {
+                books.upsertCharacterTimelineState({
+                  characterId: matched.id,
+                  chapterId,
+                  chapterPosition: chapter.position,
+                  scenePosition: sc.position,
+                  stateLabel: st.stateLabel || sc.title,
+                  appearanceDelta: st.appearanceDelta,
+                });
+              }
+            }
+          }
+          chapter = books.getChapter(chapterId);
+          if (!chapter) return;
         }
 
-        // Stage 2: Automatically produce audio (score/ambience) & end-of-scene images (needsImage)
+        // Stage 2: Automatically produce audio (parallel pairs) & end-of-scene images (sequential so portrait references chain cleanly!)
         const totalScenes = chapter.scenes.length;
         books.setChapterProgress(
           chapterId,
@@ -575,32 +665,46 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
           `Producing 0 of ${totalScenes} scenes...`,
         );
 
-        let completed = 0;
+        let completedAudio = 0;
         let failures = 0;
 
-        // Run up to 2 scenes concurrently; within each scene, audio & artwork run in parallel
-        for (let i = 0; i < chapter.scenes.length; i += 2) {
-          const batch = chapter.scenes.slice(i, i + 2);
-          const results = await Promise.all(
-            batch.map(async (sc) => {
-              const r = await produceChapterSceneAssets(chapterId, sc.id, {
-                audio: true,
-                image: true,
-                force: opts.force,
-              });
-              completed += 1;
-              books.setChapterProgress(
-                chapterId,
-                "producing",
-                `Producing ${completed} of ${totalScenes} scenes...`,
-              );
-              return r;
-            }),
-          );
-          for (const r of results) {
-            if (!r.audioOk || !r.imageOk) failures += 1;
+        const audioPipeline = (async () => {
+          for (let i = 0; i < chapter!.scenes.length; i += 2) {
+            const batch = chapter!.scenes.slice(i, i + 2);
+            const results = await Promise.all(
+              batch.map(async (sc) => {
+                const r = await produceChapterSceneAssets(chapterId, sc.id, {
+                  audio: true,
+                  image: false,
+                  force: opts.force,
+                });
+                completedAudio += 1;
+                books.setChapterProgress(
+                  chapterId,
+                  "producing",
+                  `Producing ${completedAudio} of ${totalScenes} scenes...`,
+                );
+                return r;
+              }),
+            );
+            for (const r of results) {
+              if (!r.audioOk) failures += 1;
+            }
           }
-        }
+        })();
+
+        const imagePipeline = (async () => {
+          for (const sc of chapter!.scenes) {
+            const r = await produceChapterSceneAssets(chapterId, sc.id, {
+              audio: false,
+              image: true,
+              force: opts.force,
+            });
+            if (!r.imageOk) failures += 1;
+          }
+        })();
+
+        await Promise.all([audioPipeline, imagePipeline]);
 
         const finalChapter = books.getChapter(chapterId);
         if (!finalChapter) return;

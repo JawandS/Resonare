@@ -8,8 +8,10 @@ import {
   type Chapter,
   type ChapterKind,
   type ChapterScene,
+  type ImageFocus,
   type MusicalBrief,
   type Scene,
+  type SceneCharacterState,
   type SceneSegment,
   type TokenUsage,
   type VocalMode,
@@ -76,9 +78,11 @@ export interface SceneChunkDraft {
   audioMode: AudioMode;
   audioRationale: string;
   needsImage: boolean;
+  imageFocus: ImageFocus;
   imageRationale: string;
   visualCue: string;
   characterNames: string[];
+  characterStates: SceneCharacterState[];
   musicalBrief: MusicalBrief;
 }
 
@@ -104,8 +108,15 @@ export interface GeneratedMusicResult {
   costUsd: number;
 }
 
+export interface ImageReferenceInput {
+  data: Buffer;
+  mimeType: string;
+  label?: string;
+}
+
 export interface GenerateImageParams {
   prompt: string;
+  referenceImages?: ImageReferenceInput[];
 }
 
 export interface GeneratedImageResult {
@@ -277,23 +288,50 @@ const SCENE_CHUNKS_SCHEMA = {
           needsImage: {
             type: "boolean",
             description:
-              "True for scenes with a distinct setting, character reveal, emotional turning point, or visual set-piece (typically most scenes in a chapter: 3 to 5 images in a 5-scene chapter). False only for brief, purely transitional passages.",
+              "True ONLY for 2 to 3 standout scenes in a 5-scene chapter (never every scene: this is a literary novel, not a picture book). Pick scenes where a single visual truly deepens atmosphere or marks a major story pivot.",
+          },
+          imageFocus: {
+            type: "string",
+            enum: ["environment", "character", "moment"],
+            description:
+              "'environment' for atmospheric landscapes, architecture, weather, symbolic objects, or wide distant vistas without close-ups of people (use this for at least half of illustrated scenes!); 'character' when a key character moment warrants seeing their face/body; 'moment' for a dramatic wide action/story tableau.",
           },
           imageRationale: {
             type: "string",
             description:
-              "One short sentence explaining why this scene should or should not display an end-of-scene illustration.",
+              "One short sentence explaining why this scene should or should not display an end-of-scene illustration and why its framing focus fits.",
           },
           visualCue: {
             type: "string",
             description:
-              "One vivid widescreen visual description of this scene's setting, lighting, composition, and mood for editorial artwork (no text/letters).",
+              "One vivid widescreen visual description of this scene's setting, lighting, composition, and mood for editorial artwork (no text/letters). When imageFocus='environment', describe landscape/architecture/objects with people absent or tiny distant silhouettes.",
           },
           characterNames: {
             type: "array",
             items: { type: "string" },
             description:
-              "Canonical names of characters visually present in this scene's closing illustration (must match names in newCharacters or existingCharacters).",
+              "Canonical names of characters visually prominent in this scene's closing illustration (empty array when imageFocus='environment').",
+          },
+          characterStates: {
+            type: "array",
+            description:
+              "Chronological appearance state of any recurring characters in this scene (how their clothing, grime, soot, wounds, bandages, weapons, or demeanor look AT THIS SPECIFIC POINT in the story).",
+            items: {
+              type: "object",
+              properties: {
+                name: { type: "string", description: "Canonical character name." },
+                stateLabel: {
+                  type: "string",
+                  description: "Short story-time label, e.g. 'Dawn Timber Yard' or 'After the Village Fire'.",
+                },
+                appearanceDelta: {
+                  type: "string",
+                  description:
+                    "Concrete current-moment condition layered over their core identity (attire, dirt/soot, injuries, missing cloak, torn hands, exhaustion).",
+                },
+              },
+              required: ["name", "stateLabel", "appearanceDelta"],
+            },
           },
           brief: MUSICAL_BRIEF_SCHEMA,
         },
@@ -302,9 +340,11 @@ const SCENE_CHUNKS_SCHEMA = {
           "excerpt",
           "shiftReason",
           "needsImage",
+          "imageFocus",
           "imageRationale",
           "visualCue",
           "characterNames",
+          "characterStates",
           "brief",
         ],
       },
@@ -379,13 +419,16 @@ function buildChunkPrompt(params: ChunkSceneParams): string {
   const characterBlock =
     params.existingCharacters && params.existingCharacters.length > 0
       ? [
-          "EXISTING BOOK CHARACTERS (preserve their exact canonical names and visual appearance; only add genuinely new characters):",
-          ...params.existingCharacters.map(
-            (ch) =>
-              `- [${ch.id}] ${ch.name}${ch.aliases.length > 0 ? ` (aliases: ${ch.aliases.join(", ")})` : ""}: ${ch.visualProfile}`,
-          ),
+          "EXISTING BOOK CHARACTERS (preserve their exact canonical names and core immutable facial/physical identity; track their evolving appearance via characterStates):",
+          ...params.existingCharacters.map((ch) => {
+            const latestState = ch.states?.at(-1);
+            const stateNote = latestState
+              ? ` | Latest state (Ch.${latestState.chapterPosition} Sc.${latestState.scenePosition} ${latestState.stateLabel}): ${latestState.appearanceDelta}`
+              : "";
+            return `- [${ch.id}] ${ch.name}${ch.aliases.length > 0 ? ` (aliases: ${ch.aliases.join(", ")})` : ""}: ${ch.visualProfile}${stateNote}`;
+          }),
         ].join("\n")
-      : "BOOK CHARACTERS: Extract every named recurring character into newCharacters with concrete, immutable physical appearance details (approximate age, face, hair, eyes, build, clothing) so illustrations remain visually consistent across every scene and chapter.";
+      : "BOOK CHARACTERS: Extract every named recurring character into newCharacters with hyper-specific, immutable physical identity details (exact age, face bone structure, nose, jaw, skin tone, eye color/shape, hair color/length/texture, height/build, permanent scars) — keep temporary clothing/dirt/injuries in per-scene characterStates so characters visibly evolve across the book while keeping the exact same face!";
 
   return [
     "You are a supervising film sound designer and illustrated-edition art director preparing a book chapter for an immersive continuous reading experience.",
@@ -396,9 +439,9 @@ function buildChunkPrompt(params: ChunkSceneParams): string {
     artStyleBlock,
     characterBlock,
     "Rules for each scene:",
-    "- AUDIO MODE ('score' | 'ambience' | 'silence'): Prioritize continuous, seamless listening flow. Avoid abrupt dead 'silence' between scored scenes because dropping to complete digital silence feels jarring during continuous reading. Choose 'ambience' for quiet, grounded, observational, or aftermath passages — design 'ambience' as crystal-clear, ultra-minimal atmospheric acoustic underscore (1/5 density: warm sustained cello harmonics, sparse felt piano, airy open reverb — NOT muffled foley noise). Choose 'score' when emotional warmth, electric creeping tension, dread, or action genuinely calls for developed musical motion (taut bowed strings, understated pulse, controlled suspense — never bloated trailer bombast or goofy comedy).",
-    "- VISUAL DECISION (needsImage: true | false): Illustrate generously like a prestige illustrated edition! Set needsImage=true for every scene that has a distinct location, memorable character moment, rising tension, or emotional turning point (typically 3 to 5 scenes in a 5-scene chapter). Set needsImage=false only for brief, purely transitional connective beats.",
-    "- CHARACTER CONTINUITY: Populate characterNames for every scene with the exact canonical names of characters who appear visually in that scene's closing illustration.",
+    "- AUDIO MODE ('score' | 'ambience' | 'silence') & SUBTLETY: Prioritize continuous, restrained, subtle listening flow that supports reading instead of overpowering it. Avoid abrupt dead 'silence' between scored scenes. Use 'ambience' (1/5 energy: crystal-clear, airy chamber minimalism — sustained soft cello harmonic, sparse felt piano) for quiet/observational/aftermath passages. Use 'score' when warmth, creeping tension, or crisis calls for musical motion, keeping intensity SUBTLE AND INTIMATE (1.5/5 to 3/5 ceiling even during intense action — taut chamber strings, muted low pulse, haunting restraint rather than loud blockbuster brass, war drums, or overwhelming orchestral climaxes).",
+    "- VISUAL CADENCE & VARIETY (needsImage + imageFocus): Treat this as a prestige literary novel, NOT a picture book! Set needsImage=true on ONLY 2 to 3 scenes in a 5-scene chapter (skipping the rest so images feel earned). Vary imageFocus deliberately: at least HALF of illustrated scenes MUST be imageFocus='environment' (atmospheric landscapes, architecture, objects, weather, empty locations, or tiny distant figures — NOT close-ups of people!). Only use imageFocus='character' or 'moment' when seeing specific characters genuinely serves the story beat.",
+    "- TEMPORAL CHARACTER EVOLUTION (characterStates): For every scene where recurring characters appear, record their current story-time condition in characterStates (attire, pine pitch, road dust, soot, torn palms, bloodstained bandages, missing cloak) so their look evolves accurately across the book's timeline. Leave characterNames empty on imageFocus='environment' scenes.",
     "- Guard against BOTH over-intense blockbuster action tropes AND goofy/quirky comedy tropes.",
     `- Align each scene's brief.recommendedSeconds to that scene's word count at ${params.readingWpm} WPM, clamped to ${params.minSeconds}s (${minLabel})..${params.maxSeconds}s (${maxLabel}).`,
     `- Vocal setting (for score scenes): ${params.vocalMode === "vocal" ? "Vocal allowed" : "Strictly instrumental"}.`,
@@ -471,9 +514,10 @@ function buildAudioPromptFromSpec(spec: {
       : "Strictly instrumental only: no vocals, no lyrics, no singing, no spoken word.";
 
   const lines: string[] = [
-    "Compose a custom theme track paced to match the author's intended tone and emotional stakes.",
+    "Compose a subtle, understated custom reading underscore paced to match the author's intended tone and emotional stakes.",
     lengthDirective,
     vocalDirective,
+    "READING SUBTLETY (CRITICAL): Mix softly and intimately so the music supports focused reading without overpowering the prose. Keep overall intensity restrained (1.5/5 to 3/5 ceiling, even during tense or urgent scenes): favor warm chamber strings, solo cello, muted viola, soft felt piano, subtle acoustic textures, and restrained dark pulses with open space. Avoid booming trailer brass, hammering war drums, loud cymbal crashes, or dense wall-of-sound climaxes. Begin gently and end cleanly so adjacent scenes crossfade smoothly.",
   ];
 
   if (spec.direction.trim()) {
@@ -597,34 +641,68 @@ export function buildChapterSceneImagePrompt(
   chapter: Chapter,
   scene: ChapterScene,
   bookCharacters: BookCharacter[] = chapter.characters ?? [],
+  opts: { referenceCharacterNames?: string[] } = {},
 ): string {
   const excerpt = scene.excerpt.trim().slice(0, 4500);
+  const focus = scene.imageFocus || "moment";
   const lines: string[] = [
     "Create an evocative, cinematic widescreen editorial illustration designed to sit cleanly at the close of this book scene.",
     "Strictly no text, no letters, no book titles, no typography, and no watermarks anywhere in the image.",
     `Book: ${chapter.bookTitle}`,
-    `Chapter: ${chapter.title}`,
-    `Scene: ${scene.title}`,
+    `Chapter ${chapter.position}: ${chapter.title}`,
+    `Scene ${scene.position}: ${scene.title}`,
   ];
   if (chapter.artStyle?.trim()) {
     lines.push(
       `MANDATORY BOOK ART STYLE (maintain exact visual continuity across every illustration in this book): ${chapter.artStyle.trim()}`,
     );
   }
-  const sceneSearchText = `${scene.title}\n${scene.visualCue}\n${excerpt}`.toLowerCase();
-  const explicitNames = new Set((scene.characterNames ?? []).map((n) => n.trim().toLowerCase()));
-  const matchedCharacters = bookCharacters.filter((ch) => {
-    const names = [ch.name, ...ch.aliases].map((n) => n.trim().toLowerCase()).filter(Boolean);
-    return names.some((n) => explicitNames.has(n) || sceneSearchText.includes(n));
-  });
-  if (matchedCharacters.length > 0) {
+
+  if (focus === "environment") {
     lines.push(
-      "CHARACTER VISUAL IDENTITY SHEET (depict each character below with these exact consistent physical features, age, hair, face, and attire):",
+      "COMPOSITION FOCUS (ENVIRONMENT / ATMOSPHERE): Frame an atmospheric landscape, architectural, weather, or symbolic object widescreen study. Do NOT make this a close-up portrait of people; keep human figures either absent or tiny, distant silhouettes dwarfed by the setting.",
     );
-    for (const ch of matchedCharacters) {
-      lines.push(`- [${ch.id}] ${ch.name}: ${ch.visualProfile}`);
+  } else {
+    const sceneSearchText = `${scene.title}\n${scene.visualCue}\n${excerpt}`.toLowerCase();
+    const explicitNames = new Set((scene.characterNames ?? []).map((n) => n.trim().toLowerCase()));
+    const matchedCharacters = bookCharacters.filter((ch) => {
+      const names = [ch.name, ...ch.aliases].map((n) => n.trim().toLowerCase()).filter(Boolean);
+      return names.some((n) => explicitNames.has(n) || (explicitNames.size === 0 && sceneSearchText.includes(n)));
+    });
+    if (matchedCharacters.length > 0) {
+      if (opts.referenceCharacterNames && opts.referenceCharacterNames.length > 0) {
+        lines.push(
+          `VISUAL LIKENESS LOCK: Attached reference illustration(s) establish the canonical face, age, hair, and build of ${opts.referenceCharacterNames.join(", ")}. Preserve their exact facial likeness while updating their clothing, grime, injuries, posture, and lighting strictly to match their CURRENT STORY-TIME STATE below.`,
+        );
+      }
+      lines.push(
+        "CHARACTER IDENTITY & CURRENT STORY-TIME STATE (maintain identical core face/build while evolving condition to this exact moment in the book):",
+      );
+      for (const ch of matchedCharacters) {
+        const sceneState = (scene.characterStates ?? []).find(
+          (st) =>
+            st.name.toLowerCase() === ch.name.toLowerCase() ||
+            ch.aliases.some((a) => a.toLowerCase() === st.name.toLowerCase()),
+        );
+        const priorState = [...(ch.states ?? [])]
+          .filter(
+            (st) =>
+              st.chapterPosition < chapter.position ||
+              (st.chapterPosition === chapter.position && st.scenePosition <= scene.position),
+          )
+          .at(-1);
+        const stateText = sceneState
+          ? `CURRENT STATE [Ch.${chapter.position} Sc.${scene.position} - ${sceneState.stateLabel}]: ${sceneState.appearanceDelta}`
+          : priorState
+            ? `CURRENT STATE [Ch.${priorState.chapterPosition} Sc.${priorState.scenePosition} - ${priorState.stateLabel}]: ${priorState.appearanceDelta}`
+            : "";
+        lines.push(
+          `- [${ch.id}] ${ch.name} — CORE IDENTITY: ${ch.visualProfile}${stateText ? ` | ${stateText}` : ""}`,
+        );
+      }
     }
   }
+
   if (scene.visualCue.trim()) {
     lines.push(`Visual composition cue: ${scene.visualCue.trim()}`);
   }
@@ -879,9 +957,15 @@ export class LiveGeminiProvider implements GeminiProvider {
           excerpt?: string;
           shiftReason?: string;
           needsImage?: boolean;
+          imageFocus?: string;
           imageRationale?: string;
           visualCue?: string;
           characterNames?: string[];
+          characterStates?: Array<{
+            name?: string;
+            stateLabel?: string;
+            appearanceDelta?: string;
+          }>;
           brief?: Partial<MusicalBrief>;
         }>;
       };
@@ -919,10 +1003,23 @@ export class LiveGeminiProvider implements GeminiProvider {
           : alignment.targetSeconds;
         const audioMode = normalizeAudioMode(rawBrief.recommendedAudioMode);
         const audioRationale = String(rawBrief.audioRationale ?? "").trim();
-        const needsImage = typeof seg?.needsImage === "boolean" ? seg.needsImage : true;
+        const needsImage = typeof seg?.needsImage === "boolean" ? seg.needsImage : idx % 2 === 0;
+        const imageFocus: ImageFocus =
+          seg?.imageFocus === "environment" || seg?.imageFocus === "character" || seg?.imageFocus === "moment"
+            ? seg.imageFocus
+            : "moment";
         const imageRationale = String(seg?.imageRationale ?? "").trim();
         const characterNames = Array.isArray(seg?.characterNames)
           ? seg.characterNames.map((n) => String(n ?? "").trim()).filter(Boolean)
+          : [];
+        const characterStates: SceneCharacterState[] = Array.isArray(seg?.characterStates)
+          ? seg.characterStates
+              .map((st) => ({
+                name: String(st?.name ?? "").trim(),
+                stateLabel: String(st?.stateLabel ?? "").trim(),
+                appearanceDelta: String(st?.appearanceDelta ?? "").trim(),
+              }))
+              .filter((st) => st.name.length > 0 && (st.stateLabel.length > 0 || st.appearanceDelta.length > 0))
           : [];
 
         const musicalBrief: MusicalBrief = {
@@ -955,9 +1052,11 @@ export class LiveGeminiProvider implements GeminiProvider {
           audioMode,
           audioRationale,
           needsImage,
+          imageFocus,
           imageRationale,
           visualCue: String(seg?.visualCue ?? "").trim(),
           characterNames,
+          characterStates,
           musicalBrief,
         };
       });
@@ -1021,9 +1120,22 @@ export class LiveGeminiProvider implements GeminiProvider {
 
   async generateImage(params: GenerateImageParams): Promise<GeneratedImageResult> {
     try {
+      const refs = params.referenceImages ?? [];
+      const inputPayload =
+        refs.length > 0
+          ? [
+              { type: "text" as const, text: params.prompt },
+              ...refs.map((ref) => ({
+                type: "image" as const,
+                data: ref.data.toString("base64"),
+                mime_type: ref.mimeType,
+              })),
+            ]
+          : params.prompt;
+
       const interaction = (await this.musicClient.interactions.create({
         model: IMAGE_MODEL,
-        input: params.prompt,
+        input: inputPayload as unknown as string,
         response_format: {
           type: "image",
           aspect_ratio: "16:9",

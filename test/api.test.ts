@@ -123,9 +123,17 @@ class MockGeminiProvider implements GeminiProvider {
           audioMode: "ambience",
           audioRationale: "Whisper-quiet minimal acoustic atmosphere evokes cold morning stillness.",
           needsImage: true,
-          imageRationale: "Opening alpine timberline establishes the world visually.",
-          visualCue: "Pre-dawn misty pine logging camp on a windswept mountain ridge.",
-          characterNames: ["Cassian Graves"],
+          imageFocus: "environment",
+          imageRationale: "Opening alpine timberline establishes the world visually without people close-ups.",
+          visualCue: "Pre-dawn misty pine logging camp on a windswept mountain ridge with an axe buried in a fresh stump.",
+          characterNames: [],
+          characterStates: [
+            {
+              name: "Cassian Graves",
+              stateLabel: "Dawn Logging Yard",
+              appearanceDelta: "Clean patched wool tunic, fresh sawdust on sleeves, untouched hands.",
+            },
+          ],
           musicalBrief: {
             title: "Mountain Dawn Wind",
             recommendedAudioMode: "ambience",
@@ -148,9 +156,17 @@ class MockGeminiProvider implements GeminiProvider {
           audioMode: "score",
           audioRationale: "Warm acoustic hearth motif elevates family affection.",
           needsImage: false,
+          imageFocus: "moment",
           imageRationale: "Dialogue-driven dinner scene flows best without visual interruption.",
           visualCue: "Golden lantern-lit mountain village square with children and stew pot.",
           characterNames: ["Cassian Graves"],
+          characterStates: [
+            {
+              name: "Cassian Graves",
+              stateLabel: "Evening Hearth",
+              appearanceDelta: "Warm firelight on face, pitch wiped off cheek, carrying leather tally book.",
+            },
+          ],
           musicalBrief: {
             title: "Lantern Hearth",
             recommendedAudioMode: "score",
@@ -173,9 +189,17 @@ class MockGeminiProvider implements GeminiProvider {
           audioMode: "silence",
           audioRationale: "Sudden silence mirrors the square falling dead quiet.",
           needsImage: true,
+          imageFocus: "character",
           imageRationale: "Striking visual entrance of the Ranger out of twilight fog.",
           visualCue: "Grey-cloaked Ranger emerging from twilight fog as villagers freeze.",
           characterNames: ["Cassian Graves", "Corporal Rygar"],
+          characterStates: [
+            {
+              name: "Corporal Rygar",
+              stateLabel: "Arrival at the Well",
+              appearanceDelta: "Pale road dust crusted up to the knees, dull iron Ranger badge on grey wool coat.",
+            },
+          ],
           musicalBrief: {
             title: "Hushed Warning",
             recommendedAudioMode: "silence",
@@ -975,8 +999,19 @@ test("v2.0 Books -> Chapters -> Scenes automated pipeline, selective end-of-scen
     Authorization: "Bearer my-studio-passphrase",
   };
 
-  // Unauthenticated books endpoint is gated (401)
-  assert.equal((await resonare.app.request("/api/books")).status, 401);
+  // Public read-only books listing is open without passphrase; writes & costs require auth (401)
+  assert.equal((await resonare.app.request("/api/books")).status, 200);
+  assert.equal(
+    (
+      await resonare.app.request("/api/books", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Unauthorized Book" }),
+      })
+    ).status,
+    401,
+  );
+  assert.equal((await resonare.app.request("/api/costs")).status, 401);
 
   // Create book calibrated to 400 WPM via Bearer API
   const bookRes = await resonare.app.request("/api/books", {
@@ -1045,33 +1080,44 @@ test("v2.0 Books -> Chapters -> Scenes automated pipeline, selective end-of-scen
   assert.equal(chapter.scenes[2].imageStatus, "ready");
   assert.ok(chapter.scenes[2].imageTake);
 
-  // Book Art Style + Character Visual IDs were automatically extracted & injected into image prompts
-  const charsRes = await resonare.app.request(`/api/books/${book.id}/characters`, {
-    headers: bearerHeaders,
-  });
+  // Book Art Style + Character Visual IDs + Chronological States were extracted & injected cleanly
+  const charsRes = await resonare.app.request(`/api/books/${book.id}/characters`);
   assert.equal(charsRes.status, 200);
   const { characters } = (await charsRes.json()) as {
-    characters: Array<{ id: string; name: string; visualProfile: string }>;
+    characters: Array<{
+      id: string;
+      name: string;
+      visualProfile: string;
+      states: Array<{ stateLabel: string; appearanceDelta: string }>;
+    }>;
   };
   assert.equal(characters.length, 2);
-  assert.ok(characters.some((c) => c.name === "Cassian Graves" && c.id.startsWith("chr_")));
-  assert.ok(characters.some((c) => c.name === "Corporal Rygar"));
+  const cassian = characters.find((c) => c.name === "Cassian Graves" && c.id.startsWith("chr_"));
+  const rygar = characters.find((c) => c.name === "Corporal Rygar");
+  assert.ok(cassian);
+  assert.ok(rygar);
+  assert.ok(cassian.states.length >= 2);
   assert.ok(provider.imageCalls.length >= 2);
+  // Scene 1 (environment focus) uses atmospheric landscape framing instead of character close-up
   assert.match(provider.imageCalls[0].prompt, /MANDATORY BOOK ART STYLE/);
-  assert.match(provider.imageCalls[0].prompt, /Cassian Graves/);
+  assert.match(provider.imageCalls[0].prompt, /COMPOSITION FOCUS \(ENVIRONMENT \/ ATMOSPHERE\)/);
+  // Scene 3 (character focus) includes both core identity and current story-time state
   assert.match(provider.imageCalls[1].prompt, /Corporal Rygar/);
+  assert.match(provider.imageCalls[1].prompt, /Arrival at the Well/);
 
-  // Range streaming works for chapter scene audio & image serving works
+  // Public unauthenticated readers can read chapters, stream scene audio (206), and view artwork (200)
+  const publicChapterRes = await resonare.app.request(`/api/chapters/${queued.id}`);
+  assert.equal(publicChapterRes.status, 200);
+
   const audioRange = await resonare.app.request(
     `/api/chapter-scenes/${chapter.scenes[0].id}/audio/${chapter.scenes[0].audioTake!.id}`,
-    { headers: { Authorization: "Bearer my-studio-passphrase", Range: "bytes=0-7" } },
+    { headers: { Range: "bytes=0-7" } },
   );
   assert.equal(audioRange.status, 206);
   assert.equal(audioRange.headers.get("content-length"), "8");
 
   const imgServe = await resonare.app.request(
     `/api/chapter-scenes/${chapter.scenes[0].id}/image/${chapter.scenes[0].imageTake!.id}`,
-    { headers: { Authorization: "Bearer my-studio-passphrase" } },
   );
   assert.equal(imgServe.status, 200);
 

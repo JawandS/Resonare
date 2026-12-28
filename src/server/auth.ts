@@ -107,6 +107,17 @@ export function isAuthenticated(c: Context, appPassword: string | null): boolean
   return verifySessionToken(cookie, appPassword);
 }
 
+function isPublicReadPath(method: string, reqPath: string): boolean {
+  if (method !== "GET" && method !== "HEAD") return false;
+  if (reqPath === "/api/health" || reqPath === "/api/flags") return true;
+  if (reqPath.startsWith("/api/public/")) return true;
+  if (reqPath === "/api/books") return true;
+  if (/^\/api\/books\/[^/]+(\/characters)?$/.test(reqPath)) return true;
+  if (/^\/api\/chapters\/[^/]+$/.test(reqPath)) return true;
+  if (/^\/api\/chapter-scenes\/[^/]+\/(audio|image)\/[^/]+$/.test(reqPath)) return true;
+  return false;
+}
+
 export function createAuthMiddleware(appPassword: string | null): MiddlewareHandler {
   return async (c, next) => {
     if (!appPassword) {
@@ -115,9 +126,8 @@ export function createAuthMiddleware(appPassword: string | null): MiddlewareHand
     }
     const reqPath = c.req.path;
     if (
-      reqPath === "/api/health" ||
       reqPath.startsWith("/api/auth/") ||
-      ((c.req.method === "GET" || c.req.method === "HEAD") && reqPath.startsWith("/api/public/"))
+      isPublicReadPath(c.req.method, reqPath)
     ) {
       await next();
       return;

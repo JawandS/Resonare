@@ -16,7 +16,10 @@ import {
   type ChapterScene,
   type ChapterStatus,
   type ChapterSummary,
+  type CharacterTimelineState,
+  type ImageFocus,
   type MusicalBrief,
+  type SceneCharacterState,
 } from "../shared/types.ts";
 import { normalizeAudioMode } from "./db.ts";
 import { roundUsd } from "./pricing.ts";
@@ -40,6 +43,18 @@ interface BookCharacterRow {
   visual_profile: string;
   created_at: string;
   updated_at: string;
+}
+
+interface CharacterStateRow {
+  id: string;
+  character_id: string;
+  chapter_id: string;
+  chapter_position: number;
+  scene_position: number;
+  state_label: string;
+  appearance_delta: string;
+  reference_image_filename: string | null;
+  created_at: string;
 }
 
 interface ChapterRow {
@@ -69,9 +84,11 @@ interface ChapterSceneRow {
   audio_mode: string;
   audio_rationale: string;
   needs_image: number;
+  image_focus: string;
   image_rationale: string;
   visual_cue: string;
   character_names_json: string;
+  character_states_json: string;
   musical_brief_json: string | null;
   audio_status: string;
   image_status: string;
@@ -156,9 +173,11 @@ export interface ChapterSceneDraftInput {
   audioMode: AudioMode;
   audioRationale: string;
   needsImage: boolean;
+  imageFocus?: ImageFocus;
   imageRationale: string;
   visualCue: string;
   characterNames?: string[];
+  characterStates?: SceneCharacterState[];
   musicalBrief: MusicalBrief | null;
 }
 
@@ -168,9 +187,11 @@ export interface UpdateChapterSceneInput {
   audioMode?: AudioMode;
   audioRationale?: string;
   needsImage?: boolean;
+  imageFocus?: ImageFocus;
   imageRationale?: string;
   visualCue?: string;
   characterNames?: string[];
+  characterStates?: SceneCharacterState[];
   musicalBrief?: MusicalBrief | null;
   activeTakeId?: string | null;
   activeImageId?: string | null;
@@ -199,13 +220,52 @@ function parseStringArray(raw: string | null | undefined): string[] {
   }
 }
 
-function rowToCharacter(row: BookCharacterRow): BookCharacter {
+function normalizeImageFocus(raw: unknown): ImageFocus {
+  if (raw === "environment" || raw === "character" || raw === "moment") {
+    return raw;
+  }
+  return "moment";
+}
+
+function parseCharacterStates(raw: string | null | undefined): SceneCharacterState[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((item) => ({
+        name: String(item?.name ?? "").trim(),
+        stateLabel: String(item?.stateLabel ?? "").trim(),
+        appearanceDelta: String(item?.appearanceDelta ?? "").trim(),
+      }))
+      .filter((item) => item.name.length > 0 && (item.stateLabel.length > 0 || item.appearanceDelta.length > 0));
+  } catch {
+    return [];
+  }
+}
+
+function rowToCharacterState(row: CharacterStateRow): CharacterTimelineState {
+  return {
+    id: row.id,
+    characterId: row.character_id,
+    chapterId: row.chapter_id,
+    chapterPosition: Number(row.chapter_position ?? 1),
+    scenePosition: Number(row.scene_position ?? 1),
+    stateLabel: row.state_label,
+    appearanceDelta: row.appearance_delta,
+    referenceImageFilename: row.reference_image_filename || null,
+    createdAt: row.created_at,
+  };
+}
+
+function rowToCharacter(row: BookCharacterRow, states: CharacterTimelineState[] = []): BookCharacter {
   return {
     id: row.id,
     bookId: row.book_id,
     name: row.name,
     aliases: parseStringArray(row.aliases_json),
     visualProfile: row.visual_profile,
+    states,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -287,6 +347,19 @@ export class BooksStore {
         updated_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS book_character_states (
+        id TEXT PRIMARY KEY,
+        character_id TEXT NOT NULL REFERENCES book_characters(id) ON DELETE CASCADE,
+        chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+        chapter_position INTEGER NOT NULL DEFAULT 1,
+        scene_position INTEGER NOT NULL DEFAULT 1,
+        state_label TEXT NOT NULL DEFAULT '',
+        appearance_delta TEXT NOT NULL DEFAULT '',
+        reference_image_filename TEXT,
+        created_at TEXT NOT NULL,
+        UNIQUE(character_id, chapter_id, scene_position)
+      );
+
       CREATE TABLE IF NOT EXISTS chapters (
         id TEXT PRIMARY KEY,
         book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
@@ -314,9 +387,11 @@ export class BooksStore {
         audio_mode TEXT NOT NULL DEFAULT 'score' CHECK (audio_mode IN ('score', 'ambience', 'silence')),
         audio_rationale TEXT NOT NULL DEFAULT '',
         needs_image INTEGER NOT NULL DEFAULT 0,
+        image_focus TEXT NOT NULL DEFAULT 'moment',
         image_rationale TEXT NOT NULL DEFAULT '',
         visual_cue TEXT NOT NULL DEFAULT '',
         character_names_json TEXT NOT NULL DEFAULT '[]',
+        character_states_json TEXT NOT NULL DEFAULT '[]',
         musical_brief_json TEXT,
         audio_status TEXT NOT NULL DEFAULT 'idle' CHECK (audio_status IN ('idle', 'generating', 'ready', 'skipped', 'failed')),
         image_status TEXT NOT NULL DEFAULT 'idle' CHECK (image_status IN ('idle', 'generating', 'ready', 'skipped', 'failed')),
@@ -362,6 +437,7 @@ export class BooksStore {
 
       CREATE INDEX IF NOT EXISTS idx_chapters_book_id ON chapters(book_id, position);
       CREATE INDEX IF NOT EXISTS idx_book_characters_book_id ON book_characters(book_id, name);
+      CREATE INDEX IF NOT EXISTS idx_book_character_states_char ON book_character_states(character_id, chapter_position, scene_position);
       CREATE INDEX IF NOT EXISTS idx_chapter_scenes_chapter_id ON chapter_scenes(chapter_id, position);
       CREATE INDEX IF NOT EXISTS idx_scene_audio_takes_scene ON scene_audio_takes(chapter_scene_id, version);
       CREATE INDEX IF NOT EXISTS idx_scene_image_takes_scene ON scene_image_takes(chapter_scene_id, version);
@@ -385,6 +461,16 @@ export class BooksStore {
     if (!this.hasColumn("chapter_scenes", "character_names_json")) {
       this.db.exec(
         `ALTER TABLE chapter_scenes ADD COLUMN character_names_json TEXT NOT NULL DEFAULT '[]'`,
+      );
+    }
+    if (!this.hasColumn("chapter_scenes", "image_focus")) {
+      this.db.exec(
+        `ALTER TABLE chapter_scenes ADD COLUMN image_focus TEXT NOT NULL DEFAULT 'moment'`,
+      );
+    }
+    if (!this.hasColumn("chapter_scenes", "character_states_json")) {
+      this.db.exec(
+        `ALTER TABLE chapter_scenes ADD COLUMN character_states_json TEXT NOT NULL DEFAULT '[]'`,
       );
     }
   }
@@ -471,7 +557,58 @@ export class BooksStore {
     const rows = this.db
       .prepare(`SELECT * FROM book_characters WHERE book_id = ? ORDER BY created_at ASC, name ASC`)
       .all(bookId) as unknown as BookCharacterRow[];
-    return rows.map(rowToCharacter);
+    if (rows.length === 0) return [];
+    const stateRows = this.db
+      .prepare(`
+        SELECT bcs.*
+        FROM book_character_states bcs
+        JOIN book_characters bc ON bc.id = bcs.character_id
+        WHERE bc.book_id = ?
+        ORDER BY bcs.chapter_position ASC, bcs.scene_position ASC, bcs.created_at ASC
+      `)
+      .all(bookId) as unknown as CharacterStateRow[];
+    const byChar = new Map<string, CharacterTimelineState[]>();
+    for (const sr of stateRows) {
+      const list = byChar.get(sr.character_id) ?? [];
+      list.push(rowToCharacterState(sr));
+      byChar.set(sr.character_id, list);
+    }
+    return rows.map((r) => rowToCharacter(r, byChar.get(r.id) ?? []));
+  }
+
+  upsertCharacterTimelineState(input: {
+    characterId: string;
+    chapterId: string;
+    chapterPosition: number;
+    scenePosition: number;
+    stateLabel: string;
+    appearanceDelta: string;
+    referenceImageFilename?: string | null;
+  }): void {
+    const now = new Date().toISOString();
+    const id = makeId("cst");
+    this.db
+      .prepare(`
+        INSERT INTO book_character_states (
+          id, character_id, chapter_id, chapter_position, scene_position,
+          state_label, appearance_delta, reference_image_filename, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(character_id, chapter_id, scene_position) DO UPDATE SET
+          state_label = CASE WHEN LENGTH(excluded.state_label) > 0 THEN excluded.state_label ELSE book_character_states.state_label END,
+          appearance_delta = CASE WHEN LENGTH(excluded.appearance_delta) > 0 THEN excluded.appearance_delta ELSE book_character_states.appearance_delta END,
+          reference_image_filename = COALESCE(excluded.reference_image_filename, book_character_states.reference_image_filename)
+      `)
+      .run(
+        id,
+        input.characterId,
+        input.chapterId,
+        Math.max(1, Math.round(input.chapterPosition)),
+        Math.max(1, Math.round(input.scenePosition)),
+        input.stateLabel.trim().slice(0, 120),
+        input.appearanceDelta.trim().slice(0, 600),
+        input.referenceImageFilename ?? null,
+        now,
+      );
   }
 
   upsertBookCharacters(bookId: string, drafts: BookCharacterDraftInput[]): BookCharacter[] {
@@ -517,6 +654,7 @@ export class BooksStore {
           name,
           aliases,
           visualProfile,
+          states: [],
           createdAt: now,
           updatedAt: now,
         });
@@ -719,9 +857,11 @@ export class BooksStore {
       audioMode: normalizeAudioMode(row.audio_mode),
       audioRationale: row.audio_rationale,
       needsImage: Number(row.needs_image) === 1,
+      imageFocus: normalizeImageFocus(row.image_focus),
       imageRationale: row.image_rationale,
       visualCue: row.visual_cue,
       characterNames: parseStringArray(row.character_names_json),
+      characterStates: parseCharacterStates(row.character_states_json),
       musicalBrief: parseBrief(row.musical_brief_json),
       audioStatus: row.audio_status as AssetStatus,
       imageStatus: row.image_status as AssetStatus,
@@ -930,10 +1070,11 @@ export class BooksStore {
       const insert = this.db.prepare(`
         INSERT INTO chapter_scenes (
           id, chapter_id, position, title, excerpt, shift_reason, word_count, target_seconds,
-          audio_mode, audio_rationale, needs_image, image_rationale, visual_cue, character_names_json,
+          audio_mode, audio_rationale, needs_image, image_focus, image_rationale, visual_cue,
+          character_names_json, character_states_json,
           musical_brief_json, audio_status, image_status, last_error,
           active_take_id, active_image_id, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)
       `);
 
       for (let i = 0; i < drafts.length; i++) {
@@ -953,9 +1094,11 @@ export class BooksStore {
           mode,
           d.audioRationale,
           d.needsImage ? 1 : 0,
+          normalizeImageFocus(d.imageFocus),
           d.imageRationale,
           d.visualCue,
           JSON.stringify(d.characterNames ?? []),
+          JSON.stringify(d.characterStates ?? []),
           d.musicalBrief ? JSON.stringify(d.musicalBrief) : null,
           audioStatus,
           imageStatus,
@@ -991,10 +1134,11 @@ export class BooksStore {
       .prepare(`
         INSERT INTO chapter_scenes (
           id, chapter_id, position, title, excerpt, shift_reason, word_count, target_seconds,
-          audio_mode, audio_rationale, needs_image, image_rationale, visual_cue, character_names_json,
+          audio_mode, audio_rationale, needs_image, image_focus, image_rationale, visual_cue,
+          character_names_json, character_states_json,
           musical_brief_json, audio_status, image_status, last_error,
           active_take_id, active_image_id, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)
       `)
       .run(
         id,
@@ -1008,9 +1152,11 @@ export class BooksStore {
         mode,
         draft.audioRationale,
         draft.needsImage ? 1 : 0,
+        normalizeImageFocus(draft.imageFocus),
         draft.imageRationale,
         draft.visualCue,
         JSON.stringify(draft.characterNames ?? []),
+        JSON.stringify(draft.characterStates ?? []),
         draft.musicalBrief ? JSON.stringify(draft.musicalBrief) : null,
         mode === "silence" ? "skipped" : "idle",
         draft.needsImage ? "idle" : "skipped",

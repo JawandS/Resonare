@@ -13,6 +13,11 @@ Living backlog for asynchronous mobile-first iteration.
 | :--- | :--- | :--- | :--- |
 | `referenceStory` | `v2.0.0` | In Review | One-tap import for rewritten *Zenith Empire* Chapters 1 to 3 into a book with automatic production. |
 
+## Promoted to Core (`v2.2.0`)
+- **Public Reading + Auth-Gated Generation:** Anyone can browse books, read chapters, and experience crossfading audio + artwork with zero passphrase; authentication is required only to create, edit, delete, or generate new chapters/scenes.
+- **Auto-Start Interaction + Web Audio Filter Crossfading:** Playback starts automatically on the reader's first page interaction and dissolves cleanly between scenes over a 4.5s Web Audio equal-power + low-pass filter crossfade with audio preloading.
+- **Temporal Character Identities + Portrait Reference Lock + Restrained Editorial Visuals:** Characters retain core immutable identity while evolving across chronological story-time states (`book_character_states`) and pass prior generated images as Nano Banana reference anchors; selective 2–3 scene illustration cadence mixes atmospheric `environment` vistas with character/moment scenes, paired with gentler, subtler reading underscore.
+
 ## Promoted to Core (`v2.1.0`)
 - **Book Art Style Bible & Character Visual IDs:** Automatically extracts a persistent book `artStyle` and canonical `book_characters` (`chr_*` IDs + visual sheets) and injects them into every scene illustration prompt for consistent character appearances across chapters.
 - **Clean Mobile Reader & Continuous Audio Flow:** Single-row sticky reading bar, clean book prose without active-scene border highlights or inline audio badges, crystal-clear minimal acoustic `ambience` underscore, tonal-pivot scene splitting, and rewritten *Zenith Empire* Chapter 1.

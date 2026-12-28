@@ -12,6 +12,7 @@ import { CrossfadeAudioEngine, type CrossfadeState } from "./crossfade";
 
 interface ChapterReaderProps {
   chapter: Chapter;
+  canEdit: boolean;
   onSaveWpm: (wpm: number) => Promise<void>;
   onOpenAddScene: () => void;
   onDeleteChapter: () => void;
@@ -42,6 +43,7 @@ function splitParagraphs(text: string): string[] {
 
 export function ChapterReader({
   chapter,
+  canEdit,
   onSaveWpm,
   onOpenAddScene,
   onDeleteChapter,
@@ -62,6 +64,9 @@ export function ChapterReader({
   const sceneRefs = useRef<Map<string, HTMLElement>>(new Map());
   const activeSceneIdRef = useRef<string | null>(activeSceneId);
   const sceneEnterTimeRef = useRef<number>(Date.now());
+  const userPausedRef = useRef<boolean>(false);
+  const startingRef = useRef<boolean>(false);
+  const sceneDebounceRef = useRef<number | null>(null);
   activeSceneIdRef.current = activeSceneId;
 
   // Reset active scene & samples when switching chapters
@@ -70,7 +75,12 @@ export function ChapterReader({
     setSamples([]);
     setSavedWpm(null);
     setReadingMode(false);
+    userPausedRef.current = false;
     sceneEnterTimeRef.current = Date.now();
+    if (sceneDebounceRef.current !== null) {
+      window.clearTimeout(sceneDebounceRef.current);
+      sceneDebounceRef.current = null;
+    }
     engineRef.current?.pause();
   }, [chapter.id]);
 
@@ -107,13 +117,56 @@ export function ChapterReader({
     [chapter.scenes],
   );
 
-  // Smooth equal-power crossfade whenever the reader crosses into a new scene
+  // Preload chapter audio files so scene transitions crossfade with zero buffer gap
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const urls = chapter.scenes
+      .filter((s) => s.audioMode !== "silence" && Boolean(s.audioTake))
+      .map((s) => api.chapterSceneAudioUrl(s.id, s.audioTake!.id));
+    engine.preload(urls);
+  }, [chapter.scenes]);
+
+  // Auto-start seamless reading playback on the reader's first interaction with the page
+  useEffect(() => {
+    if (readingMode || userPausedRef.current || !hasAnyAudio) return;
+
+    const handleFirstInteraction = (ev: Event) => {
+      if (userPausedRef.current || startingRef.current) return;
+      const target = ev.target as HTMLElement | null;
+      if (target?.closest("button, a, input, textarea, select, dialog, header")) {
+        return;
+      }
+      const engine = engineRef.current;
+      if (!engine) return;
+      startingRef.current = true;
+      sceneEnterTimeRef.current = Date.now();
+      setReadingMode(true);
+      void engine.playOrTransition(activeAudioUrl, 4500).then((ok) => {
+        startingRef.current = false;
+        if (!ok) {
+          setReadingMode(false);
+        }
+      });
+    };
+
+    window.addEventListener("pointerdown", handleFirstInteraction, { passive: true });
+    window.addEventListener("touchstart", handleFirstInteraction, { passive: true });
+    window.addEventListener("keydown", handleFirstInteraction, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", handleFirstInteraction);
+      window.removeEventListener("touchstart", handleFirstInteraction);
+      window.removeEventListener("keydown", handleFirstInteraction);
+    };
+  }, [readingMode, hasAnyAudio, activeAudioUrl]);
+
+  // Smooth Web Audio equal-power + filter crossfade whenever the reader crosses into a new scene
   useEffect(() => {
     if (!readingMode || !engineRef.current) return;
-    void engineRef.current.playOrTransition(activeAudioUrl, 2600);
+    void engineRef.current.playOrTransition(activeAudioUrl, 4500);
   }, [readingMode, activeAudioUrl]);
 
-  // Continuous reading scroll observer: tracks which scene is being read and blurs audio smoothly
+  // Continuous reading scroll observer with gentle settle debounce so fast scroll never stutters
   useEffect(() => {
     if (chapter.scenes.length === 0) return;
     const root = scrollContainerRef.current;
@@ -128,16 +181,24 @@ export function ChapterReader({
           }
         }
         if (best && best.id !== activeSceneIdRef.current) {
-          const prevScene = chapter.scenes.find((s) => s.id === activeSceneIdRef.current);
-          const now = Date.now();
-          if (readingMode && prevScene) {
-            setSamples((prev) => [
-              ...prev.slice(-11),
-              { words: prevScene.wordCount, durationMs: now - sceneEnterTimeRef.current },
-            ]);
+          const nextId = best.id;
+          if (sceneDebounceRef.current !== null) {
+            window.clearTimeout(sceneDebounceRef.current);
           }
-          sceneEnterTimeRef.current = now;
-          setActiveSceneId(best.id);
+          sceneDebounceRef.current = window.setTimeout(() => {
+            sceneDebounceRef.current = null;
+            if (nextId === activeSceneIdRef.current) return;
+            const prevScene = chapter.scenes.find((s) => s.id === activeSceneIdRef.current);
+            const now = Date.now();
+            if (readingMode && prevScene) {
+              setSamples((prev) => [
+                ...prev.slice(-11),
+                { words: prevScene.wordCount, durationMs: now - sceneEnterTimeRef.current },
+              ]);
+            }
+            sceneEnterTimeRef.current = now;
+            setActiveSceneId(nextId);
+          }, 300);
         }
       },
       {
@@ -150,19 +211,30 @@ export function ChapterReader({
     for (const el of sceneRefs.current.values()) {
       observer.observe(el);
     }
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (sceneDebounceRef.current !== null) {
+        window.clearTimeout(sceneDebounceRef.current);
+        sceneDebounceRef.current = null;
+      }
+    };
   }, [chapter.scenes, readingMode]);
 
   const toggleReadingMode = async () => {
     const engine = engineRef.current;
     if (!engine) return;
     if (readingMode) {
+      userPausedRef.current = true;
       engine.pause();
       setReadingMode(false);
     } else {
+      userPausedRef.current = false;
       sceneEnterTimeRef.current = Date.now();
       setReadingMode(true);
-      await engine.playOrTransition(activeAudioUrl, 2200);
+      const ok = await engine.playOrTransition(activeAudioUrl, 4500);
+      if (!ok) {
+        setReadingMode(false);
+      }
     }
   };
 
@@ -223,7 +295,7 @@ export function ChapterReader({
           ) : (
             <span>{chapter.readingWpm} WPM</span>
           )}
-          {liveWpm && liveWpm !== savedWpm && liveWpm !== chapter.readingWpm && (
+          {canEdit && liveWpm && liveWpm !== savedWpm && liveWpm !== chapter.readingWpm && (
             <button
               type="button"
               className="reader-save-wpm"
@@ -282,9 +354,11 @@ export function ChapterReader({
           <span className="status-label status-error">
             {chapter.lastError || "Automated production interrupted."}
           </span>
-          <button type="button" className="btn-quiet" onClick={onRetryProduction}>
-            Resume
-          </button>
+          {canEdit && (
+            <button type="button" className="btn-quiet" onClick={onRetryProduction}>
+              Resume
+            </button>
+          )}
         </div>
       )}
 
@@ -294,35 +368,37 @@ export function ChapterReader({
           <header className="chapter-title-header">
             <div className="chapter-title-top">
               <div className="chapter-book-kicker">{chapter.bookTitle}</div>
-              <div className="chapter-header-actions">
-                <button
-                  type="button"
-                  className="icon-btn icon-btn-sm"
-                  aria-label="Append scene to chapter"
-                  title="Add scene to chapter"
-                  disabled={isProducing}
-                  onClick={onOpenAddScene}
-                >
-                  {icons.plus}
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn icon-btn-sm icon-btn-danger"
-                  aria-label="Delete chapter"
-                  title="Delete chapter"
-                  disabled={isProducing}
-                  onClick={onDeleteChapter}
-                >
-                  {icons.trash}
-                </button>
-              </div>
+              {canEdit && (
+                <div className="chapter-header-actions">
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn-sm"
+                    aria-label="Append scene to chapter"
+                    title="Add scene to chapter"
+                    disabled={isProducing}
+                    onClick={onOpenAddScene}
+                  >
+                    {icons.plus}
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn-sm icon-btn-danger"
+                    aria-label="Delete chapter"
+                    title="Delete chapter"
+                    disabled={isProducing}
+                    onClick={onDeleteChapter}
+                  >
+                    {icons.trash}
+                  </button>
+                </div>
+              )}
             </div>
             <h1 className="chapter-title">{chapter.title}</h1>
             <div className="chapter-submeta tabular">
               <span>{chapter.scenes.length} {chapter.scenes.length === 1 ? "scene" : "scenes"}</span>
               <span aria-hidden="true">·</span>
               <span>{chapter.readingWpm} WPM</span>
-              {chapter.totalCostUsd > 0 && (
+              {canEdit && chapter.totalCostUsd > 0 && (
                 <>
                   <span aria-hidden="true">·</span>
                   <span>{formatUsd(chapter.totalCostUsd)}</span>
@@ -344,13 +420,27 @@ export function ChapterReader({
               {chapter.characters.length > 0 && (
                 <div className="director-note-row">
                   <div className="director-note-head">
-                    <strong>Cast Visual IDs ({chapter.characters.length})</strong>
+                    <strong>Cast Visual Identities ({chapter.characters.length})</strong>
                   </div>
                   <div className="character-id-list">
                     {chapter.characters.map((ch) => (
-                      <p key={ch.id} className="director-note-copy">
-                        <strong>{ch.name}</strong> <span className="character-id-code">({ch.id})</span>: {ch.visualProfile}
-                      </p>
+                      <div key={ch.id} className="character-id-entry">
+                        <p className="director-note-copy">
+                          <strong>{ch.name}</strong> <span className="character-id-code">({ch.id})</span>: {ch.visualProfile}
+                        </p>
+                        {ch.states && ch.states.length > 0 && (
+                          <div className="character-state-timeline">
+                            {ch.states.map((st) => (
+                              <p key={st.id} className="director-note-copy character-state-line">
+                                <span className="character-id-code">
+                                  Ch.{st.chapterPosition} Sc.{st.scenePosition} · {st.stateLabel}
+                                </span>
+                                {st.appearanceDelta ? `: ${st.appearanceDelta}` : ""}
+                              </p>
+                            ))}
+                          </div>
+                        )}
+                      </div>
                     ))}
                   </div>
                 </div>
@@ -366,7 +456,7 @@ export function ChapterReader({
                       {sc.audioTake?.durationSeconds
                         ? ` (${formatDuration(sc.audioTake.durationSeconds)})`
                         : ""}{" "}
-                      · {sc.needsImage ? "Image at end" : "No image"} · {sc.wordCount}w
+                      · {sc.needsImage ? `Image (${sc.imageFocus})` : "No image"} · {sc.wordCount}w
                     </span>
                   </div>
                   {sc.audioRationale && <p className="director-note-copy">{sc.audioRationale}</p>}

@@ -200,7 +200,7 @@ const MUSICAL_BRIEF_SCHEMA = {
     promptBrief: {
       type: "string",
       description:
-        "Concise, production-ready Lyria 4 prompt grounded in the author's subtext and chosen audioMode, explicitly stating what textures to use and what cliches to avoid.",
+        "Concise, production-ready Lyria 4 prompt grounded in the author's subtext and chosen audioMode, explicitly stating what textures to use and what cliches to avoid. NEVER name real living composers, bands, or recording artists.",
     },
   },
   required: [
@@ -445,7 +445,7 @@ function buildAudioPromptFromSpec(spec: {
       "Quiet, open, airy minimal acoustic atmosphere evoking the scene's natural stillness.";
     const mood = spec.musicalBrief?.mood?.trim() || "Quiet, clear, grounded stillness";
     const lines: string[] = [
-      "Compose an ultra-minimal, crystal-clear atmospheric instrumental underscore designed to sit quietly beneath reading prose (in the transparent acoustic tradition of Max Richter, Ólafur Arnalds, and Gustavo Santaolalla).",
+      "Compose an ultra-minimal, crystal-clear atmospheric instrumental underscore designed to sit quietly beneath reading prose (modern European chamber minimalism with transparent acoustic space).",
       lengthDirective,
       "Strictly instrumental only: no vocals, no lyrics, no drums, no percussion, no heavy bass rumble, and no dramatic swells.",
       "PRODUCTION CLARITY (CRITICAL): Use clean, natural, bright, open acoustic studio acoustics — soft sustained cello harmonics, whisper-quiet sparse felt piano notes with generous silence between phrases, and delicate airy strings. Strictly avoid muffled underwater low-pass filtering, murky sub-bass drones, swirling phaser artifacts, or distorted synthetic noise trying to mimic raw sound effects.",

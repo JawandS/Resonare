@@ -3,12 +3,18 @@ export type AudioMode = "score" | "ambience" | "silence";
 export type SceneStatus = "idle" | "generating" | "failed";
 export type CostOperation = "analyze" | "generate" | "edit" | "image";
 
-export type FeatureFlagKey = "audioDecision" | "sceneChunking";
+export type FeatureFlagKey =
+  | "audioDecision"
+  | "sceneChunking"
+  | "readerMode"
+  | "referenceStory";
 export type FeatureFlags = Record<FeatureFlagKey, boolean>;
 
 export const DEFAULT_FEATURE_FLAGS: FeatureFlags = {
   audioDecision: true,
   sceneChunking: true,
+  readerMode: true,
+  referenceStory: true,
 };
 
 export interface FeatureFlagDescriptor {
@@ -224,6 +230,13 @@ export interface ApiKeyStatus {
   maskedKey: string | null;
 }
 
+export interface ReferenceStorySummary {
+  slug: string;
+  series: string;
+  title: string;
+  wordCount: number;
+}
+
 export interface PublicSharedTake {
   sceneId: string;
   sceneTitle: string;
@@ -431,4 +444,104 @@ export function formatUsd(amount: number): string {
   if (!Number.isFinite(amount) || amount <= 0) return "$0.00";
   if (amount < 0.01) return `$${amount.toFixed(4)}`;
   return `$${amount.toFixed(2)}`;
+}
+
+export interface ReaderBeat {
+  id: string;
+  position: number;
+  title: string;
+  text: string;
+  wordCount: number;
+  audioMode: AudioMode;
+  audioUrl: string | null;
+  imageUrl: string | null;
+}
+
+export interface ReaderPage {
+  index: number;
+  beatId: string;
+  beatPosition: number;
+  beatTitle: string;
+  audioMode: AudioMode;
+  audioUrl: string | null;
+  imageUrl: string | null;
+  paragraphs: string[];
+  wordCount: number;
+}
+
+export interface ReadingSample {
+  words: number;
+  durationMs: number;
+}
+
+/**
+ * Splits reader beats into comfortable mobile pages while preserving paragraph boundaries.
+ */
+export function paginateReaderBeats(
+  beats: ReaderBeat[],
+  targetWordsPerPage = 190,
+): ReaderPage[] {
+  const pages: ReaderPage[] = [];
+  for (const beat of beats) {
+    const paragraphs = beat.text
+      .split(/\n\s*\n/)
+      .map((p) => p.trim())
+      .filter((p) => p.length > 0);
+    if (paragraphs.length === 0) continue;
+
+    let current: string[] = [];
+    let currentWords = 0;
+
+    const flush = () => {
+      if (current.length === 0) return;
+      pages.push({
+        index: pages.length,
+        beatId: beat.id,
+        beatPosition: beat.position,
+        beatTitle: beat.title,
+        audioMode: beat.audioMode,
+        audioUrl: beat.audioUrl,
+        imageUrl: beat.imageUrl,
+        paragraphs: current,
+        wordCount: currentWords,
+      });
+      current = [];
+      currentWords = 0;
+    };
+
+    for (const para of paragraphs) {
+      const w = countWords(para);
+      if (current.length > 0 && currentWords + w > targetWordsPerPage && currentWords >= 70) {
+        flush();
+      }
+      current.push(para);
+      currentWords += w;
+    }
+    flush();
+  }
+  return pages;
+}
+
+/**
+ * Computes a clamped, outlier-resistant live WPM estimate from reading dwell samples.
+ * Ignores accidental rapid skips (< 1.5s) and long idle pauses (> 5 min per chunk).
+ */
+export function computeLiveWpm(samples: ReadingSample[]): number | null {
+  const valid = samples.filter(
+    (s) => s.words >= 15 && s.durationMs >= 1500 && s.durationMs <= 300_000,
+  );
+  if (valid.length === 0) return null;
+
+  let totalWords = 0;
+  let totalMinutes = 0;
+  for (const s of valid) {
+    const rawWpm = s.words / (s.durationMs / 60_000);
+    if (rawWpm < 60 || rawWpm > 900) continue;
+    totalWords += s.words;
+    totalMinutes += s.durationMs / 60_000;
+  }
+  if (totalWords < 20 || totalMinutes <= 0) return null;
+
+  const avg = Math.round(totalWords / totalMinutes);
+  return Math.min(MAX_READING_WPM, Math.max(MIN_READING_WPM, avg));
 }

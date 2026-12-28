@@ -14,20 +14,15 @@ Living backlog for asynchronous mobile-first iteration.
 | :--- | :--- | :--- | :--- |
 | `audioDecision` | `v1.6.0` | In Review | `gemini-4-neon` recommends `Score`, subtle non-musical `Ambience` soundbed (`lyria-4`), or zero-cost `Silence` (`$0.00`), with 3-way user override. |
 | `sceneChunking` | `v1.6.0` | In Review | Splits long scenes/chapters on thematic shifts into sequential beats with per-beat audio mode, versioned audio + artwork takes, upfront spend preview, explicit per-beat / Generate All controls, and continuous sequential playback. |
+| `readerMode` | `v1.7.0` | In Review | Immersive mobile Reading UI (`Read` button) pitching both **Paged** and **Scroll** layouts, live measured WPM tracking + 1-tap calibration, and smooth dual-deck equal-power audio crossfading across beats (with soft loop blending and fade-to-silence). |
+| `referenceStory` | `v1.7.0` | In Review | One-tap Library book icon to load bundled *Zenith Empire* Chapters 1–3 (`JawandS/MysticScribe`) directly on mobile without copy-pasting. |
 
-## Up Next (Queued Iterations)
+## Up Next (Queued Ideas)
 
-1. **`readerMode` (Flagged): Immersive Reading UI + Live WPM Tracker + Adaptive Crossfade Blending**
-   - Distraction-free mobile reading view for chunked chapters (Bitter slab-serif typography, subtle sticky artwork header).
-   - Measures real reading speed (live WPM) from scroll/paragraph dwell progress and offers one-tap WPM calibration for future track lengths.
-   - Smooth Web Audio / dual-element equal-power crossfade between adjacent beat soundtracks as the reader scrolls across thematic shifts (plus soft looping/tail blend when reading slower than a beat's track duration, avoiding wasteful regeneration).
-2. **`referenceStory` (Flagged): 1-Tap Reference Chapter Loader (`MysticScribe` Zenith Empire)**
-   - One-tap loader on mobile to import Chapter 1, 2, or 3 of *Zenith Empire* (`JawandS/MysticScribe`) without copy-pasting 1,300+ words on a phone.
-3. **Reader Pacing Variants (A/B behind flags)**
-   - Option A: Scroll-triggered beat transitions (IntersectionObserver on beat boundaries).
-   - Option B: Tap-to-advance paginated reading cards (1 beat or page per swipe/tap) for exact reading-speed calibration and seamless beat transitions.
-4. **Beat-to-Beat Musical Continuity**
-   - Pass previous beat's key/motif summary (or `previous_interaction_id` option) when generating adjacent `score` beats so transitions feel like one cohesive film score.
+1. **Beat-to-Beat Musical Continuity (`beatContinuity`):** Pass the prior beat's key/motif summary (or optional `previous_interaction_id` chaining) when generating adjacent `score` beats so multi-beat chapters sound like one unified film score.
+2. **Public Shareable Chapter Reader (`/c/:sceneId`):** Share an entire chunked chapter with crossfading audio + artwork so a friend can read and experience the full scored chapter on their phone.
+3. **Reader Pacing Auto-Adapt:** Subtle playback-rate micro-adjustment (0.94x–1.06x) or smart outro fade when a reader's measured WPM finishes a beat ahead of the track's climax.
+4. **Cross-Beat Visual Style Anchor:** Pass beat #1's artwork or an extracted art-bible prompt across beat #2..N artwork calls so characters and lighting stay visually consistent across a whole chapter.
 
 ## Recently Shipped (Permanent / Non-Flagged)
 - `v1.6.0`: Mobile drawer fix (hamburger button stays anchored in top-left to toggle open/close).

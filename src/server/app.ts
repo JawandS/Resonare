@@ -47,6 +47,7 @@ import {
   readImageDimensions,
   type SocialMeta,
 } from "./og.ts";
+import { REFERENCE_STORY_CHAPTERS } from "./reference-stories.ts";
 
 const APP_VERSION = (() => {
   try {
@@ -326,6 +327,38 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       return c.json({ error: "Provide at least one flag key to update." }, 400);
     }
     return c.json(getFlagsState());
+  });
+
+  // Bundled Reference Story Chapters (gated by referenceStory flag)
+  app.get("/api/reference-stories", (c) => {
+    if (!getFlagsState().flags.referenceStory) {
+      return c.json({ error: "Reference story importer is disabled." }, 404);
+    }
+    return c.json({
+      chapters: REFERENCE_STORY_CHAPTERS.map(({ slug, series, title, wordCount }) => ({
+        slug,
+        series,
+        title,
+        wordCount,
+      })),
+    });
+  });
+
+  app.post("/api/reference-stories/:slug/import", (c) => {
+    if (!getFlagsState().flags.referenceStory) {
+      return c.json({ error: "Reference story importer is disabled." }, 404);
+    }
+    const slug = c.req.param("slug");
+    const chapter = REFERENCE_STORY_CHAPTERS.find((ch) => ch.slug === slug);
+    if (!chapter) {
+      return c.json({ error: "Reference chapter not found." }, 404);
+    }
+    const scene = store.createScene({
+      title: chapter.title,
+      sceneText: chapter.sceneText,
+      direction: "",
+    });
+    return c.json({ scene }, 201);
   });
 
   // Encrypted frontend API key management (authenticated)

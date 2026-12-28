@@ -919,4 +919,31 @@ test("phase 2 flags, audioMode decision (score/ambience/silence), and thematic c
     body: JSON.stringify({}),
   });
   assert.equal(disabledChunkRes.status, 404);
+
+  // 5. Reference story chapters (MysticScribe Zenith Empire) import and flag gating
+  const refListRes = await resonare.app.request("/api/reference-stories");
+  assert.equal(refListRes.status, 200);
+  const { chapters } = (await refListRes.json()) as {
+    chapters: Array<{ slug: string; title: string; wordCount: number }>;
+  };
+  assert.equal(chapters.length, 3);
+  assert.equal(chapters[0].slug, "zenith-ch-1");
+  assert.ok(chapters[0].wordCount > 1000);
+
+  const importRes = await resonare.app.request("/api/reference-stories/zenith-ch-1/import", {
+    method: "POST",
+  });
+  assert.equal(importRes.status, 201);
+  const { scene: imported } = (await importRes.json()) as {
+    scene: { id: string; title: string; sceneText: string };
+  };
+  assert.match(imported.title, /Zenith Empire/);
+  assert.match(imported.sceneText, /Cassian/);
+
+  await resonare.app.request("/api/flags", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ referenceStory: false }),
+  });
+  assert.equal((await resonare.app.request("/api/reference-stories")).status, 404);
 });

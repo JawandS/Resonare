@@ -28,6 +28,20 @@ export const FLAG_DEFINITIONS: readonly FlagDefinition[] = [
     description:
       "Split long scenes/chapters on thematic shifts with per-segment audio, artwork, and storyboard playback.",
   },
+  {
+    key: "readerMode",
+    envVar: "FF_READER_MODE",
+    defaultEnabled: DEFAULT_FEATURE_FLAGS.readerMode,
+    description:
+      "Immersive mobile reading view (Scroll + Paged) with live WPM speed tracking and smooth dual-deck audio crossfading between beats.",
+  },
+  {
+    key: "referenceStory",
+    envVar: "FF_REFERENCE_STORY",
+    defaultEnabled: DEFAULT_FEATURE_FLAGS.referenceStory,
+    description:
+      "One-tap import for bundled MysticScribe Zenith Empire reference chapters.",
+  },
 ];
 
 function parseBoolEnv(raw: string | undefined): boolean | null {

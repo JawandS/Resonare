@@ -12,8 +12,10 @@ import {
 } from "../src/server/pricing.ts";
 import {
   DEFAULT_READING_WPM,
+  computeLiveWpm,
   computeReadingAlignment,
   normalizeLengthBounds,
+  paginateReaderBeats,
   type Scene,
 } from "../src/shared/types.ts";
 
@@ -176,4 +178,37 @@ test("gemini prompt builder: aligns duration to WPM reading speed inside min/max
   assert.match(briefPrompt, /approximately 135 seconds \(2:15\)/);
   assert.match(briefPrompt, /Haunting nocturnal resolve/);
   assert.match(briefPrompt, /0:00-0:45: Solo drone/);
+});
+
+test("reader helpers: paginates beats by paragraph and computes outlier-resistant live WPM", () => {
+  const paraA = Array.from({ length: 120 }, () => "wind").join(" ");
+  const paraB = Array.from({ length: 120 }, () => "lantern").join(" ");
+  const pages = paginateReaderBeats(
+    [
+      {
+        id: "seg_1",
+        position: 1,
+        title: "Dawn",
+        text: `${paraA}\n\n${paraB}`,
+        wordCount: 240,
+        audioMode: "ambience",
+        audioUrl: "/a.mp3",
+        imageUrl: null,
+      },
+    ],
+    190,
+  );
+  assert.equal(pages.length, 2);
+  assert.equal(pages[0].wordCount, 120);
+  assert.equal(pages[1].wordCount, 120);
+
+  // 240 words in 60s = 240 WPM; ignores 300ms rapid skip and 10min idle pause
+  const wpm = computeLiveWpm([
+    { words: 120, durationMs: 300 },
+    { words: 120, durationMs: 30_000 },
+    { words: 120, durationMs: 30_000 },
+    { words: 120, durationMs: 600_000 },
+  ]);
+  assert.equal(wpm, 240);
+  assert.equal(computeLiveWpm([{ words: 5, durationMs: 5000 }]), null);
 });

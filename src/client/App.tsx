@@ -27,6 +27,7 @@ import {
   type FeatureFlags,
   type MusicalBrief,
   type PublicSharedTake,
+  type ReferenceStorySummary,
   type Scene,
   type SceneImage,
   type SceneSegment,
@@ -35,6 +36,7 @@ import {
   type VocalMode,
 } from "../shared/types";
 import { ApiError, api } from "./api";
+import { ReaderView } from "./ReaderView";
 import { StoryboardPanel } from "./StoryboardPanel";
 
 function IconMenu() {
@@ -203,6 +205,26 @@ function IconCheck() {
   return (
     <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
       <path d="M4.5 10.5 8.2 14.2 15.8 6.2" stroke="currentColor" strokeWidth="1.75" />
+    </svg>
+  );
+}
+
+function IconBook() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M3.5 4.5h5A2.5 2.5 0 0 1 11 7v9.5a2 2 0 0 0-2-2H3.5v-10Zm13 0h-5A2.5 2.5 0 0 0 9 7v9.5a2 2 0 0 1 2-2h5.5v-10Z"
+        stroke="currentColor"
+        strokeWidth="1.5"
+      />
+    </svg>
+  );
+}
+
+function IconBack() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d="M12.5 4.5 7 10l5.5 5.5" stroke="currentColor" strokeWidth="1.75" />
     </svg>
   );
 }
@@ -797,6 +819,9 @@ function StudioApp() {
   const [generatingImage, setGeneratingImage] = useState(false);
   const [generatingSegmentImages, setGeneratingSegmentImages] = useState<Record<string, boolean>>({});
   const [continuousSegmentId, setContinuousSegmentId] = useState<string | null>(null);
+  const [readerOpen, setReaderOpen] = useState(false);
+  const [referenceChapters, setReferenceChapters] = useState<ReferenceStorySummary[]>([]);
+  const [importingChapter, setImportingChapter] = useState<string | null>(null);
   const [submittingJob, setSubmittingJob] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -805,6 +830,7 @@ function StudioApp() {
   const drawerDialogRef = useRef<HTMLDialogElement | null>(null);
   const costDialogRef = useRef<HTMLDialogElement | null>(null);
   const keyDialogRef = useRef<HTMLDialogElement | null>(null);
+  const samplesDialogRef = useRef<HTMLDialogElement | null>(null);
 
   const maxEstimate = useMemo(
     () =>
@@ -998,9 +1024,12 @@ function StudioApp() {
 
   useEffect(() => {
     if ("closedBy" in HTMLDialogElement.prototype) return;
-    const dialogs = [drawerDialogRef.current, costDialogRef.current, keyDialogRef.current].filter(
-      (d): d is HTMLDialogElement => d !== null,
-    );
+    const dialogs = [
+      drawerDialogRef.current,
+      costDialogRef.current,
+      keyDialogRef.current,
+      samplesDialogRef.current,
+    ].filter((d): d is HTMLDialogElement => d !== null);
     const cleanups = dialogs.map((dialog) => {
       const isOutside = (e: PointerEvent) => {
         const r = dialog.getBoundingClientRect();
@@ -1041,6 +1070,43 @@ function StudioApp() {
   const openCostLedger = async () => {
     await refreshCosts();
     costDialogRef.current?.showModal();
+  };
+
+  const openSamplesModal = async () => {
+    drawerDialogRef.current?.close();
+    try {
+      const res = await api.listReferenceStories();
+      setReferenceChapters(res.chapters);
+    } catch {
+      // Non-blocking
+    }
+    samplesDialogRef.current?.showModal();
+  };
+
+  const handleImportReferenceChapter = async (slug: string) => {
+    if (importingChapter) return;
+    setImportingChapter(slug);
+    setErrorMessage(null);
+    try {
+      const res = await api.importReferenceStory(slug);
+      hydrateScene(res.scene);
+      void refreshLibrary();
+      samplesDialogRef.current?.close();
+      setNotice(`Loaded "${res.scene.title}".`);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to load reference chapter.");
+    } finally {
+      setImportingChapter(null);
+    }
+  };
+
+  const handleSaveReaderWpm = async (measuredWpm: number) => {
+    setReadingWpm(measuredWpm);
+    if (!activeScene) return;
+    const res = await api.updateScene(activeScene.id, { readingWpm: measuredWpm });
+    setActiveScene(res.scene);
+    void refreshLibrary();
+    setNotice(`Reading speed calibrated to ${measuredWpm} WPM.`);
   };
 
   const openApiKeyModal = async () => {
@@ -1617,18 +1683,31 @@ function StudioApp() {
     <>
       <div className="library-head">
         <span className="library-title">Library ({scenes.length})</span>
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label="New scene"
-          title="New scene"
-          onClick={() => {
-            resetDraft();
-            drawerDialogRef.current?.close();
-          }}
-        >
-          <IconPlus />
-        </button>
+        <div className="takes-actions">
+          {flags.referenceStory && (
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Load reference chapter"
+              title="Reference chapters (Zenith Empire)"
+              onClick={() => void openSamplesModal()}
+            >
+              <IconBook />
+            </button>
+          )}
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="New scene"
+            title="New scene"
+            onClick={() => {
+              resetDraft();
+              drawerDialogRef.current?.close();
+            }}
+          >
+            <IconPlus />
+          </button>
+        </div>
       </div>
       {scenes.length === 0 ? (
         <p className="empty-state">No saved scenes.</p>
@@ -1689,6 +1768,23 @@ function StudioApp() {
         : "";
 
   const totalSpendLabel = formatUsd(costs?.totalCostUsd ?? 0);
+
+  if (flags.readerMode && readerOpen && activeScene) {
+    return (
+      <ReaderView
+        scene={activeScene}
+        onClose={() => setReaderOpen(false)}
+        onSaveWpm={handleSaveReaderWpm}
+        icons={{
+          back: <IconBack />,
+          play: <IconPlay />,
+          pause: <IconPause />,
+          volumeOn: <IconVolume muted={false} />,
+          volumeOff: <IconVolume muted={true} />,
+        }}
+      />
+    );
+  }
 
   return (
     <>
@@ -1777,16 +1873,29 @@ function StudioApp() {
               <div className="field-row-header">
                 <label htmlFor="scene-title">Title</label>
                 {activeScene && (
-                  <button
-                    type="button"
-                    className="icon-btn icon-btn-danger"
-                    aria-label="Delete scene"
-                    title="Delete scene"
-                    disabled={isGenerating}
-                    onClick={() => deleteDialogRef.current?.showModal()}
-                  >
-                    <IconTrash />
-                  </button>
+                  <div className="takes-actions">
+                    {flags.readerMode && (
+                      <button
+                        type="button"
+                        className="btn-quiet"
+                        aria-label="Open Reading Mode"
+                        title="Open immersive Reading Mode"
+                        onClick={() => setReaderOpen(true)}
+                      >
+                        Read
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="icon-btn icon-btn-danger"
+                      aria-label="Delete scene"
+                      title="Delete scene"
+                      disabled={isGenerating}
+                      onClick={() => deleteDialogRef.current?.showModal()}
+                    >
+                      <IconTrash />
+                    </button>
+                  </div>
                 )}
               </div>
               <input
@@ -2667,6 +2776,45 @@ function StudioApp() {
             </button>
           </div>
         </form>
+      </dialog>
+
+      {/* Reference Story Chapters dialog */}
+      <dialog
+        ref={samplesDialogRef}
+        aria-labelledby="samples-dialog-title"
+        {...({ closedby: "any" } as Record<string, string>)}
+      >
+        <div className="dialog-body">
+          <div className="section-header">
+            <h1 id="samples-dialog-title">Reference Story</h1>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Close reference chapters"
+              onClick={() => samplesDialogRef.current?.close()}
+            >
+              <IconClose />
+            </button>
+          </div>
+          <div className="samples-list">
+            {referenceChapters.map((ch) => (
+              <button
+                key={ch.slug}
+                type="button"
+                className="sample-item-btn"
+                disabled={importingChapter !== null}
+                onClick={() => void handleImportReferenceChapter(ch.slug)}
+              >
+                <span className="scene-item-name">{ch.title}</span>
+                <span className="scene-item-meta tabular">
+                  {importingChapter === ch.slug
+                    ? "Loading..."
+                    : `${ch.wordCount.toLocaleString()} words · ${ch.series}`}
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
       </dialog>
 
       {/* Delete confirmation dialog */}

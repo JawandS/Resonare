@@ -8,6 +8,7 @@ import type {
   FeatureFlags,
   MusicalBrief,
   PublicSharedTake,
+  ReferenceStorySummary,
   Scene,
   SceneImage,
   SceneSummary,
@@ -71,6 +72,15 @@ export const api = {
 
   getFlags: () =>
     requestJson<{ flags: FeatureFlags; descriptors: FeatureFlagDescriptor[] }>("/api/flags"),
+
+  listReferenceStories: () =>
+    requestJson<{ chapters: ReferenceStorySummary[] }>("/api/reference-stories"),
+
+  importReferenceStory: (slug: string) =>
+    requestJson<{ scene: Scene }>(
+      `/api/reference-stories/${encodeURIComponent(slug)}/import`,
+      { method: "POST" },
+    ),
 
   costsCsvUrl: () => "/api/costs?format=csv",
 

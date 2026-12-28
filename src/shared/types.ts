@@ -263,6 +263,16 @@ export interface ChapterImageTake {
   createdAt: string;
 }
 
+export interface BookCharacter {
+  id: string;
+  bookId: string;
+  name: string;
+  aliases: string[];
+  visualProfile: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ChapterScene {
   id: string;
   chapterId: string;
@@ -277,6 +287,7 @@ export interface ChapterScene {
   needsImage: boolean;
   imageRationale: string;
   visualCue: string;
+  characterNames: string[];
   musicalBrief: MusicalBrief | null;
   audioStatus: AssetStatus;
   imageStatus: AssetStatus;
@@ -311,6 +322,8 @@ export interface Chapter {
   id: string;
   bookId: string;
   bookTitle: string;
+  artStyle: string;
+  characters: BookCharacter[];
   readingWpm: number;
   position: number;
   title: string;
@@ -332,8 +345,10 @@ export interface BookSummary {
   title: string;
   author: string;
   synopsis: string;
+  artStyle: string;
   readingWpm: number;
   chapterCount: number;
+  characterCount: number;
   totalCostUsd: number;
   updatedAt: string;
   chapters: ChapterSummary[];
@@ -344,10 +359,12 @@ export interface Book {
   title: string;
   author: string;
   synopsis: string;
+  artStyle: string;
   readingWpm: number;
   totalCostUsd: number;
   createdAt: string;
   updatedAt: string;
+  characters: BookCharacter[];
   chapters: ChapterSummary[];
 }
 

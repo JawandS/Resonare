@@ -453,7 +453,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       const imageId = books.allocateImageTakeId();
       let imagePath = "";
       try {
-        const prompt = buildChapterSceneImagePrompt(chapter, scene);
+        const prompt = buildChapterSceneImagePrompt(chapter, scene, chapter.characters);
         const result = await provider.generateImage({ prompt });
         const ext =
           result.mimeType.includes("jpeg") || result.mimeType.includes("jpg") ? "jpg" : "png";
@@ -530,11 +530,19 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
             sceneText: chapter.rawText,
             kind: chapter.kind,
             direction: chapter.direction,
+            existingArtStyle: chapter.artStyle,
+            existingCharacters: chapter.characters,
             minSeconds: 45,
             maxSeconds: 240,
             readingWpm: chapter.readingWpm,
             vocalMode: "instrumental",
           });
+          if (!chapter.artStyle && analysis.artStyle) {
+            books.updateBook(chapter.bookId, { artStyle: analysis.artStyle });
+          }
+          if (analysis.newCharacters && analysis.newCharacters.length > 0) {
+            books.upsertBookCharacters(chapter.bookId, analysis.newCharacters);
+          }
           store.recordCostEvent({
             sceneId: chapterId,
             sceneTitle: `${chapter.bookTitle} · ${chapter.title}`,
@@ -709,11 +717,57 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       title?: string;
       author?: string;
       synopsis?: string;
+      artStyle?: string;
       readingWpm?: number;
     };
     const book = books.updateBook(c.req.param("bookId"), body);
     if (!book) return c.json({ error: "Book not found." }, 404);
     return c.json({ book });
+  });
+
+  app.get("/api/books/:bookId/characters", (c) => {
+    const book = books.getBook(c.req.param("bookId"));
+    if (!book) return c.json({ error: "Book not found." }, 404);
+    return c.json({ artStyle: book.artStyle, characters: book.characters });
+  });
+
+  app.post("/api/books/:bookId/characters", async (c) => {
+    const bookId = c.req.param("bookId");
+    const book = books.getBook(bookId);
+    if (!book) return c.json({ error: "Book not found." }, 404);
+    const body = (await c.req.json().catch(() => ({}))) as {
+      name?: string;
+      aliases?: string[];
+      visualProfile?: string;
+    };
+    if (!body.name?.trim() || !body.visualProfile?.trim()) {
+      return c.json({ error: "Character name and visualProfile are required." }, 400);
+    }
+    const characters = books.upsertBookCharacters(bookId, [
+      {
+        name: body.name.trim(),
+        aliases: Array.isArray(body.aliases) ? body.aliases : [],
+        visualProfile: body.visualProfile.trim(),
+      },
+    ]);
+    return c.json({ characters }, 201);
+  });
+
+  app.patch("/api/book-characters/:characterId", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      name?: string;
+      aliases?: string[];
+      visualProfile?: string;
+    };
+    const character = books.updateBookCharacter(c.req.param("characterId"), body);
+    if (!character) return c.json({ error: "Character not found." }, 404);
+    return c.json({ character });
+  });
+
+  app.delete("/api/book-characters/:characterId", (c) => {
+    const ok = books.deleteBookCharacter(c.req.param("characterId"));
+    if (!ok) return c.json({ error: "Character not found." }, 404);
+    return c.json({ deleted: true });
   });
 
   app.delete("/api/books/:bookId", async (c) => {

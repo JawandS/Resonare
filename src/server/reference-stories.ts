@@ -6,113 +6,115 @@ export interface ReferenceStoryChapter {
   sceneText: string;
 }
 
-const CHAPTER_1_TEXT = `First light on the upper timberline smelled of frozen pitch and wet iron.
+const CHAPTER_1_TEXT = `The logging yard sat high enough on the ridge that the village below disappeared under morning fog. Up there the air stayed thin and cold, carrying the bite of fresh pine resin.
 
-Cassian stood ankle-deep in woodchips, axe resting across one shoulder, waiting for the mountain draft to settle. Down in the valley, fog lay thick over the river bends, hiding the roofs of the village. Up here the air moved in three distinct currents every morning: a thin shiver off the snowpack, a crosswind that rattled the dead needles, and then a long, steady draw up the ridge. He had been reading those shifts since he was tall enough to carry wedges for his father.
+Cassian wiped his palms on his trousers and swung. The felling axe bit cleanly into wind-oak, sending pale chips bouncing across the frost. He cut until his shoulders burned and his breath came in steady white clouds. Once the fifth trunk was down and stripped of its branches, he stuck the axe into the stump and sat on the log to catch his breath.
 
-He spat on his palms, set his boots, and drove the bit into seasoned wind-oak. The pale heartwood gave with a crisp crack that echoed once off the granite shelf above the camp. After the fifth trunk fell and limbed clean, he leaned the haft against the stump, pulled his stub of charcoal and a dog-eared tally book from his coat, and logged the timber count for the autumn levy. Along the bottom margin, where Overseer Rane's clerks never bothered to look, his thumb steadied the page while he sketched the ribbed hull and triple wing-sails of an Imperial sky-ship banking into cloud.
+He pulled the tally book from his coat and marked five lines in charcoal for the autumn timber tax. Then he turned to the back page, where nobody bothered to look, and sketched the curved belly and triple canvas sails of an Imperial sky-ship banking above the peaks. He had only seen one once, two summers ago, a silver speck crossing the gap toward Windmoore, and he had been trying to get the rigging right ever since.
 
-A thick knuckle rapped his collarbone. "Clerk won't stamp a drawing, lad." Jorek shifted a coil of hemp rope onto his other shoulder, breath pluming white in the cold. "Two more cords before noon, or Rane's collector takes the difference out of your father's flour."
+A heavy hand dropped onto his shoulder. "Collector doesn't take drawings, kid."
 
-Cassian shut the ledger and slid it back inside his tunic. "Just checking the tally."
+Jorek stood over him, squinting through the gray light with a coil of hauling rope slung across his chest. "Two more cords before noon, or Rane's clerks dock your father's grain share."
 
-"Sure you are." Jorek squinted up the ridge toward the narrow switchback where two grey-cloaked Rangers passed between the pines, their long blades slung dry beneath oiled leather. "Keep your head up. Draft feels wrong today."
+Cassian snapped the book shut and shoved it back inside his coat. "I was just counting."
 
-Cassian had felt it too, ten minutes earlier, when the third gust had died halfway across the clearing instead of climbing the slope. The pines stood strangely still. Even the jays had gone quiet along the scrub line.
+"Sure." Jorek glanced up toward the ridge trail where two grey-cloaked Rangers were picking their way through the pines, long swords tied tight against the wet. The old man frowned and wet a thumb, holding it up. "Wind's gone dead."
 
-* * *
-
-By dusk the wind was back, carrying woodsmoke and roasted turnips across the village square. Tallow lanterns swung on iron hooks outside the timber hall, throwing warm yellow pools across packed dirt while children chased paper kites through the sparks.
-
-"Hands in the basin before you touch a bowl," his mother said without turning from the cauldron. She still caught his sleeve as he passed, scrubbing a smear of pine sap from his temple with the corner of her apron.
-
-Behind the fire pit, his ten-year-old sister Tessa climbed onto an overturned keg, waving his stolen tally book above her head. "Make way for Captain Cassian of the High Wind!" she announced to three laughing boys. "All hands to the ledger!"
-
-Cassian lunged around the hearth, snagging her by the belt while she shrieked and tucked the book tight against her ribs. Across the fire, his father stirred the mutton stew with a broad wooden paddle, smiling down at the pot. The lines beside his eyes had deepened since summer. "Give him back his ship, Tess. Another year and the recruiters will come up the pass looking for tall boys anyway."
-
-Near the western lane, the laughter thinned and stopped.
-
-A man stepped out of the twilight, boots coated in pale road dust, the iron badge of the Ranger Corps dull against his grey wool coat. Corporal Rygar Stormwake walked past the hearth without glancing at the stew pots and stopped beside Elder Karra near the wellhead.
-
-His voice carried low beneath the snap of spruce logs. "How long since the ridge formation was fed?"
-
-Karra folded her hands inside her sleeves and looked at the ground. "The jade wagon from Overseer Rane's storehouse was promised at harvest. Then the first frost."
-
-Rygar's mouth pressed flat. "Three months dry?"
-
-"We petitioned twice, Corporal. He says the border garrisons come first."
-
-Near the fire, Tessa lowered the sketchbook. Her voice came small in the sudden quiet. "Elder Karra? Is something wrong with the wards?"
-
-Rygar turned slowly. The hardness left his jaw, replaced by the practiced calm of an older soldier speaking to a child. "Nothing for you to worry over, little one. Finish your supper."
-
-High above the roofs, carved into the black granite of the ridge, a faint vein of pale green light guttered twice and went dark.
+Cassian noticed it then. Normally the morning draft pulled straight up the slope, rattling the dry needles overhead. Now the trees stood completely still, and not a single bird called from the brush.
 
 * * *
 
-Cassian woke to dead silence.
+By evening the wind had come back, blowing woodsmoke and the smell of mutton stew across the village square. Lanterns hung from iron hooks outside the timber hall, casting pools of warm light over the dirt while kids ran circles around the fire with paper kites.
 
-He lay still under his wool quilt, listening. The rafters were not creaking. The shutters were not knocking against their latches. For the first time in his memory, there was no wind on the mountain at all.
+"Wash your hands before you touch the bread," his mother called without turning from the cauldron. When he walked past she caught his chin anyway, rubbing a streak of pine pitch off his cheekbone with the damp corner of her apron.
 
-Then the floorboards vibrated under his cot: a dull, heavy thud, followed by another.
+On the other side of the fire, his ten-year-old sister Tessa climbed onto an upturned barrel, waving his stolen tally book over her head. "Make way for Captain Cassian!" she shouted to three laughing boys. "Ruler of the clouds!"
 
-He threw the quilt aside and reached the window just as the nearest ward-pillar on the slope burst in a shower of green sparks. A sound tore through the valley like wet canvas ripping ten miles wide. Down in the square, the dark air split vertically in a ragged seam of dull red light.
+Cassian lunged around the hearth and caught her by the back of her tunic while she shrieked and curled around the book. His father looked up from stirring the pot, shaking his head with a tired smile. "Leave him his ship, Tess. Another year and the Imperial recruiters will be up this pass looking for tall backs anyway."
 
-Shapes spilled out of it at a dead run. They moved low on four broad paws, lean ribs heaving, pale saliva dripping from jaws too wide for wolves. Their feet made almost no sound on the dirt.
-
-A lantern cart went over in a spray of oil. Thatch caught along the neighbor's eaves with a dry roar, and then the gable end of Cassian's own house buckled inward as something massive struck the timber wall.
-
-Smoke poured through the hall. Through the yellow glare he saw his mother pinned at the knee beneath a split oak tie-beam, one arm thrown over Tessa as burning reeds dropped from the loft.
-
-"Cass!" Tessa's voice broke into a cough.
-
-He threw himself onto the beam, fingers digging into hot splinters until his palms bled. He braced his boots against the floor planks and heaved. The oak shifted an inch, enough for Tessa to drag her shoulder free, when the ridgepole above them cracked like a felled trunk.
-
-His mother looked straight at him through the smoke. She shoved Tessa hard toward the threshold and raised one palm toward Cassian as the roof came down in a wall of sparks and broken slate.
-
-Heat slammed him backward into the yard. He rolled over wet mud, throat raw, watching his father step in front of the collapsed porch with a two-handed felling axe. His father swung cleanly, catching the foremost hound across the shoulder, driving it sideways into the fence posts. Two more came out of the smoke from the blind side and bore him down before he could wrench the steel free.
-
-Cassian tried to stand and his knees folded under him.
-
-An iron grip caught the back of his collar and hauled him upright. "Run!" Rygar's voice cut through the roar of burning pine. The Ranger stepped between Cassian and the lane, blade sweeping once in a tight horizontal arc. A compressed edge of wind snapped off the steel, severing the nearest hound clean through the chest and throwing its mate into the ditch.
-
-"East into the oaks! Do not turn around!"
-
-Cassian stumbled backward, then spun and ran into the dark trees with the heat of the square pressing against his spine.
+Cassian grinned, grabbing a heel of dark bread while Tessa stuck her tongue out at him. For a few minutes, with the fire warm on his face and the square loud with talk, the morning's unease felt foolish.
 
 * * *
 
-Half a mile up the timberline, hidden beneath the low boughs of an old wind-oak, Cassian dropped to all fours and heaved until his ribs ached and nothing remained in his stomach. Soot coated his tongue. When he looked down at his hands in the gloom, they were black with ash and slick where the splinters had opened his palms.
+Near the western road, the talk cut off.
 
-Down through the crooked trunks, the village burned in a low, steady smudge of orange.
+A man walked into the firelight with pale dust crusted to his knees and the iron badge of the Ranger Corps dull on his grey coat. Corporal Rygar Stormwake did not look at the stew pots or the children. He crossed straight to Elder Karra beside the stone well.
 
-A dry branch snapped twenty paces downslope.
+His voice stayed low, barely audible beneath the crackle of the fire, though half the square had gone quiet enough to hear it. "How long since the ridge wards were fed?"
 
-Cassian scrambled backward against the trunk, grabbing a fistful of pine roots.
+Karra folded her hands inside her sleeves and stared at the dirt. "Overseer Rane promised the jade wagon before harvest. Then before first frost."
 
-"Hold still, boy." The voice came thin and ragged out of the dark.
+Rygar's jaw worked. "Three months dry?"
 
-Rygar staggered between the trees, left arm clamped hard against his ribs. His grey coat was soaked black from armpit to hip, and every breath left him with a wet, shallow rasp. He went down on one knee beside Cassian and stayed there, head bowed.
+"We sent two riders down to Windmoore, Corporal. His clerks said the border forts have priority."
 
-"My sister," Cassian whispered. His voice sounded like someone else's. "My father. Did anyone else get out?"
+Tessa lowered the sketchbook against her chest. Her voice carried thin across the quiet square. "Elder Karra? Are the wards broken?"
 
-Rygar stared into the pine needles for a long time. "They came straight through the center of the square," he said quietly. "Too many at once. I cleared the south lane as far as I could. I think we're all that made the trees."
+Rygar turned toward her. His expression stayed hard for a fraction of a second before he forced it flat and steady. "No, kid. Go finish your supper."
 
-The words seemed to arrive from very far away. Cassian looked past Rygar's face at the steady dark shine welling between the Ranger's fingers. Without thinking, he unclasped his wool cloak, tore a wide strip along the hem with his teeth, and folded the rest into a thick pad. He knelt beside Rygar and pressed it firmly against the torn leather over the Ranger's ribs.
+Nobody went back to laughing. High on the dark granite slope above the roofs, one of the carved ward-stones flickered a pale, sickly green—twice—and went out.
 
-Rygar drew a sharp breath through his teeth, watching him, and did not push him away.
+* * *
 
-Cassian bound the cloth tight around the man's torso, knotting it twice with mechanical precision. If he kept his eyes on the cloth, his hands stayed steady.
+Cassian woke to complete silence.
 
-"Cassian," Rygar said softly when the knot was drawn.
+He lay staring at the rafters. The shutters weren't rattling. The roof timbers weren't groaning in the mountain draft. He had lived on this ridge fifteen years and never once heard the wind stop dead.
 
-"Don't." The word came out flat and hard. "Just sit still."
+Then the floor jolted beneath his cot. A deep, heavy thump rolled through the floorboards, followed by another.
 
-Rygar leaned his shoulders back against the oak bark and let his eyes close for a few seconds. Above them, high in the needles, the mountain wind began to stir again, cool and indifferent.
+He kicked off the quilt and reached the window just as the nearest ward-pillar up the slope blew apart in a spray of green sparks. A sound tore through the dark like thick canvas ripping overhead. Down in the middle of the square, the air split open in a jagged red seam.
 
-"Windmoore is three days south along the ridge road," Rygar said at last, opening his eyes. "We leave before first light."
+Hounds poured through it at a dead sprint—lean, oversized things running almost silently on broad paws, pale froth flying from jaws too wide for any wolf. A lantern cart went over in a wash of burning oil. Thatch caught along the neighbor's roof with a dry roar, and a second later the front wall of Cassian's own house caved inward.
 
-Cassian sat back on his heels, staring at the faint orange glow below the trees, and gave a single stiff nod.`;
+Smoke flooded the room. Through the glare he saw his mother pinned across the legs by a split oak roof beam, one arm thrown over Tessa as burning reeds rained down from the loft.
+
+"Cass!" Tessa's voice cracked into a cough.
+
+He threw himself onto the beam, digging his fingers under hot splinters until his palms tore open. He braced his boots and heaved. The timber shifted an inch—just enough for Tessa to wrench her shoulder free—when the ridgepole above them gave a sharp, sickening crack.
+
+His mother met his eyes through the smoke. She shoved Tessa hard toward the open yard and threw one hand up toward Cassian as the roof came down in a wall of fire and slate.
+
+The blast knocked him backward into the mud. Coughing, eyes streaming, he saw his father step in front of the collapsed doorway with a two-handed felling axe. His father caught the first hound clean across the shoulder, driving it sideways through the fence. Two more came out of the smoke from the left and dragged him under before he could pull the blade loose.
+
+Cassian tried to get up, and his legs wouldn't hold him.
+
+A hand grabbed the back of his coat and yanked him upright. "Run!" Rygar barked over the roar of burning timber. The Ranger stepped in front of him and swept his long sword once across his body. A razor-thin arc of compressed wind tore off the steel, slicing the nearest hound clean through the chest and throwing the next one into the ditch.
+
+"East into the oaks! Don't look back!"
+
+Cassian stumbled backward two steps, spun around, and bolted into the trees while the heat of the square pressed against his back.
+
+* * *
+
+Half a mile up the slope, under the low branches of an old wind-oak, Cassian dropped to his hands and knees and threw up into the pine needles until his ribs hurt. Ash coated his tongue. When he looked down at his hands, the palms were black with soot and slick with blood from the splinters.
+
+Down through the trees, the village burned in a dull orange smudge against the dark.
+
+A twig snapped twenty paces below him. Cassian scrambled backward against the trunk, grabbing blindly at the roots.
+
+"Easy," a ragged voice rasped out of the dark.
+
+Rygar staggered between the trunks, his left arm clamped tight against his ribs. Dark blood soaked his grey coat from armpit to hip, and every breath came out thin and wet. He went down on one knee beside Cassian and bowed his head.
+
+"Tessa," Cassian whispered. His voice barely worked. "My father—did anyone else get out?"
+
+Rygar stared down into the dirt for a long beat. "They came straight through the middle of the square. Too many at once. I cleared the south lane as far as I could, Cassian. I think we're all that made the trees."
+
+Cassian couldn't quite make the words fit together. Instead he stared at the dark shine welling between Rygar's fingers. Without speaking, he unclasped his wool cloak, tore a long strip off the hem with his teeth, and wadded the rest into a thick pad. He knelt beside the Ranger and pressed it hard against the torn leather over his ribs.
+
+Rygar hissed through his teeth, watching him, and didn't stop him.
+
+Cassian wrapped the strip around the man's chest and pulled the knot tight. As long as he watched his own hands, they didn't shake.
+
+"Cassian," Rygar started quietly.
+
+"Don't," Cassian said, voice flat. "Just sit still."
+
+Rygar leaned his head back against the bark and closed his eyes. High above them in the branches, the mountain wind finally stirred again, cold and steady through the needles.
+
+"Windmoore is three days south along the ridge," Rygar said after a minute, opening his eyes. "We move before sunrise."
+
+Cassian sat back on his heels, staring through the trunks at the orange glow below, and gave one stiff nod.`;
 
 const CHAPTER_2_TEXT = `Morning arrived grey and wet, with low cloud snagging on the cedar tops.
 

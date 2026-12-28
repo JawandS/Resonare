@@ -96,6 +96,23 @@ class MockGeminiProvider implements GeminiProvider {
       thoughtTokens: 800,
     };
     return {
+      artStyle:
+        params.existingArtStyle ||
+        "Painterly atmospheric realism in warm oil-and-gouache brushwork, natural alpine light, grounded proportions.",
+      newCharacters: [
+        {
+          name: "Cassian Graves",
+          aliases: ["Cassian"],
+          visualProfile:
+            "Fifteen-year-old mountain youth, lean wiry build, wind-chapped fair skin, tousled dark brown hair, intense grey-green eyes, patched wool tunic and scarred leather vest.",
+        },
+        {
+          name: "Corporal Rygar",
+          aliases: ["Rygar"],
+          visualProfile:
+            "Weathered forty-year-old Imperial Ranger, angular jaw with short iron-grey stubble, cold hazel eyes, travel-stained dark slate cloak with tarnished brass clasp.",
+        },
+      ],
       segments: [
         {
           title: "Dawn Logging Camp",
@@ -104,21 +121,22 @@ class MockGeminiProvider implements GeminiProvider {
           wordCount: 13,
           targetSeconds: 60,
           audioMode: "ambience",
-          audioRationale: "Crisp wind and distant axe strikes set the physical scene without music.",
+          audioRationale: "Whisper-quiet minimal acoustic atmosphere evokes cold morning stillness.",
           needsImage: true,
           imageRationale: "Opening alpine timberline establishes the world visually.",
           visualCue: "Pre-dawn misty pine logging camp on a windswept mountain ridge.",
+          characterNames: ["Cassian Graves"],
           musicalBrief: {
             title: "Mountain Dawn Wind",
             recommendedAudioMode: "ambience",
-            audioRationale: "Crisp wind and distant axe strikes.",
-            ambienceCue: "Cold alpine wind through pine needles and distant woodchop.",
+            audioRationale: "Quiet minimal acoustic atmosphere.",
+            ambienceCue: "Airy sustained cello harmonics and sparse felt piano over alpine dawn stillness.",
             mood: "Crisp solitude",
             tempoBpm: "Free-form ambience",
-            instrumentation: "None: pure environmental foley",
+            instrumentation: "Sustained solo cello harmonic, sparse felt piano",
             recommendedSeconds: 60,
-            narrativeArc: [{ timestamp: "0:00-1:00", cue: "Steady mountain wind" }],
-            promptBrief: "Subtle cold mountain wind ambience, zero instruments.",
+            narrativeArc: [{ timestamp: "0:00-1:00", cue: "Open airy cello harmonic" }],
+            promptBrief: "Ultra-minimal airy felt piano and cello harmonic.",
           },
         },
         {
@@ -132,6 +150,7 @@ class MockGeminiProvider implements GeminiProvider {
           needsImage: false,
           imageRationale: "Dialogue-driven dinner scene flows best without visual interruption.",
           visualCue: "Golden lantern-lit mountain village square with children and stew pot.",
+          characterNames: ["Cassian Graves"],
           musicalBrief: {
             title: "Lantern Hearth",
             recommendedAudioMode: "score",
@@ -156,6 +175,7 @@ class MockGeminiProvider implements GeminiProvider {
           needsImage: true,
           imageRationale: "Striking visual entrance of the Ranger out of twilight fog.",
           visualCue: "Grey-cloaked Ranger emerging from twilight fog as villagers freeze.",
+          characterNames: ["Cassian Graves", "Corporal Rygar"],
           musicalBrief: {
             title: "Hushed Warning",
             recommendedAudioMode: "silence",
@@ -813,7 +833,7 @@ test("phase 2 flags, audioMode decision (score/ambience/silence), and thematic c
   });
   assert.equal(genAmbRes.status, 202);
   await resonare.waitForPendingJobs();
-  assert.match(provider.musicCalls[0].prompt, /STRICTLY NO MUSIC/);
+  assert.match(provider.musicCalls[0].prompt, /ultra-minimal, crystal-clear atmospheric instrumental underscore/i);
   assert.match(provider.musicCalls[0].prompt, /helicopter rotor thrum/);
 
   // 3. Audio Decision: Silence blocks $0.10 Lyria call cleanly (400)
@@ -1024,6 +1044,22 @@ test("v2.0 Books -> Chapters -> Scenes automated pipeline, selective end-of-scen
   assert.equal(chapter.scenes[2].audioTake, null);
   assert.equal(chapter.scenes[2].imageStatus, "ready");
   assert.ok(chapter.scenes[2].imageTake);
+
+  // Book Art Style + Character Visual IDs were automatically extracted & injected into image prompts
+  const charsRes = await resonare.app.request(`/api/books/${book.id}/characters`, {
+    headers: bearerHeaders,
+  });
+  assert.equal(charsRes.status, 200);
+  const { characters } = (await charsRes.json()) as {
+    characters: Array<{ id: string; name: string; visualProfile: string }>;
+  };
+  assert.equal(characters.length, 2);
+  assert.ok(characters.some((c) => c.name === "Cassian Graves" && c.id.startsWith("chr_")));
+  assert.ok(characters.some((c) => c.name === "Corporal Rygar"));
+  assert.ok(provider.imageCalls.length >= 2);
+  assert.match(provider.imageCalls[0].prompt, /MANDATORY BOOK ART STYLE/);
+  assert.match(provider.imageCalls[0].prompt, /Cassian Graves/);
+  assert.match(provider.imageCalls[1].prompt, /Corporal Rygar/);
 
   // Range streaming works for chapter scene audio & image serving works
   const audioRange = await resonare.app.request(

@@ -13,12 +13,16 @@ Living backlog for asynchronous mobile-first iteration.
 | :--- | :--- | :--- | :--- |
 | `referenceStory` | `v2.0.0` | In Review | One-tap import for rewritten *Zenith Empire* Chapters 1 to 3 into a book with automatic production. |
 
+## Promoted to Core (`v2.1.0`)
+- **Book Art Style Bible & Character Visual IDs:** Automatically extracts a persistent book `artStyle` and canonical `book_characters` (`chr_*` IDs + visual sheets) and injects them into every scene illustration prompt for consistent character appearances across chapters.
+- **Clean Mobile Reader & Continuous Audio Flow:** Single-row sticky reading bar, clean book prose without active-scene border highlights or inline audio badges, crystal-clear minimal acoustic `ambience` underscore, tonal-pivot scene splitting, and rewritten *Zenith Empire* Chapter 1.
+
 ## Promoted to Core (`v2.0.0`)
 - **Books -> Chapters -> Scenes architecture:** Mobile-first book library, automated chapter-to-scene splitting, automatic `Score` / `Ambience` / `Silence` classification, selective end-of-scene illustrations (`needsImage`), continuous Reading Mode with equal-power audio crossfading across scenes, `400 WPM` calibration, and Bearer-authenticated management API.
 - Removed superseded manual storyboard buttons and promoted flags (`audioDecision`, `sceneChunking`, `readerMode`) with zero dead code.
 
 ## Up Next (Queued Ideas)
 1. **Public Shareable Chapter Reader (`/read/:chapterId`):** Share an entire produced chapter with Open Graph social preview so anyone can read and experience crossfading audio + closing scene artwork without passphrase.
-2. **Cross-Scene Visual Style Bible:** Extract a shared art-direction palette/character sheet for a Book so all end-of-scene illustrations across chapters share consistent character appearance and brushwork.
-3. **Cross-Scene Musical Continuity:** Pass prior scene key/motif metadata into adjacent `score` generations so multi-scene chapters sound like one cohesive film score.
+2. **Cross-Scene Musical Continuity:** Pass prior scene key/motif metadata into adjacent `score` generations so multi-scene chapters sound like one cohesive film score.
+3. **Reference Image Conditioning:** Pass a generated character portrait or previous scene frame alongside Character Visual IDs for even tighter multi-chapter likeness lock.
 4. **Paged vs Scroll Reader Option (if requested):** Optional paginated reading mode alongside continuous scroll.

@@ -4,6 +4,7 @@ import {
   countWords,
   formatDuration,
   type AudioMode,
+  type BookCharacter,
   type Chapter,
   type ChapterKind,
   type ChapterScene,
@@ -52,10 +53,18 @@ export interface ChunkSceneParams {
   sceneText: string;
   kind?: ChapterKind;
   direction?: string;
+  existingArtStyle?: string;
+  existingCharacters?: BookCharacter[];
   minSeconds: number;
   maxSeconds: number;
   readingWpm: number;
   vocalMode: VocalMode;
+}
+
+export interface CharacterProfileDraft {
+  name: string;
+  aliases: string[];
+  visualProfile: string;
 }
 
 export interface SceneChunkDraft {
@@ -69,10 +78,13 @@ export interface SceneChunkDraft {
   needsImage: boolean;
   imageRationale: string;
   visualCue: string;
+  characterNames: string[];
   musicalBrief: MusicalBrief;
 }
 
 export interface ChunkSceneResult {
+  artStyle: string;
+  newCharacters: CharacterProfileDraft[];
   segments: SceneChunkDraft[];
   interactionId: string | null;
   usage: TokenUsage;
@@ -211,6 +223,36 @@ const MUSICAL_BRIEF_SCHEMA = {
 const SCENE_CHUNKS_SCHEMA = {
   type: "object",
   properties: {
+    artStyle: {
+      type: "string",
+      description:
+        "Unified visual art direction bible for the entire book (painting medium, brushwork, lighting palette, lens/framing style, atmospheric texture) so every illustration across all chapters looks painted by the exact same artist. Reuse existingArtStyle verbatim if provided.",
+    },
+    newCharacters: {
+      type: "array",
+      description:
+        "Canonical visual identity profiles for every named or recurring character appearing in this text (reuse existing character appearances verbatim if provided; add any new characters with concrete immutable visual traits: approximate age, face shape, skin tone, hair color/style, eye color, build, posture, and signature clothing/gear).",
+      items: {
+        type: "object",
+        properties: {
+          name: {
+            type: "string",
+            description: "Canonical character name (e.g. 'Cassian Graves', 'Corporal Rygar').",
+          },
+          aliases: {
+            type: "array",
+            items: { type: "string" },
+            description: "Alternate names, titles, or short forms used in prose (e.g. ['Cassian', 'Cass']).",
+          },
+          visualProfile: {
+            type: "string",
+            description:
+              "Concrete, consistent visual appearance sheet (age, build, facial features, hair, eyes, clothing, distinguishing marks) used across every scene image featuring this character.",
+          },
+        },
+        required: ["name", "aliases", "visualProfile"],
+      },
+    },
     segments: {
       type: "array",
       description:
@@ -235,7 +277,7 @@ const SCENE_CHUNKS_SCHEMA = {
           needsImage: {
             type: "boolean",
             description:
-              "True ONLY if this scene has a strong, memorable visual centerpiece or emotional climax that genuinely benefits from a widescreen illustration displayed at the end of the scene. False for dialogue-heavy, transitional, or quiet scenes where an image would interrupt reading flow.",
+              "True for scenes with a distinct setting, character reveal, emotional turning point, or visual set-piece (typically most scenes in a chapter: 3 to 5 images in a 5-scene chapter). False only for brief, purely transitional passages.",
           },
           imageRationale: {
             type: "string",
@@ -247,6 +289,12 @@ const SCENE_CHUNKS_SCHEMA = {
             description:
               "One vivid widescreen visual description of this scene's setting, lighting, composition, and mood for editorial artwork (no text/letters).",
           },
+          characterNames: {
+            type: "array",
+            items: { type: "string" },
+            description:
+              "Canonical names of characters visually present in this scene's closing illustration (must match names in newCharacters or existingCharacters).",
+          },
           brief: MUSICAL_BRIEF_SCHEMA,
         },
         required: [
@@ -256,12 +304,13 @@ const SCENE_CHUNKS_SCHEMA = {
           "needsImage",
           "imageRationale",
           "visualCue",
+          "characterNames",
           "brief",
         ],
       },
     },
   },
-  required: ["segments"],
+  required: ["artStyle", "newCharacters", "segments"],
 };
 
 function buildAnalysisPrompt(params: AnalyzeSceneParams): string {
@@ -323,15 +372,33 @@ function buildChunkPrompt(params: ChunkSceneParams): string {
     : "User overall direction: None specified.";
   const isSingleScene = params.kind === "scene";
 
+  const artStyleBlock = params.existingArtStyle?.trim()
+    ? `EXISTING BOOK ART STYLE (keep verbatim in artStyle): ${params.existingArtStyle.trim()}`
+    : "BOOK ART STYLE: Define a rich, cohesive painted editorial illustration style (specific brushwork, color temperature, atmospheric lighting, grounded realism) that fits this entire book.";
+
+  const characterBlock =
+    params.existingCharacters && params.existingCharacters.length > 0
+      ? [
+          "EXISTING BOOK CHARACTERS (preserve their exact canonical names and visual appearance; only add genuinely new characters):",
+          ...params.existingCharacters.map(
+            (ch) =>
+              `- [${ch.id}] ${ch.name}${ch.aliases.length > 0 ? ` (aliases: ${ch.aliases.join(", ")})` : ""}: ${ch.visualProfile}`,
+          ),
+        ].join("\n")
+      : "BOOK CHARACTERS: Extract every named recurring character into newCharacters with concrete, immutable physical appearance details (approximate age, face, hair, eyes, build, clothing) so illustrations remain visually consistent across every scene and chapter.";
+
   return [
     "You are a supervising film sound designer and illustrated-edition art director preparing a book chapter for an immersive continuous reading experience.",
     "Read the ENTIRE text below carefully (zero truncation).",
     isSingleScene
       ? "Keep the text as 1 cohesive scene (segments array of length 1) preserving the entire text verbatim."
-      : "Identify where meaningful THEMATIC, EMOTIONAL, PACING, OR SETTING SHIFTS occur (including explicit scene breaks like '* * *' as well as clear tonal turns) and split the chapter into 1 to 6 sequential scenes covering the ENTIRE text verbatim in exact reading order (every paragraph appears once).",
+      : "Split the chapter into 1 to 6 sequential scenes covering the ENTIRE text verbatim in exact reading order (every paragraph appears once). ALWAYS split on explicit '* * *' scene breaks AND whenever there is a major tonal or emotional pivot (for example: NEVER merge warm domestic warmth with a sudden tense arrival or creeping dread in one scene — split them so each scene's music nails the exact emotional voltage).",
+    artStyleBlock,
+    characterBlock,
     "Rules for each scene:",
-    "- AUDIO MODE ('score' | 'ambience' | 'silence'): Judge like prestige cinema. Vary thoughtfully across scenes: use 'ambience' for grounded environmental passages (e.g. cold pine wind and axe work, distant helicopter rotors, rain on glass) with zero melody; use 'score' when music genuinely elevates emotion or climax; use 'silence' ($0.00) when stark stillness or abrupt hush hits hardest.",
-    "- VISUAL DECISION (needsImage: true | false): Be selective like a fine illustrated novel! Display an illustration at the END of a scene ONLY when that scene has a vivid visual set-piece, unforgettable setting reveal, or climactic moment (typically 1 to 2 images in a 4-scene chapter, NOT every scene). Set needsImage=false for transitional or dialogue-focused beats.",
+    "- AUDIO MODE ('score' | 'ambience' | 'silence'): Prioritize continuous, seamless listening flow. Avoid abrupt dead 'silence' between scored scenes because dropping to complete digital silence feels jarring during continuous reading. Choose 'ambience' for quiet, grounded, observational, or aftermath passages — design 'ambience' as crystal-clear, ultra-minimal atmospheric acoustic underscore (1/5 density: warm sustained cello harmonics, sparse felt piano, airy open reverb — NOT muffled foley noise). Choose 'score' when emotional warmth, electric creeping tension, dread, or action genuinely calls for developed musical motion (taut bowed strings, understated pulse, controlled suspense — never bloated trailer bombast or goofy comedy).",
+    "- VISUAL DECISION (needsImage: true | false): Illustrate generously like a prestige illustrated edition! Set needsImage=true for every scene that has a distinct location, memorable character moment, rising tension, or emotional turning point (typically 3 to 5 scenes in a 5-scene chapter). Set needsImage=false only for brief, purely transitional connective beats.",
+    "- CHARACTER CONTINUITY: Populate characterNames for every scene with the exact canonical names of characters who appear visually in that scene's closing illustration.",
     "- Guard against BOTH over-intense blockbuster action tropes AND goofy/quirky comedy tropes.",
     `- Align each scene's brief.recommendedSeconds to that scene's word count at ${params.readingWpm} WPM, clamped to ${params.minSeconds}s (${minLabel})..${params.maxSeconds}s (${maxLabel}).`,
     `- Vocal setting (for score scenes): ${params.vocalMode === "vocal" ? "Vocal allowed" : "Strictly instrumental"}.`,
@@ -375,19 +442,22 @@ function buildAudioPromptFromSpec(spec: {
     const cue =
       spec.musicalBrief?.ambienceCue?.trim() ||
       spec.musicalBrief?.promptBrief?.trim() ||
-      "Subtle realistic environmental room tone and natural atmospheric background ambience matching the setting.";
+      "Quiet, open, airy minimal acoustic atmosphere evoking the scene's natural stillness.";
+    const mood = spec.musicalBrief?.mood?.trim() || "Quiet, clear, grounded stillness";
     const lines: string[] = [
-      "Create a purely non-musical, subtle diegetic environmental soundbed / cinema field recording for reading immersion.",
+      "Compose an ultra-minimal, crystal-clear atmospheric instrumental underscore designed to sit quietly beneath reading prose (in the transparent acoustic tradition of Max Richter, Ólafur Arnalds, and Gustavo Santaolalla).",
       lengthDirective,
-      "STRICTLY NO MUSIC: no melody, no chords, no musical instruments, no piano, no strings, no guitars, no drums, no beats, no synth pads, no vocals, no singing, and no dramatic thriller risers.",
-      `Environmental soundscape focus: ${cue}`,
-      "Keep dynamics very gentle, steady, spacious, and unobtrusive so it sits quietly behind reading prose.",
+      "Strictly instrumental only: no vocals, no lyrics, no drums, no percussion, no heavy bass rumble, and no dramatic swells.",
+      "PRODUCTION CLARITY (CRITICAL): Use clean, natural, bright, open acoustic studio acoustics — soft sustained cello harmonics, whisper-quiet sparse felt piano notes with generous silence between phrases, and delicate airy strings. Strictly avoid muffled underwater low-pass filtering, murky sub-bass drones, swirling phaser artifacts, or distorted synthetic noise trying to mimic raw sound effects.",
+      `Atmospheric mood: ${mood}`,
+      `Scene atmosphere inspiration: ${cue}`,
+      "Keep energy ceiling at 1/5: transparent, spacious, unhurried, and deeply pleasant for focused reading.",
     ];
     if (spec.direction.trim()) {
       lines.push(`User direction: ${spec.direction.trim()}`);
     }
     if (spec.musicalBrief?.narrativeArc && spec.musicalBrief.narrativeArc.length > 0) {
-      lines.push("Subtle environmental shifts:");
+      lines.push("Gentle atmospheric phrasing:");
       for (const beat of spec.musicalBrief.narrativeArc) {
         lines.push(`- ${beat.timestamp}: ${beat.cue}`);
       }
@@ -523,7 +593,11 @@ export function buildChapterSceneMusicPrompt(chapter: Chapter, scene: ChapterSce
   });
 }
 
-export function buildChapterSceneImagePrompt(chapter: Chapter, scene: ChapterScene): string {
+export function buildChapterSceneImagePrompt(
+  chapter: Chapter,
+  scene: ChapterScene,
+  bookCharacters: BookCharacter[] = chapter.characters ?? [],
+): string {
   const excerpt = scene.excerpt.trim().slice(0, 4500);
   const lines: string[] = [
     "Create an evocative, cinematic widescreen editorial illustration designed to sit cleanly at the close of this book scene.",
@@ -532,6 +606,25 @@ export function buildChapterSceneImagePrompt(chapter: Chapter, scene: ChapterSce
     `Chapter: ${chapter.title}`,
     `Scene: ${scene.title}`,
   ];
+  if (chapter.artStyle?.trim()) {
+    lines.push(
+      `MANDATORY BOOK ART STYLE (maintain exact visual continuity across every illustration in this book): ${chapter.artStyle.trim()}`,
+    );
+  }
+  const sceneSearchText = `${scene.title}\n${scene.visualCue}\n${excerpt}`.toLowerCase();
+  const explicitNames = new Set((scene.characterNames ?? []).map((n) => n.trim().toLowerCase()));
+  const matchedCharacters = bookCharacters.filter((ch) => {
+    const names = [ch.name, ...ch.aliases].map((n) => n.trim().toLowerCase()).filter(Boolean);
+    return names.some((n) => explicitNames.has(n) || sceneSearchText.includes(n));
+  });
+  if (matchedCharacters.length > 0) {
+    lines.push(
+      "CHARACTER VISUAL IDENTITY SHEET (depict each character below with these exact consistent physical features, age, hair, face, and attire):",
+    );
+    for (const ch of matchedCharacters) {
+      lines.push(`- [${ch.id}] ${ch.name}: ${ch.visualProfile}`);
+    }
+  }
   if (scene.visualCue.trim()) {
     lines.push(`Visual composition cue: ${scene.visualCue.trim()}`);
   }
@@ -775,6 +868,12 @@ export class LiveGeminiProvider implements GeminiProvider {
       }
 
       const parsed = JSON.parse(text) as {
+        artStyle?: string;
+        newCharacters?: Array<{
+          name?: string;
+          aliases?: string[];
+          visualProfile?: string;
+        }>;
         segments?: Array<{
           title?: string;
           excerpt?: string;
@@ -782,9 +881,23 @@ export class LiveGeminiProvider implements GeminiProvider {
           needsImage?: boolean;
           imageRationale?: string;
           visualCue?: string;
+          characterNames?: string[];
           brief?: Partial<MusicalBrief>;
         }>;
       };
+
+      const artStyle = String(parsed.artStyle ?? params.existingArtStyle ?? "").trim();
+      const newCharacters: CharacterProfileDraft[] = Array.isArray(parsed.newCharacters)
+        ? parsed.newCharacters
+            .map((ch) => ({
+              name: String(ch?.name ?? "").trim(),
+              aliases: Array.isArray(ch?.aliases)
+                ? ch.aliases.map((a) => String(a ?? "").trim()).filter(Boolean)
+                : [],
+              visualProfile: String(ch?.visualProfile ?? "").trim(),
+            }))
+            .filter((ch) => ch.name.length > 0 && ch.visualProfile.length > 0)
+        : [];
 
       const rawSegments = Array.isArray(parsed.segments) ? parsed.segments : [];
       if (rawSegments.length === 0) {
@@ -806,8 +919,11 @@ export class LiveGeminiProvider implements GeminiProvider {
           : alignment.targetSeconds;
         const audioMode = normalizeAudioMode(rawBrief.recommendedAudioMode);
         const audioRationale = String(rawBrief.audioRationale ?? "").trim();
-        const needsImage = typeof seg?.needsImage === "boolean" ? seg.needsImage : idx === 0;
+        const needsImage = typeof seg?.needsImage === "boolean" ? seg.needsImage : true;
         const imageRationale = String(seg?.imageRationale ?? "").trim();
+        const characterNames = Array.isArray(seg?.characterNames)
+          ? seg.characterNames.map((n) => String(n ?? "").trim()).filter(Boolean)
+          : [];
 
         const musicalBrief: MusicalBrief = {
           title: String(rawBrief.title ?? seg?.title ?? `Scene ${idx + 1}`).trim(),
@@ -841,6 +957,7 @@ export class LiveGeminiProvider implements GeminiProvider {
           needsImage,
           imageRationale,
           visualCue: String(seg?.visualCue ?? "").trim(),
+          characterNames,
           musicalBrief,
         };
       });
@@ -849,6 +966,8 @@ export class LiveGeminiProvider implements GeminiProvider {
       const costUsd = calculateAnalysisCostUsd(usage);
 
       return {
+        artStyle,
+        newCharacters,
         segments,
         interactionId: interaction.id ?? null,
         usage,

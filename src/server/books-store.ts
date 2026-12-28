@@ -7,6 +7,7 @@ import {
   type AssetStatus,
   type AudioMode,
   type Book,
+  type BookCharacter,
   type BookSummary,
   type Chapter,
   type ChapterAudioTake,
@@ -25,7 +26,18 @@ interface BookRow {
   title: string;
   author: string;
   synopsis: string;
+  art_style: string;
   reading_wpm: number;
+  created_at: string;
+  updated_at: string;
+}
+
+interface BookCharacterRow {
+  id: string;
+  book_id: string;
+  name: string;
+  aliases_json: string;
+  visual_profile: string;
   created_at: string;
   updated_at: string;
 }
@@ -59,6 +71,7 @@ interface ChapterSceneRow {
   needs_image: number;
   image_rationale: string;
   visual_cue: string;
+  character_names_json: string;
   musical_brief_json: string | null;
   audio_status: string;
   image_status: string;
@@ -103,6 +116,7 @@ export interface CreateBookInput {
   title: string;
   author?: string;
   synopsis?: string;
+  artStyle?: string;
   readingWpm?: number;
 }
 
@@ -110,7 +124,14 @@ export interface UpdateBookInput {
   title?: string;
   author?: string;
   synopsis?: string;
+  artStyle?: string;
   readingWpm?: number;
+}
+
+export interface BookCharacterDraftInput {
+  name: string;
+  aliases?: string[];
+  visualProfile: string;
 }
 
 export interface CreateChapterInput {
@@ -137,6 +158,7 @@ export interface ChapterSceneDraftInput {
   needsImage: boolean;
   imageRationale: string;
   visualCue: string;
+  characterNames?: string[];
   musicalBrief: MusicalBrief | null;
 }
 
@@ -148,6 +170,7 @@ export interface UpdateChapterSceneInput {
   needsImage?: boolean;
   imageRationale?: string;
   visualCue?: string;
+  characterNames?: string[];
   musicalBrief?: MusicalBrief | null;
   activeTakeId?: string | null;
   activeImageId?: string | null;
@@ -164,6 +187,28 @@ function parseBrief(raw: string | null): MusicalBrief | null {
   } catch {
     return null;
   }
+}
+
+function parseStringArray(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map((x) => String(x).trim()).filter(Boolean) : [];
+  } catch {
+    return [];
+  }
+}
+
+function rowToCharacter(row: BookCharacterRow): BookCharacter {
+  return {
+    id: row.id,
+    bookId: row.book_id,
+    name: row.name,
+    aliases: parseStringArray(row.aliases_json),
+    visualProfile: row.visual_profile,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
 }
 
 function deriveChapterTitle(text: string, fallbackPos: number, explicit?: string): string {
@@ -226,7 +271,18 @@ export class BooksStore {
         title TEXT NOT NULL,
         author TEXT NOT NULL DEFAULT '',
         synopsis TEXT NOT NULL DEFAULT '',
+        art_style TEXT NOT NULL DEFAULT '',
         reading_wpm INTEGER NOT NULL DEFAULT ${DEFAULT_READING_WPM},
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS book_characters (
+        id TEXT PRIMARY KEY,
+        book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        aliases_json TEXT NOT NULL DEFAULT '[]',
+        visual_profile TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -260,6 +316,7 @@ export class BooksStore {
         needs_image INTEGER NOT NULL DEFAULT 0,
         image_rationale TEXT NOT NULL DEFAULT '',
         visual_cue TEXT NOT NULL DEFAULT '',
+        character_names_json TEXT NOT NULL DEFAULT '[]',
         musical_brief_json TEXT,
         audio_status TEXT NOT NULL DEFAULT 'idle' CHECK (audio_status IN ('idle', 'generating', 'ready', 'skipped', 'failed')),
         image_status TEXT NOT NULL DEFAULT 'idle' CHECK (image_status IN ('idle', 'generating', 'ready', 'skipped', 'failed')),
@@ -304,12 +361,32 @@ export class BooksStore {
       );
 
       CREATE INDEX IF NOT EXISTS idx_chapters_book_id ON chapters(book_id, position);
+      CREATE INDEX IF NOT EXISTS idx_book_characters_book_id ON book_characters(book_id, name);
       CREATE INDEX IF NOT EXISTS idx_chapter_scenes_chapter_id ON chapter_scenes(chapter_id, position);
       CREATE INDEX IF NOT EXISTS idx_scene_audio_takes_scene ON scene_audio_takes(chapter_scene_id, version);
       CREATE INDEX IF NOT EXISTS idx_scene_image_takes_scene ON scene_image_takes(chapter_scene_id, version);
     `);
 
+    this.ensureMigrations();
     this.recoverInterrupted();
+  }
+
+  private hasColumn(table: string, colName: string): boolean {
+    const cols = this.db
+      .prepare(`PRAGMA table_info(${table})`)
+      .all() as unknown as Array<{ name: string }>;
+    return cols.some((c) => c.name === colName);
+  }
+
+  private ensureMigrations(): void {
+    if (!this.hasColumn("books", "art_style")) {
+      this.db.exec(`ALTER TABLE books ADD COLUMN art_style TEXT NOT NULL DEFAULT ''`);
+    }
+    if (!this.hasColumn("chapter_scenes", "character_names_json")) {
+      this.db.exec(
+        `ALTER TABLE chapter_scenes ADD COLUMN character_names_json TEXT NOT NULL DEFAULT '[]'`,
+      );
+    }
   }
 
   recoverInterrupted(): number {
@@ -390,6 +467,99 @@ export class BooksStore {
     }));
   }
 
+  listBookCharacters(bookId: string): BookCharacter[] {
+    const rows = this.db
+      .prepare(`SELECT * FROM book_characters WHERE book_id = ? ORDER BY created_at ASC, name ASC`)
+      .all(bookId) as unknown as BookCharacterRow[];
+    return rows.map(rowToCharacter);
+  }
+
+  upsertBookCharacters(bookId: string, drafts: BookCharacterDraftInput[]): BookCharacter[] {
+    const existing = this.listBookCharacters(bookId);
+    const now = new Date().toISOString();
+
+    for (const draft of drafts) {
+      const name = draft.name.trim();
+      const visualProfile = draft.visualProfile.trim();
+      if (!name || !visualProfile) continue;
+
+      const lower = name.toLowerCase();
+      const match = existing.find(
+        (c) =>
+          c.name.toLowerCase() === lower ||
+          c.aliases.some((a) => a.toLowerCase() === lower),
+      );
+      const aliases = Array.from(
+        new Set([...(match?.aliases ?? []), ...(draft.aliases ?? []).map((a) => a.trim()).filter(Boolean)]),
+      );
+
+      if (match) {
+        this.db
+          .prepare(`
+            UPDATE book_characters
+            SET aliases_json = ?,
+                visual_profile = CASE WHEN LENGTH(visual_profile) < 20 THEN ? ELSE visual_profile END,
+                updated_at = ?
+            WHERE id = ?
+          `)
+          .run(JSON.stringify(aliases), visualProfile, now, match.id);
+      } else {
+        const id = makeId("chr");
+        this.db
+          .prepare(`
+            INSERT INTO book_characters (id, book_id, name, aliases_json, visual_profile, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+          `)
+          .run(id, bookId, name, JSON.stringify(aliases), visualProfile, now, now);
+        existing.push({
+          id,
+          bookId,
+          name,
+          aliases,
+          visualProfile,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+    }
+
+    return this.listBookCharacters(bookId);
+  }
+
+  updateBookCharacter(
+    characterId: string,
+    patch: { name?: string; aliases?: string[]; visualProfile?: string },
+  ): BookCharacter | null {
+    const row = this.db
+      .prepare(`SELECT * FROM book_characters WHERE id = ?`)
+      .get(characterId) as unknown as BookCharacterRow | undefined;
+    if (!row) return null;
+    const existing = rowToCharacter(row);
+    const now = new Date().toISOString();
+    const name = patch.name !== undefined ? patch.name.trim() || existing.name : existing.name;
+    const aliases = patch.aliases !== undefined ? patch.aliases : existing.aliases;
+    const visualProfile =
+      patch.visualProfile !== undefined ? patch.visualProfile.trim() : existing.visualProfile;
+
+    this.db
+      .prepare(`
+        UPDATE book_characters
+        SET name = ?, aliases_json = ?, visual_profile = ?, updated_at = ?
+        WHERE id = ?
+      `)
+      .run(name, JSON.stringify(aliases), visualProfile, now, characterId);
+
+    const updated = this.db
+      .prepare(`SELECT * FROM book_characters WHERE id = ?`)
+      .get(characterId) as unknown as BookCharacterRow;
+    return rowToCharacter(updated);
+  }
+
+  deleteBookCharacter(characterId: string): boolean {
+    const res = this.db.prepare(`DELETE FROM book_characters WHERE id = ?`).run(characterId);
+    return Number(res.changes) > 0;
+  }
+
   listBooks(): BookSummary[] {
     const rows = this.db
       .prepare(`SELECT * FROM books ORDER BY updated_at DESC`)
@@ -397,14 +567,17 @@ export class BooksStore {
 
     return rows.map((row) => {
       const chapters = this.getChapterSummariesForBook(row.id);
+      const characters = this.listBookCharacters(row.id);
       const totalCostUsd = roundUsd(chapters.reduce((sum, ch) => sum + ch.totalCostUsd, 0));
       return {
         id: row.id,
         title: row.title,
         author: row.author,
         synopsis: row.synopsis,
+        artStyle: row.art_style ?? "",
         readingWpm: normalizeReadingWpm(row.reading_wpm),
         chapterCount: chapters.length,
+        characterCount: characters.length,
         totalCostUsd,
         updatedAt: row.updated_at,
         chapters,
@@ -418,16 +591,19 @@ export class BooksStore {
       .get(bookId) as unknown as BookRow | undefined;
     if (!row) return null;
     const chapters = this.getChapterSummariesForBook(row.id);
+    const characters = this.listBookCharacters(row.id);
     const totalCostUsd = roundUsd(chapters.reduce((sum, ch) => sum + ch.totalCostUsd, 0));
     return {
       id: row.id,
       title: row.title,
       author: row.author,
       synopsis: row.synopsis,
+      artStyle: row.art_style ?? "",
       readingWpm: normalizeReadingWpm(row.reading_wpm),
       totalCostUsd,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
+      characters,
       chapters,
     };
   }
@@ -445,14 +621,15 @@ export class BooksStore {
     const title = input.title.trim().slice(0, 140) || "Untitled Book";
     const author = (input.author ?? "").trim().slice(0, 120);
     const synopsis = (input.synopsis ?? "").trim();
+    const artStyle = (input.artStyle ?? "").trim();
     const readingWpm = normalizeReadingWpm(input.readingWpm);
 
     this.db
       .prepare(`
-        INSERT INTO books (id, title, author, synopsis, reading_wpm, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO books (id, title, author, synopsis, art_style, reading_wpm, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `)
-      .run(id, title, author, synopsis, readingWpm, now, now);
+      .run(id, title, author, synopsis, artStyle, readingWpm, now, now);
 
     return this.getBook(id)!;
   }
@@ -464,16 +641,17 @@ export class BooksStore {
     const title = patch.title !== undefined ? patch.title.trim().slice(0, 140) || existing.title : existing.title;
     const author = patch.author !== undefined ? patch.author.trim().slice(0, 120) : existing.author;
     const synopsis = patch.synopsis !== undefined ? patch.synopsis.trim() : existing.synopsis;
+    const artStyle = patch.artStyle !== undefined ? patch.artStyle.trim() : existing.artStyle;
     const readingWpm =
       patch.readingWpm !== undefined ? normalizeReadingWpm(patch.readingWpm) : existing.readingWpm;
 
     this.db
       .prepare(`
         UPDATE books
-        SET title = ?, author = ?, synopsis = ?, reading_wpm = ?, updated_at = ?
+        SET title = ?, author = ?, synopsis = ?, art_style = ?, reading_wpm = ?, updated_at = ?
         WHERE id = ?
       `)
-      .run(title, author, synopsis, readingWpm, now, bookId);
+      .run(title, author, synopsis, artStyle, readingWpm, now, bookId);
 
     return this.getBook(bookId);
   }
@@ -543,6 +721,7 @@ export class BooksStore {
       needsImage: Number(row.needs_image) === 1,
       imageRationale: row.image_rationale,
       visualCue: row.visual_cue,
+      characterNames: parseStringArray(row.character_names_json),
       musicalBrief: parseBrief(row.musical_brief_json),
       audioStatus: row.audio_status as AssetStatus,
       imageStatus: row.image_status as AssetStatus,
@@ -561,12 +740,14 @@ export class BooksStore {
   getChapter(chapterId: string): Chapter | null {
     const row = this.db
       .prepare(`
-        SELECT c.*, b.title AS book_title, b.reading_wpm
+        SELECT c.*, b.title AS book_title, b.art_style, b.reading_wpm
         FROM chapters c
         JOIN books b ON b.id = c.book_id
         WHERE c.id = ?
       `)
-      .get(chapterId) as unknown as (ChapterRow & { book_title: string; reading_wpm: number }) | undefined;
+      .get(chapterId) as unknown as
+      | (ChapterRow & { book_title: string; art_style: string; reading_wpm: number })
+      | undefined;
     if (!row) return null;
 
     const sceneRows = this.db
@@ -585,6 +766,8 @@ export class BooksStore {
       id: row.id,
       bookId: row.book_id,
       bookTitle: row.book_title,
+      artStyle: row.art_style ?? "",
+      characters: this.listBookCharacters(row.book_id),
       readingWpm: normalizeReadingWpm(row.reading_wpm),
       position: Number(row.position),
       title: row.title,
@@ -747,10 +930,10 @@ export class BooksStore {
       const insert = this.db.prepare(`
         INSERT INTO chapter_scenes (
           id, chapter_id, position, title, excerpt, shift_reason, word_count, target_seconds,
-          audio_mode, audio_rationale, needs_image, image_rationale, visual_cue,
+          audio_mode, audio_rationale, needs_image, image_rationale, visual_cue, character_names_json,
           musical_brief_json, audio_status, image_status, last_error,
           active_take_id, active_image_id, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)
       `);
 
       for (let i = 0; i < drafts.length; i++) {
@@ -772,6 +955,7 @@ export class BooksStore {
           d.needsImage ? 1 : 0,
           d.imageRationale,
           d.visualCue,
+          JSON.stringify(d.characterNames ?? []),
           d.musicalBrief ? JSON.stringify(d.musicalBrief) : null,
           audioStatus,
           imageStatus,
@@ -807,10 +991,10 @@ export class BooksStore {
       .prepare(`
         INSERT INTO chapter_scenes (
           id, chapter_id, position, title, excerpt, shift_reason, word_count, target_seconds,
-          audio_mode, audio_rationale, needs_image, image_rationale, visual_cue,
+          audio_mode, audio_rationale, needs_image, image_rationale, visual_cue, character_names_json,
           musical_brief_json, audio_status, image_status, last_error,
           active_take_id, active_image_id, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)
       `)
       .run(
         id,
@@ -826,6 +1010,7 @@ export class BooksStore {
         draft.needsImage ? 1 : 0,
         draft.imageRationale,
         draft.visualCue,
+        JSON.stringify(draft.characterNames ?? []),
         draft.musicalBrief ? JSON.stringify(draft.musicalBrief) : null,
         mode === "silence" ? "skipped" : "idle",
         draft.needsImage ? "idle" : "skipped",

@@ -189,18 +189,53 @@ export function ChapterReader({
 
   return (
     <div className="chapter-workspace">
-      {/* Sticky Reading Mode Audio & Telemetry Bar */}
+      {/* Single-Row Sticky Reading Mode Audio Bar */}
       <div className="reader-sticky-bar">
-        <div className="reader-sticky-left">
-          <button
-            type="button"
-            className={`btn${readingMode ? " btn-primary" : ""}`}
-            disabled={!hasAnyAudio && chapter.scenes.length === 0}
-            onClick={() => void toggleReadingMode()}
-          >
-            {readingMode ? icons.pause : icons.play}
-            <span>{readingMode ? "Pause Reading" : "Read Mode"}</span>
-          </button>
+        <button
+          type="button"
+          className={`btn reader-play-btn${readingMode ? " btn-primary" : ""}`}
+          disabled={!hasAnyAudio && chapter.scenes.length === 0}
+          onClick={() => void toggleReadingMode()}
+        >
+          {readingMode ? icons.pause : icons.play}
+          <span>{readingMode ? "Pause" : "Read"}</span>
+        </button>
+
+        <div className="reader-sticky-meta tabular">
+          {activeScene ? (
+            <span className="reader-active-cue">
+              {audioState === "blending" ? (
+                <span className="status-live">Blending...</span>
+              ) : (
+                <>
+                  <span>
+                    {activeScene.position}/{chapter.scenes.length}
+                  </span>
+                  <span aria-hidden="true"> · </span>
+                  <span className={readingMode && activeScene.audioTake ? "status-live" : ""}>
+                    {audioModeBadge(activeScene.audioMode)}
+                  </span>
+                </>
+              )}
+              <span aria-hidden="true"> · </span>
+              <span>{liveWpm ? `${liveWpm}` : `${chapter.readingWpm}`} WPM</span>
+            </span>
+          ) : (
+            <span>{chapter.readingWpm} WPM</span>
+          )}
+          {liveWpm && liveWpm !== savedWpm && liveWpm !== chapter.readingWpm && (
+            <button
+              type="button"
+              className="reader-save-wpm"
+              disabled={savingWpm}
+              onClick={() => void handleSaveLiveWpm()}
+            >
+              {savingWpm ? "..." : `Save ${liveWpm}`}
+            </button>
+          )}
+        </div>
+
+        <div className="reader-sticky-actions">
           {readingMode && hasAnyAudio && (
             <button
               type="button"
@@ -211,69 +246,15 @@ export function ChapterReader({
               {muted ? icons.volumeOff : icons.volumeOn}
             </button>
           )}
-        </div>
-
-        <div className="reader-sticky-meta tabular">
-          {activeScene && (
-            <span className="reader-active-cue">
-              <span className="beat-num">#{activeScene.position}</span>{" "}
-              {activeScene.title} ·{" "}
-              <span className={activeScene.audioMode === "silence" ? "" : "status-live"}>
-                {audioState === "blending"
-                  ? "Blending..."
-                  : activeScene.audioMode === "silence"
-                    ? "Silence"
-                    : readingMode && activeScene.audioTake
-                      ? `${audioModeBadge(activeScene.audioMode)} Playing`
-                      : audioModeBadge(activeScene.audioMode)}
-              </span>
-            </span>
-          )}
-          <span className="reader-wpm-group">
-            <span>{liveWpm ? `${liveWpm} WPM` : `${chapter.readingWpm} WPM`}</span>
-            {liveWpm && liveWpm !== savedWpm && liveWpm !== chapter.readingWpm && (
-              <button
-                type="button"
-                className="reader-save-wpm"
-                disabled={savingWpm}
-                onClick={() => void handleSaveLiveWpm()}
-              >
-                {savingWpm ? "..." : `Save ${liveWpm}`}
-              </button>
-            )}
-          </span>
-        </div>
-
-        <div className="reader-sticky-actions">
           <button
             type="button"
             className={`icon-btn${showDirectorNotes ? " icon-btn-active" : ""}`}
-            aria-label="Toggle scene breakdown notes"
+            aria-label="Toggle chapter notes and cast visual IDs"
             aria-pressed={showDirectorNotes}
-            title="Scene breakdown & director notes"
+            title="Director notes & cast visual IDs"
             onClick={() => setShowDirectorNotes((prev) => !prev)}
           >
             {icons.info}
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Append scene to chapter"
-            title="Add scene to chapter"
-            disabled={isProducing}
-            onClick={onOpenAddScene}
-          >
-            {icons.plus}
-          </button>
-          <button
-            type="button"
-            className="icon-btn icon-btn-danger"
-            aria-label="Delete chapter"
-            title="Delete chapter"
-            disabled={isProducing}
-            onClick={onDeleteChapter}
-          >
-            {icons.trash}
           </button>
         </div>
       </div>
@@ -311,7 +292,31 @@ export function ChapterReader({
       <div className="chapter-scroll" ref={scrollContainerRef}>
         <article className="chapter-reading-column">
           <header className="chapter-title-header">
-            <div className="chapter-book-kicker">{chapter.bookTitle}</div>
+            <div className="chapter-title-top">
+              <div className="chapter-book-kicker">{chapter.bookTitle}</div>
+              <div className="chapter-header-actions">
+                <button
+                  type="button"
+                  className="icon-btn icon-btn-sm"
+                  aria-label="Append scene to chapter"
+                  title="Add scene to chapter"
+                  disabled={isProducing}
+                  onClick={onOpenAddScene}
+                >
+                  {icons.plus}
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn icon-btn-sm icon-btn-danger"
+                  aria-label="Delete chapter"
+                  title="Delete chapter"
+                  disabled={isProducing}
+                  onClick={onDeleteChapter}
+                >
+                  {icons.trash}
+                </button>
+              </div>
+            </div>
             <h1 className="chapter-title">{chapter.title}</h1>
             <div className="chapter-submeta tabular">
               <span>{chapter.scenes.length} {chapter.scenes.length === 1 ? "scene" : "scenes"}</span>
@@ -326,8 +331,30 @@ export function ChapterReader({
             </div>
           </header>
 
-          {showDirectorNotes && chapter.scenes.length > 0 && (
-            <section className="director-notes-panel" aria-label="Automated scene breakdown">
+          {showDirectorNotes && (chapter.scenes.length > 0 || chapter.artStyle || chapter.characters.length > 0) && (
+            <section className="director-notes-panel" aria-label="Automated scene breakdown and visual bible">
+              {chapter.artStyle && (
+                <div className="director-note-row">
+                  <div className="director-note-head">
+                    <strong>Book Art Style</strong>
+                  </div>
+                  <p className="director-note-copy">{chapter.artStyle}</p>
+                </div>
+              )}
+              {chapter.characters.length > 0 && (
+                <div className="director-note-row">
+                  <div className="director-note-head">
+                    <strong>Cast Visual IDs ({chapter.characters.length})</strong>
+                  </div>
+                  <div className="character-id-list">
+                    {chapter.characters.map((ch) => (
+                      <p key={ch.id} className="director-note-copy">
+                        <strong>{ch.name}</strong> <span className="character-id-code">({ch.id})</span>: {ch.visualProfile}
+                      </p>
+                    ))}
+                  </div>
+                </div>
+              )}
               {chapter.scenes.map((sc) => (
                 <div key={sc.id} className="director-note-row">
                   <div className="director-note-head tabular">
@@ -358,7 +385,6 @@ export function ChapterReader({
           ) : (
             <div className="chapter-scenes-flow">
               {chapter.scenes.map((scene, idx) => {
-                const isActive = activeScene?.id === scene.id;
                 const paragraphs = splitParagraphs(scene.excerpt);
                 return (
                   <section
@@ -368,7 +394,7 @@ export function ChapterReader({
                       if (el) sceneRefs.current.set(scene.id, el);
                       else sceneRefs.current.delete(scene.id);
                     }}
-                    className={`reading-scene${readingMode && isActive ? " reading-scene-active" : ""}`}
+                    className="reading-scene"
                     onClick={() => {
                       if (readingMode && activeSceneId !== scene.id) {
                         setActiveSceneId(scene.id);
@@ -380,15 +406,6 @@ export function ChapterReader({
                         <span>* * *</span>
                       </div>
                     )}
-
-                    <div className="reading-scene-label tabular">
-                      <span>{scene.title}</span>
-                      <span className="reading-scene-tag">
-                        {audioModeBadge(scene.audioMode)}
-                        {scene.audioStatus === "generating" ? " · Composing..." : ""}
-                        {scene.imageStatus === "generating" ? " · Painting..." : ""}
-                      </span>
-                    </div>
 
                     <div className="chapter-prose">
                       {paragraphs.map((p, pIdx) => (

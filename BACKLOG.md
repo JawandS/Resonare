@@ -13,6 +13,9 @@ Living backlog for asynchronous mobile-first iteration.
 | :--- | :--- | :--- | :--- |
 | `referenceStory` | `v2.0.0` | In Review | One-tap import for rewritten *Zenith Empire* Chapters 1 to 3 into a book with automatic production. |
 
+## Promoted to Core (`v2.3.0`)
+- **Infinite Scroll Per Book + Book/Chapter Social Previews:** All chapters of a book stream as one continuous infinite scroll with editorial chapter titles between chapters and cross-chapter Web Audio crossfading. Root `/`, `/?book=...`, and `/?chapter=...` links render dynamic Open Graph & Twitter large-image social previews backed by the book/chapter's real artwork and opening excerpt.
+
 ## Promoted to Core (`v2.2.0`)
 - **Public Reading + Auth-Gated Generation:** Anyone can browse books, read chapters, and experience crossfading audio + artwork with zero passphrase; authentication is required only to create, edit, delete, or generate new chapters/scenes.
 - **Auto-Start Interaction + Web Audio Filter Crossfading:** Playback starts automatically on the reader's first page interaction and dissolves cleanly between scenes over a 4.5s Web Audio equal-power + low-pass filter crossfade with audio preloading.

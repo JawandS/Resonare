@@ -15,6 +15,7 @@ import {
   formatUsd,
   type ApiKeyStatus,
   type AuthStatus,
+  type BookReadBundle,
   type BookSummary,
   type Chapter,
   type ChapterKind,
@@ -656,7 +657,12 @@ function BookApp() {
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [flags, setFlags] = useState<FeatureFlags>(DEFAULT_FEATURE_FLAGS);
   const [books, setBooks] = useState<BookSummary[]>([]);
-  const [activeChapter, setActiveChapter] = useState<Chapter | null>(null);
+  const [activeBookBundle, setActiveBookBundle] = useState<BookReadBundle | null>(null);
+  const [activeChapterId, setActiveChapterId] = useState<string | null>(null);
+  const [scrollRequest, setScrollRequest] = useState<{ chapterId: string; seq: number }>({
+    chapterId: "",
+    seq: 0,
+  });
   const [costs, setCosts] = useState<CostSummary | null>(null);
   const [apiKeyStatus, setApiKeyStatus] = useState<ApiKeyStatus | null>(null);
   const [apiKeyInput, setApiKeyInput] = useState("");
@@ -675,6 +681,7 @@ function BookApp() {
   const [newChapterDirection, setNewChapterDirection] = useState("");
   const [addingChapter, setAddingChapter] = useState(false);
 
+  const [appendTargetChapterId, setAppendTargetChapterId] = useState<string | null>(null);
   const [appendSceneTitle, setAppendSceneTitle] = useState("");
   const [appendSceneText, setAppendSceneText] = useState("");
   const [appendingScene, setAppendingScene] = useState(false);
@@ -711,37 +718,78 @@ function BookApp() {
     return res.books;
   }, []);
 
-  const openChapter = useCallback(async (chapterId: string) => {
-    setErrorMessage(null);
-    setNotice(null);
-    const res = await api.getChapter(chapterId);
-    setActiveChapter(res.chapter);
-    drawerDialogRef.current?.close();
-    const nextUrl = `/?chapter=${encodeURIComponent(chapterId)}`;
+  const syncUrlParams = useCallback((bookId: string, chapterId?: string | null) => {
+    const params = new URLSearchParams();
+    params.set("book", bookId);
+    if (chapterId) params.set("chapter", chapterId);
+    const nextUrl = `/?${params.toString()}`;
     if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
       window.history.replaceState(null, "", nextUrl);
     }
   }, []);
 
+  const openBookAtChapter = useCallback(
+    async (bookId: string, chapterId?: string | null, opts: { forceReload?: boolean } = {}) => {
+      setErrorMessage(null);
+      setNotice(null);
+      drawerDialogRef.current?.close();
+
+      if (!opts.forceReload && activeBookBundle?.book.id === bookId) {
+        const targetId = chapterId ?? activeBookBundle.chapters[0]?.id ?? null;
+        if (targetId) {
+          setActiveChapterId(targetId);
+          setScrollRequest((prev) => ({ chapterId: targetId, seq: prev.seq + 1 }));
+          syncUrlParams(bookId, targetId);
+        }
+        return;
+      }
+
+      const bundle = await api.getBookRead(bookId);
+      setActiveBookBundle(bundle);
+      const targetId =
+        (chapterId && bundle.chapters.some((c) => c.id === chapterId) ? chapterId : null) ??
+        bundle.chapters[0]?.id ??
+        null;
+      setActiveChapterId(targetId);
+      if (targetId) {
+        setScrollRequest((prev) => ({ chapterId: targetId, seq: prev.seq + 1 }));
+      }
+      syncUrlParams(bookId, targetId);
+    },
+    [activeBookBundle, syncUrlParams],
+  );
+
   const openInitialChapter = useCallback(
     async (bookList: BookSummary[]) => {
       const params = new URLSearchParams(window.location.search);
+      const requestedBook = params.get("book");
       const requestedChapter = params.get("chapter");
-      for (const b of bookList) {
-        if (requestedChapter && b.chapters.some((c) => c.id === requestedChapter)) {
-          await openChapter(requestedChapter);
+
+      if (requestedChapter) {
+        for (const b of bookList) {
+          if (b.chapters.some((c) => c.id === requestedChapter)) {
+            await openBookAtChapter(b.id, requestedChapter, { forceReload: true });
+            return;
+          }
+        }
+      }
+      if (requestedBook) {
+        const match = bookList.find((b) => b.id === requestedBook);
+        if (match && match.chapters.length > 0) {
+          await openBookAtChapter(match.id, match.chapters[0].id, { forceReload: true });
           return;
         }
       }
       for (const b of bookList) {
         if (b.chapters.length > 0) {
-          await openChapter(b.chapters[0].id);
+          await openBookAtChapter(b.id, b.chapters[0].id, { forceReload: true });
           return;
         }
       }
-      setActiveChapter(null);
+      setActiveBookBundle(null);
+      setActiveChapterId(null);
     },
-    [openChapter],
+    [openBookAtChapter],
   );
 
   useEffect(() => {
@@ -771,11 +819,10 @@ function BookApp() {
     };
   }, [openInitialChapter, refreshBooks, refreshCosts]);
 
-  // Poll automatically whenever the active chapter or any listed chapter is producing
-  const activeChapterId = activeChapter?.id ?? null;
+  // Poll automatically whenever any chapter in the active book or library is producing
+  const activeBookId = activeBookBundle?.book.id ?? null;
   const anyChapterProducing =
-    activeChapter?.status === "analyzing" ||
-    activeChapter?.status === "producing" ||
+    activeBookBundle?.chapters.some((c) => c.status === "analyzing" || c.status === "producing") ||
     books.some((b) => b.chapters.some((c) => c.status === "analyzing" || c.status === "producing"));
 
   useEffect(() => {
@@ -783,15 +830,15 @@ function BookApp() {
     let stopped = false;
     const timer = window.setInterval(async () => {
       try {
-        const [bookList, chRes] = await Promise.all([
+        const [bookList, bundle] = await Promise.all([
           api.listBooks(),
-          activeChapterId ? api.getChapter(activeChapterId).catch(() => null) : Promise.resolve(null),
+          activeBookId ? api.getBookRead(activeBookId).catch(() => null) : Promise.resolve(null),
         ]);
         if (stopped) return;
         setBooks(bookList.books);
-        if (chRes?.chapter) {
-          setActiveChapter(chRes.chapter);
-          if (chRes.chapter.status === "ready") {
+        if (bundle) {
+          setActiveBookBundle(bundle);
+          if (bundle.chapters.every((c) => c.status === "ready" || c.status === "failed")) {
             void refreshCosts();
           }
         }
@@ -803,7 +850,7 @@ function BookApp() {
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [activeChapterId, anyChapterProducing, refreshCosts]);
+  }, [activeBookId, anyChapterProducing, refreshCosts]);
 
   const toggleTheme = useCallback(() => {
     setTheme((prev) => {
@@ -899,7 +946,7 @@ function BookApp() {
       await api.deleteBook(book.id);
       const list = await refreshBooks();
       void refreshCosts();
-      if (activeChapter?.bookId === book.id) {
+      if (activeBookBundle?.book.id === book.id) {
         await openInitialChapter(list);
       }
       setNotice(`Deleted "${book.title}".`);
@@ -931,8 +978,8 @@ function BookApp() {
         direction: newChapterDirection.trim(),
         autoProduce: true,
       });
-      setActiveChapter(res.chapter);
       await refreshBooks();
+      await openBookAtChapter(targetBookId, res.chapter.id, { forceReload: true });
       addChapterDialogRef.current?.close();
       setNotice(`Producing "${res.chapter.title}" automatically...`);
     } catch (err) {
@@ -944,17 +991,18 @@ function BookApp() {
 
   const handleAppendScene = async (e: FormEvent) => {
     e.preventDefault();
-    if (!activeChapter || !appendSceneText.trim() || appendingScene) return;
+    const targetChId = appendTargetChapterId ?? activeChapterId;
+    if (!targetChId || !appendSceneText.trim() || appendingScene) return;
     setAppendingScene(true);
     setErrorMessage(null);
     try {
-      const res = await api.appendSceneToChapter(activeChapter.id, {
+      const res = await api.appendSceneToChapter(targetChId, {
         title: appendSceneTitle.trim() || undefined,
         text: appendSceneText.trim(),
         autoProduce: true,
       });
-      setActiveChapter(res.chapter);
       await refreshBooks();
+      await openBookAtChapter(res.chapter.bookId, res.chapter.id, { forceReload: true });
       setAppendSceneTitle("");
       setAppendSceneText("");
       appendSceneDialogRef.current?.close();
@@ -966,25 +1014,28 @@ function BookApp() {
     }
   };
 
-  const handleDeleteActiveChapter = async () => {
-    if (!activeChapter) return;
-    const delTitle = activeChapter.title;
+  const handleDeleteChapter = async (chapter: Chapter) => {
+    const delTitle = chapter.title;
     try {
-      await api.deleteChapter(activeChapter.id);
+      await api.deleteChapter(chapter.id);
       const list = await refreshBooks();
       void refreshCosts();
-      await openInitialChapter(list);
+      const updatedBook = list.find((b) => b.id === chapter.bookId);
+      if (updatedBook && updatedBook.chapters.length > 0) {
+        await openBookAtChapter(updatedBook.id, updatedBook.chapters[0].id, { forceReload: true });
+      } else {
+        await openInitialChapter(list);
+      }
       setNotice(`Deleted "${delTitle}".`);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "Failed to delete chapter.");
     }
   };
 
-  const handleRetryProduction = async () => {
-    if (!activeChapter) return;
+  const handleRetryProduction = async (chapterId: string) => {
     try {
-      const res = await api.produceChapter(activeChapter.id, { force: false });
-      setActiveChapter(res.chapter);
+      const res = await api.produceChapter(chapterId, { force: false });
+      await openBookAtChapter(res.chapter.bookId, res.chapter.id, { forceReload: true });
       void refreshBooks();
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : "Failed to resume production.");
@@ -992,11 +1043,20 @@ function BookApp() {
   };
 
   const handleSaveWpm = async (measuredWpm: number) => {
-    if (!activeChapter) return;
-    await api.updateBook(activeChapter.bookId, { readingWpm: measuredWpm });
-    const [chRes] = await Promise.all([api.getChapter(activeChapter.id), refreshBooks()]);
-    setActiveChapter(chRes.chapter);
+    if (!activeBookBundle) return;
+    await api.updateBook(activeBookBundle.book.id, { readingWpm: measuredWpm });
+    const [bundle] = await Promise.all([
+      api.getBookRead(activeBookBundle.book.id),
+      refreshBooks(),
+    ]);
+    setActiveBookBundle(bundle);
     setNotice(`Calibrated book reading speed to ${measuredWpm} WPM.`);
+  };
+
+  const handleCopyBookChapterLink = async (chapterId: string): Promise<boolean> => {
+    if (!activeBookBundle) return false;
+    const url = `${window.location.origin}/?book=${encodeURIComponent(activeBookBundle.book.id)}&chapter=${encodeURIComponent(chapterId)}`;
+    return copyTextToClipboard(url);
   };
 
   const openSamplesModal = async () => {
@@ -1020,8 +1080,8 @@ function BookApp() {
         autoProduce: true,
         readingWpm: DEFAULT_READING_WPM,
       });
-      setActiveChapter(res.chapter);
       await refreshBooks();
+      await openBookAtChapter(res.book.id, res.chapter.id, { forceReload: true });
       samplesDialogRef.current?.close();
       setNotice(`Imported "${res.chapter.title}" and started automatic production.`);
     } catch (err) {
@@ -1144,8 +1204,8 @@ function BookApp() {
                       <button
                         type="button"
                         className="scene-item-btn"
-                        aria-current={activeChapter?.id === ch.id ? "true" : undefined}
-                        onClick={() => void openChapter(ch.id)}
+                        aria-current={activeChapterId === ch.id ? "true" : undefined}
+                        onClick={() => void openBookAtChapter(book.id, ch.id)}
                       >
                         <span className="scene-item-name">{ch.title}</span>
                         <span className="scene-item-meta tabular">
@@ -1288,18 +1348,27 @@ function BookApp() {
         </aside>
 
         <main className="reader-main">
-          {activeChapter ? (
+          {activeBookBundle && activeBookBundle.chapters.length > 0 ? (
             <ChapterReader
-              chapter={activeChapter}
+              book={activeBookBundle.book}
+              chapters={activeBookBundle.chapters}
+              focusChapterId={scrollRequest.chapterId || null}
+              focusRequestSeq={scrollRequest.seq}
               canEdit={canEdit}
+              onActiveChapterChange={(chId) => {
+                setActiveChapterId(chId);
+                syncUrlParams(activeBookBundle.book.id, chId);
+              }}
               onSaveWpm={handleSaveWpm}
-              onOpenAddScene={() => {
+              onOpenAddScene={(chId) => {
+                setAppendTargetChapterId(chId);
                 setAppendSceneTitle("");
                 setAppendSceneText("");
                 appendSceneDialogRef.current?.showModal();
               }}
-              onDeleteChapter={() => void handleDeleteActiveChapter()}
-              onRetryProduction={() => void handleRetryProduction()}
+              onDeleteChapter={(ch) => void handleDeleteChapter(ch)}
+              onRetryProduction={(chId) => void handleRetryProduction(chId)}
+              onCopyShareLink={handleCopyBookChapterLink}
               icons={{
                 play: <IconPlay />,
                 pause: <IconPause />,
@@ -1308,6 +1377,8 @@ function BookApp() {
                 trash: <IconTrash />,
                 plus: <IconPlus />,
                 info: <IconInfo />,
+                link: <IconLink />,
+                check: <IconCheck />,
               }}
             />
           ) : (

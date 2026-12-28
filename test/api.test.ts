@@ -1105,7 +1105,42 @@ test("v2.0 Books -> Chapters -> Scenes automated pipeline, selective end-of-scen
   assert.match(provider.imageCalls[1].prompt, /Corporal Rygar/);
   assert.match(provider.imageCalls[1].prompt, /Arrival at the Well/);
 
-  // Public unauthenticated readers can read chapters, stream scene audio (206), and view artwork (200)
+  // Public unauthenticated readers can read full infinite-scroll book bundle, chapters, audio (206), artwork (200), and OG previews
+  const publicBookReadRes = await resonare.app.request(`/api/books/${book.id}/read`);
+  assert.equal(publicBookReadRes.status, 200);
+  const readBundle = (await publicBookReadRes.json()) as {
+    book: { id: string; title: string };
+    chapters: Array<{ id: string; scenes: Array<{ id: string }> }>;
+  };
+  assert.equal(readBundle.book.id, book.id);
+  assert.equal(readBundle.chapters.length, 1);
+  assert.equal(readBundle.chapters[0].scenes.length, 3);
+
+  const chapterOgHtml = await (
+    await resonare.app.request(`/?book=${book.id}&chapter=${queued.id}`, {
+      headers: { "x-forwarded-proto": "https", host: "resonare.jawand.dev" },
+    })
+  ).text();
+  assert.match(chapterOgHtml, /property="og:title" content="Zenith Empire: Chapter 1: Another Dawn \| Resonare"/);
+  assert.match(chapterOgHtml, new RegExp(`/api/public/chapter/${queued.id}/og-image\\.png`));
+  assert.match(chapterOgHtml, /name="twitter:card" content="summary_large_image"/);
+
+  const rootOgHtml = await (
+    await resonare.app.request("/", {
+      headers: { "x-forwarded-proto": "https", host: "resonare.jawand.dev" },
+    })
+  ).text();
+  assert.match(rootOgHtml, /property="og:title" content="Zenith Empire by JawandS \| Resonare"/);
+  assert.match(rootOgHtml, new RegExp(`/api/public/book/${book.id}/og-image\\.png`));
+
+  const chOgHead = await resonare.app.request(`/api/public/chapter/${queued.id}/og-image.png`, {
+    method: "HEAD",
+  });
+  assert.equal(chOgHead.status, 200);
+  const chOgGet = await resonare.app.request(`/api/public/chapter/${queued.id}/og-image.png`);
+  assert.equal(chOgGet.status, 200);
+  assert.match(await chOgGet.text(), /^PNG-MOCK-IMAGE-/);
+
   const publicChapterRes = await resonare.app.request(`/api/chapters/${queued.id}`);
   assert.equal(publicChapterRes.status, 200);
 

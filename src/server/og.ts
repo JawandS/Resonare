@@ -11,7 +11,7 @@ export interface SocialMeta {
   imageWidth?: number;
   imageHeight?: number;
   audioUrl?: string;
-  type: "website" | "music.song";
+  type: "website" | "music.song" | "article" | "book";
 }
 
 export function escapeHtml(value: string): string {

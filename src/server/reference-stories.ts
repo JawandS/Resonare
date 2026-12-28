@@ -118,35 +118,35 @@ Cassian sat back on his heels, watching the dull orange glow shift between the d
 
 const CHAPTER_2_TEXT = `Morning arrived grey and wet, with low cloud snagging on the cedar tops.
 
-Cassian jerked awake from a thin, dreamless doze, every joint locked from sleeping on bare roots. His palms stung where the blisters had dried overnight. Ten feet away, Rygar sat cross-legged on a flat stone with his eyes closed, palms resting on his knees. After a minute the Ranger gave up, exhaled sharply, and stood. Beneath the makeshift cloak bandage, a dark stain had spread wide across his wool tunic, edged with a faint, sickly purple.
+Cassian jerked awake from a thin, dreamless doze, every joint stiff from sleeping on bare roots. His palms stung where the blisters had dried overnight. Ten feet away, Rygar sat cross-legged on a flat stone with his eyes closed and his hands resting on his knees. After a minute the Ranger gave up, exhaled sharply through his nose, and pushed himself upright. Beneath the makeshift cloak bandage, a dark stain had spread wide across his wool tunic, edged with a faint, sickly purple.
 
-"Pack the waterskin," Rygar said, voice scraped thin from smoke. "We move while the fog holds."
+"Pack the waterskin," Rygar said, his voice scraped thin from smoke. "We move while the fog holds."
 
-They left the hollow without speaking. The woods south of the ridge were unnaturally quiet: no jays, no squirrels rattling dead bark, only wet moss under their boots and the dry rustle of Rygar's coat.
+They left the hollow without speaking. The woods south of the ridge were unnaturally quiet—no jays calling, no squirrels rattling dead bark, only wet moss under their boots and the dry rustle of Rygar's coat.
 
 * * *
 
 By midday the trail dropped into a narrow gully where snowmelt ran clear over dark slate. Rygar stopped every quarter-mile now, leaning a forearm against wet birch bark until the tremor passed out of his legs. Twice Cassian reached out to take his weight. Once Rygar let him. The second time the Ranger shook him off with a curt look and kept walking.
 
-At the creek Cassian knelt on the gravel, cupped icy water, and scrubbed the soot from his cheeks and eyes. The cold cut through the dull numbness behind his forehead.
+At the creek Cassian knelt on the gravel, cupped icy water, and scrubbed the soot from his cheeks and eyes. The cold cut cleanly through the dull numbness behind his forehead.
 
-He stayed crouched by the bank, watching the water clear over the stones. "Why didn't the ridge stones ring?"
+He stayed crouched by the bank, watching the silt clear over the stones. "Why didn't the ridge stones ring?"
 
-Behind him, Rygar sat down carefully on a mossy boulder. "Because there was no jade left in the sockets."
+Behind him, Rygar eased himself onto a mossy boulder. "Because there was no jade left in the sockets."
 
 Cassian turned his head. "Elder Karra paid the autumn tax early. We hauled forty cords of wind-oak down the pass for that shipment."
 
 "I know what your village hauled," Rygar said, staring across the gully.
 
-Heat climbed into Cassian's throat, sharp and sudden after hours of numbness. He stood up, water dripping from his knuckles. "Then where was it? You're the Ranger assigned to this ridge. You walked through our square yesterday knowing those stones were dead."
+Heat climbed into Cassian's throat, sharp and sudden after hours of quiet shock. He stood up, creek water dripping off his knuckles. "Then where was it? You're the Ranger assigned to this ridge. You walked into our square yesterday knowing those stones were dead."
 
-"Watch your mouth, boy." Rygar's voice stayed low, though his fingers curled against his knee. "I filed three dispatches to the district office. Overseer Rane held the jade back at Windmoore. Sold the high-grade stones to private merchant guilds and wrote our ridge off as low-risk."
+"Watch your mouth, boy." Rygar's voice stayed low, though his fingers curled white against his knee. "I filed three dispatches to the district office. Overseer Rane held the jade back at Windmoore. Sold the high-grade stones to private merchant guilds and wrote your ridge off as low-risk."
 
-Cassian took a step closer, chest heaving. "You let him?"
+Cassian took a step closer, chest heaving. "And you let him?"
 
 Rygar rose slowly, one hand still pressed hard to his side, his face grey with pain and old anger. "And what would you have had me do, woodcutter? Walk into Rane's manor and draw steel on a Foundation-realm overseer? He sits two full realms above a border corporal. He could crush my windpipe from across a courtyard without rising from his chair."
 
-The anger drained out of Cassian's shoulders all at once, leaving behind something colder and heavier. He looked down at his muddy boots. "You pulled me out of the yard," he muttered. "I shouldn't have said that."
+The heat drained out of Cassian's shoulders all at once, leaving behind something colder and heavier. He looked down at his muddy boots. "You pulled me out of the yard," he muttered. "I shouldn't have said that."
 
 Rygar held his gaze for a beat, then turned back toward the southern slope. "Save your apologies and your rage. We still have forty miles of timber between us and the city walls, and whatever crossed that seam did not stop at one village."
 
@@ -178,7 +178,7 @@ Cassian stared at the small orange flames, thinking of his knees buckling in the
 
 An hour later, a dead pine bough cracked cleanly fifty yards up the slope.
 
-Rygar's good hand clamped onto Cassian's shoulder, pinning him flat beside the dying coals. "Not a breath," he breathed into the dark.
+Rygar's good hand clamped onto Cassian's shoulder, pinning him flat beside the dying coals. "Not a breath," he whispered into the dark.
 
 Cassian's fingers closed around the fire-hardened ash branch he had whittled at dusk. The hollow went dead quiet. Above the shale lip, the spruce needles barely moved.
 
@@ -186,13 +186,13 @@ Then, low between two dark trunks across the gully, a pair of dull red points fl
 
 Beside him, Rygar's fingers twitched against his hilt, drawing only a thin, ragged shiver of air before his breathing hitched in pain. The shadow beyond the trees did not advance. Slowly, the night breeze returned through the gully.
 
-Rygar let go of Cassian's shoulder, eyes fixed on the timberline. "Listen carefully," he murmured. "You're fifteen. Have you ever drawn Qi?"
+Rygar let go of Cassian's shoulder, his eyes still fixed on the timberline. "Listen carefully," he murmured. "You're fifteen. Have you ever drawn Qi?"
 
 Cassian swallowed, cheeks warming even in the dark. "No. Elder Karra talked about sensing the air when we were younger, but there was always the quota. My father needed two hands on the saw."
 
 "I know." Rygar adjusted his grip on the bandage. "A Base Mortal cannot walk into Windmoore with nothing and survive what's coming. Certainly not if you plan on ever standing in the same room as a man like Rane."
 
-He exhaled slowly, steadying his voice. "The first gate is Qi Awakening. Stop treating the wind like weather pushing against your skin. Draw your breath down behind your ribs and feel the current moving inside the air itself. Once you catch that thread, you begin Body Cleansing, burning out the heaviness in your marrow, and then Body Refinement until your frame can actually hold power without tearing apart. That is the road to Mystic Initiate."
+He exhaled slowly, steadying his voice. "The first gate is Qi Awakening. Stop treating the wind like weather pushing against your skin. Draw your breath down behind your ribs and feel the current moving inside the air itself. Once you catch that thread, you begin Body Cleansing—burning out the heaviness in your marrow—and then Body Refinement until your frame can hold power without tearing apart. That is the road to Mystic Initiate."
 
 "And past Initiate?" Cassian asked softly.
 
@@ -200,7 +200,7 @@ Rygar gave a dry, tired huff that was almost a laugh. "Survive tomorrow first, l
 
 Cassian pulled the wool to his chin and lay staring at the narrow strip of stars above the shale. For the first time in two days, his mind was not replaying the collapse of the roof. He drew a slow breath, trying to feel the cold thread hidden inside the night air, until exhaustion finally pulled him under.
 
-Across the gray ash of the fire, Rygar did not lie down.
+Across the grey ash of the fire, Rygar did not lie down.
 
 He pressed his palm over the soaking black cloth at his ribs and stared up the slope. Beyond the spruce trunks, two faint red coals opened again in the dark, closer than before, joined a heartbeat later by two more.
 

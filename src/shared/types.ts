@@ -391,6 +391,11 @@ export interface Book {
   chapters: ChapterSummary[];
 }
 
+export interface BookReadBundle {
+  book: Book;
+  chapters: Chapter[];
+}
+
 export interface PublicSharedTake {
   sceneId: string;
   sceneTitle: string;

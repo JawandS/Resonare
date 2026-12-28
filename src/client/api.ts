@@ -3,6 +3,7 @@ import type {
   AudioMode,
   AuthStatus,
   Book,
+  BookReadBundle,
   BookSummary,
   Chapter,
   ChapterKind,
@@ -76,6 +77,9 @@ export const api = {
 
   // Books -> Chapters -> Scenes
   listBooks: () => requestJson<{ books: BookSummary[] }>("/api/books"),
+
+  getBookRead: (bookId: string) =>
+    requestJson<BookReadBundle>(`/api/books/${encodeURIComponent(bookId)}/read`),
 
   createBook: (payload: {
     title: string;

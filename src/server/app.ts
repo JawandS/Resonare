@@ -816,6 +816,12 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
     return c.json({ book });
   });
 
+  app.get("/api/books/:bookId/read", (c) => {
+    const bundle = books.getBookWithChapters(c.req.param("bookId"));
+    if (!bundle) return c.json({ error: "Book not found." }, 404);
+    return c.json(bundle);
+  });
+
   app.patch("/api/books/:bookId", async (c) => {
     const body = (await c.req.json().catch(() => ({}))) as {
       title?: string;
@@ -2353,6 +2359,87 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
     return new Response(new Uint8Array(png), { status: 200, headers });
   };
 
+  const findFirstChapterImageTake = (chapterId: string) => {
+    const ch = books.getChapter(chapterId);
+    if (!ch) return null;
+    for (const sc of ch.scenes) {
+      if (sc.needsImage && sc.imageTake) {
+        const imgPath = path.join(config.imageDir, path.basename(sc.imageTake.filename));
+        if (existsSync(imgPath)) {
+          return { take: sc.imageTake, filePath: imgPath };
+        }
+      }
+    }
+    return null;
+  };
+
+  const findFirstBookImageTake = (bookId: string) => {
+    const bundle = books.getBookWithChapters(bookId);
+    if (!bundle) return null;
+    for (const ch of bundle.chapters) {
+      for (const sc of ch.scenes) {
+        if (sc.needsImage && sc.imageTake) {
+          const imgPath = path.join(config.imageDir, path.basename(sc.imageTake.filename));
+          if (existsSync(imgPath)) {
+            return { take: sc.imageTake, filePath: imgPath };
+          }
+        }
+      }
+    }
+    return null;
+  };
+
+  const serveOgImageOrDefault = (
+    c: Context,
+    found: { take: { mimeType: string }; filePath: string } | null,
+  ) => {
+    if (found && existsSync(found.filePath)) {
+      const fileSize = statSync(found.filePath).size;
+      const headers = new Headers({
+        "Content-Type": found.take.mimeType || "image/png",
+        "Content-Length": String(fileSize),
+        "Cache-Control": "public, max-age=3600",
+      });
+      if (c.req.method === "HEAD") {
+        return new Response(null, { status: 200, headers });
+      }
+      const stream = Readable.toWeb(createReadStream(found.filePath)) as ReadableStream;
+      return new Response(stream, { status: 200, headers });
+    }
+    const png = getDefaultOgPng();
+    const headers = {
+      "Content-Type": "image/png",
+      "Content-Length": String(png.byteLength),
+      "Cache-Control": "public, max-age=3600",
+    };
+    if (c.req.method === "HEAD") {
+      return new Response(null, { status: 200, headers });
+    }
+    return new Response(new Uint8Array(png), { status: 200, headers });
+  };
+
+  const serveChapterOgImage = (c: Context) => {
+    const chapterId = c.req.param("chapterId");
+    const ch = chapterId ? books.getChapter(chapterId) : null;
+    const found =
+      (chapterId ? findFirstChapterImageTake(chapterId) : null) ??
+      (ch ? findFirstBookImageTake(ch.bookId) : null);
+    return serveOgImageOrDefault(c, found);
+  };
+
+  const serveBookOgImage = (c: Context) => {
+    const bookId = c.req.param("bookId");
+    const found = bookId ? findFirstBookImageTake(bookId) : null;
+    return serveOgImageOrDefault(c, found);
+  };
+
+  app.get("/api/public/chapter/:chapterId/og-image", serveChapterOgImage);
+  app.get("/api/public/chapter/:chapterId/og-image.png", serveChapterOgImage);
+  app.get("/api/public/chapter/:chapterId/og-image.jpg", serveChapterOgImage);
+  app.get("/api/public/book/:bookId/og-image", serveBookOgImage);
+  app.get("/api/public/book/:bookId/og-image.png", serveBookOgImage);
+  app.get("/api/public/book/:bookId/og-image.jpg", serveBookOgImage);
+
   app.get("/api/public/share/:sceneId/:takeId/og-image", serveSharedOgImage);
   app.get("/api/public/share/:sceneId/:takeId/og-image.jpg", serveSharedOgImage);
   app.get("/api/public/share/:sceneId/:takeId/og-image.png", serveSharedOgImage);
@@ -2366,6 +2453,13 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
     const shareMatch = SHARE_PATH_RE.exec(c.req.path);
     const querySceneId = c.req.query("scene");
     const queryTakeId = c.req.query("take");
+    const queryChapterId = c.req.query("chapter");
+    const queryBookId = c.req.query("book");
+    const trimPreviewText = (raw: string, maxLen = 175): string => {
+      const clean = raw.replace(/\* \* \*/g, " ").replace(/\s+/g, " ").trim();
+      if (clean.length <= maxLen) return clean;
+      return `${clean.slice(0, maxLen - 3).trimEnd()}...`;
+    };
     const buildHtmlSocialMeta = (): SocialMeta => {
       const origin = resolvePublicOrigin(c);
       const targetSceneId = shareMatch
@@ -2424,9 +2518,92 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
           };
         }
       }
+
+      // Chapter-specific social preview (/?chapter=<id> or /?book=<id>&chapter=<id>)
+      if (queryChapterId) {
+        const ch = books.getChapter(queryChapterId);
+        if (ch) {
+          const foundImg =
+            findFirstChapterImageTake(ch.id) ?? findFirstBookImageTake(ch.bookId);
+          let imageType = "image/png";
+          let imageExt = "png";
+          let imageWidth: number | undefined = 1200;
+          let imageHeight: number | undefined = 630;
+          let versionQuery = "";
+          if (foundImg) {
+            imageType = foundImg.take.mimeType || "image/png";
+            imageExt = imageType.includes("jpeg") || imageType.includes("jpg") ? "jpg" : "png";
+            versionQuery = `?v=${encodeURIComponent(foundImg.take.id)}`;
+            const dims = readImageDimensions(foundImg.filePath, imageType);
+            imageWidth = dims?.width;
+            imageHeight = dims?.height;
+          }
+          const excerpt = ch.scenes[0]?.excerpt || ch.rawText;
+          const desc = excerpt
+            ? trimPreviewText(excerpt)
+            : `Read ${ch.bookTitle} with continuous crossfading score and editorial illustrations.`;
+          return {
+            title: `${ch.bookTitle}: ${ch.title} | Resonare`,
+            description: desc,
+            url: `${origin}/?book=${encodeURIComponent(ch.bookId)}&chapter=${encodeURIComponent(ch.id)}`,
+            imageUrl: `${origin}/api/public/chapter/${encodeURIComponent(ch.id)}/og-image.${imageExt}${versionQuery}`,
+            imageType,
+            imageWidth,
+            imageHeight,
+            type: "article",
+          };
+        }
+      }
+
+      // Book-specific or default root `/` book social preview
+      const targetBook = queryBookId
+        ? books.getBook(queryBookId)
+        : (() => {
+            const list = books.listBooks();
+            const firstWithChapters = list.find((b) => b.chapters.length > 0) ?? list[0];
+            return firstWithChapters ? books.getBook(firstWithChapters.id) : null;
+          })();
+
+      if (targetBook) {
+        const foundImg = findFirstBookImageTake(targetBook.id);
+        let imageType = "image/png";
+        let imageExt = "png";
+        let imageWidth: number | undefined = 1200;
+        let imageHeight: number | undefined = 630;
+        let versionQuery = "";
+        if (foundImg) {
+          imageType = foundImg.take.mimeType || "image/png";
+          imageExt = imageType.includes("jpeg") || imageType.includes("jpg") ? "jpg" : "png";
+          versionQuery = `?v=${encodeURIComponent(foundImg.take.id)}`;
+          const dims = readImageDimensions(foundImg.filePath, imageType);
+          imageWidth = dims?.width;
+          imageHeight = dims?.height;
+        }
+        const firstCh = targetBook.chapters[0] ? books.getChapter(targetBook.chapters[0].id) : null;
+        const descSource =
+          targetBook.synopsis.trim() ||
+          firstCh?.scenes[0]?.excerpt ||
+          firstCh?.rawText ||
+          "Read with continuous crossfading book score and editorial artwork.";
+        return {
+          title: targetBook.author
+            ? `${targetBook.title} by ${targetBook.author} | Resonare`
+            : `${targetBook.title} | Resonare`,
+          description: trimPreviewText(descSource),
+          url: queryBookId
+            ? `${origin}/?book=${encodeURIComponent(targetBook.id)}`
+            : `${origin}/`,
+          imageUrl: `${origin}/api/public/book/${encodeURIComponent(targetBook.id)}/og-image.${imageExt}${versionQuery}`,
+          imageType,
+          imageWidth,
+          imageHeight,
+          type: "book",
+        };
+      }
+
       return {
         title: "Resonare",
-        description: "Convert book scenes and chapters into custom theme music and artwork.",
+        description: "Immersive book reading with continuous crossfading score and editorial artwork.",
         url: `${origin}${c.req.path === "/" ? "/" : c.req.path}`,
         imageUrl: `${origin}/api/public/og-default.png`,
         imageType: "image/png",
@@ -2437,7 +2614,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
     };
 
     if (!existsSync(config.clientDistDir)) {
-      if (shareMatch) {
+      if (shareMatch || queryChapterId || queryBookId || c.req.path === "/") {
         const fallbackHtml = injectSocialMeta(
           "<!doctype html><html lang=\"en\"><head><meta charset=\"UTF-8\" /><title>Resonare</title></head><body>Resonare API server running.</body></html>",
           buildHtmlSocialMeta(),

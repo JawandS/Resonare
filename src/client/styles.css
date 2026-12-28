@@ -1283,6 +1283,35 @@ input[type="range"] {
   color: var(--rs-body);
 }
 
+.book-chapter-block {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  scroll-margin-top: 1.25rem;
+}
+
+.chapter-divider {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-block: 2.5rem 0.5rem;
+  color: var(--rs-muted);
+}
+
+.chapter-divider::before,
+.chapter-divider::after {
+  content: "";
+  flex: 1;
+  block-size: 1px;
+  background: var(--rs-rule);
+}
+
+.chapter-divider-mark {
+  font-size: 0.75rem;
+  color: var(--rs-accent);
+  line-height: 1;
+}
+
 .chapter-scenes-flow {
   display: flex;
   flex-direction: column;

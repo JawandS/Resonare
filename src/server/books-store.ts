@@ -8,6 +8,7 @@ import {
   type AudioMode,
   type Book,
   type BookCharacter,
+  type BookReadBundle,
   type BookSummary,
   type Chapter,
   type ChapterAudioTake,
@@ -744,6 +745,17 @@ export class BooksStore {
       characters,
       chapters,
     };
+  }
+
+  getBookWithChapters(bookId: string): BookReadBundle | null {
+    const book = this.getBook(bookId);
+    if (!book) return null;
+    const chapters: Chapter[] = [];
+    for (const summary of book.chapters) {
+      const ch = this.getChapter(summary.id);
+      if (ch) chapters.push(ch);
+    }
+    return { book, chapters };
   }
 
   findBookByTitle(title: string): Book | null {

@@ -9,6 +9,50 @@ interface ActiveVoice {
 
 const CURVE_STEPS = 64;
 
+/**
+ * Generates a tiny valid 1-second 8kHz mono silent PCM WAV data URI.
+ * Playing this on an unmuted HTMLAudioElement claims primary OS media audio focus
+ * (pausing background music apps like Spotify/YouTube Music) and unlocks iOS silent-switch audio
+ * while Web Audio handles glitch-free 4.5s filter crossfades.
+ */
+function createSilentWavDataUri(): string {
+  const sampleRate = 8000;
+  const numSamples = sampleRate; // 1 second
+  const byteLength = 44 + numSamples * 2;
+  const buffer = new ArrayBuffer(byteLength);
+  const view = new DataView(buffer);
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+  };
+  writeStr(0, "RIFF");
+  view.setUint32(4, byteLength - 8, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, numSamples * 2, true);
+  // Subtle non-zero LSB keeps Android/iOS media focus active without any audible sound (-90 dBFS)
+  for (let i = 0; i < numSamples; i++) {
+    view.setInt16(44 + i * 2, i % 2 === 0 ? 1 : -1, true);
+  }
+  let binary = "";
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return `data:audio/wav;base64,${btoa(binary)}`;
+}
+
+let cachedSilentWavUri: string | null = null;
+function getSilentWavUri(): string {
+  if (!cachedSilentWavUri) cachedSilentWavUri = createSilentWavDataUri();
+  return cachedSilentWavUri;
+}
+
 function buildEqualPowerCurves(startGain: number): { inCurve: Float32Array; outCurve: Float32Array } {
   const inCurve = new Float32Array(CURVE_STEPS);
   const outCurve = new Float32Array(CURVE_STEPS);
@@ -30,6 +74,7 @@ function buildEqualPowerCurves(startGain: number): { inCurve: Float32Array; outC
 export class CrossfadeAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private focusAudio: HTMLAudioElement | null = null;
   private currentVoice: ActiveVoice | null = null;
   private outgoingVoices = new Set<ActiveVoice>();
   private targetSrc: string | null = null;
@@ -78,13 +123,68 @@ export class CrossfadeAudioEngine {
     return ctx;
   }
 
+  private ensureFocusAudio(): HTMLAudioElement | null {
+    if (typeof Audio === "undefined") return null;
+    if (this.focusAudio) return this.focusAudio;
+    const el = new Audio(getSilentWavUri());
+    el.loop = true;
+    el.preload = "auto";
+    el.volume = 1;
+    el.setAttribute("playsinline", "true");
+    this.focusAudio = el;
+    return el;
+  }
+
+  private claimMediaFocus(): void {
+    const el = this.ensureFocusAudio();
+    if (el && el.paused) {
+      void el.play().catch(() => {});
+    }
+    if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
+      try {
+        navigator.mediaSession.playbackState = "playing";
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  private releaseMediaFocus(): void {
+    if (this.focusAudio && !this.focusAudio.paused) {
+      this.focusAudio.pause();
+    }
+    if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
+      try {
+        navigator.mediaSession.playbackState = "paused";
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  setMediaMetadata(meta: { title: string; artist: string; album?: string }): void {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    try {
+      if (typeof MediaMetadata !== "undefined") {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: meta.title,
+          artist: meta.artist,
+          album: meta.album ?? "Resonare",
+        });
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
   /**
    * Non-blocking unlock safe to call on every user interaction (pointerdown, touchend, click, keydown).
-   * Never hangs on a suspended resume() promise; triggers onContextUnlocked as soon as state === "running".
+   * Claims primary OS audio focus and wakes AudioContext without ever deadlocking.
    */
   tryUnlock(): boolean {
     const ctx = this.getOrCreateContext();
     if (!ctx) return false;
+    this.claimMediaFocus();
     if (ctx.state === "running") return true;
 
     try {
@@ -233,6 +333,7 @@ export class CrossfadeAudioEngine {
     const op = ++this.opSeq;
     this.isPlaying = true;
     this.targetSrc = nextSrc;
+    this.claimMediaFocus();
 
     let buffer: AudioBuffer;
     try {
@@ -355,11 +456,16 @@ export class CrossfadeAudioEngine {
     this.isPlaying = false;
     this.targetSrc = null;
     this.stopAllVoices();
+    this.releaseMediaFocus();
     this.onStateChange?.("idle");
   }
 
   dispose(): void {
     this.pause();
+    if (this.focusAudio) {
+      this.focusAudio.src = "";
+      this.focusAudio = null;
+    }
     this.bufferCache.clear();
     this.rawCache.clear();
     this.decodeInflight.clear();

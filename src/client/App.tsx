@@ -1297,25 +1297,6 @@ function BookApp() {
               <span className="spend-amount">{totalSpendLabel}</span>
             </button>
           )}
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-            title={theme === "dark" ? "Light theme" : "Dark theme"}
-            onClick={toggleTheme}
-          >
-            {theme === "dark" ? <IconSun /> : <IconMoon />}
-          </button>
-          <button
-            type="button"
-            className={`icon-btn${debugMode ? " icon-btn-active" : ""}`}
-            aria-label={debugMode ? "Switch to Reader Mode" : "Switch to Debug Mode"}
-            aria-pressed={debugMode}
-            title={debugMode ? "Debug Mode (on)" : "Debug Mode (off)"}
-            onClick={toggleDebugMode}
-          >
-            <IconDebug />
-          </button>
           {debugMode &&
             (canEdit ? (
               auth.authRequired && (
@@ -1344,6 +1325,25 @@ function BookApp() {
                 <IconLock />
               </button>
             ))}
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+            title={theme === "dark" ? "Light theme" : "Dark theme"}
+            onClick={toggleTheme}
+          >
+            {theme === "dark" ? <IconSun /> : <IconMoon />}
+          </button>
+          <button
+            type="button"
+            className={`icon-btn${debugMode ? " icon-btn-active" : ""}`}
+            aria-label={debugMode ? "Switch to Reader Mode" : "Switch to Debug Mode"}
+            aria-pressed={debugMode}
+            title={debugMode ? "Debug Mode (on)" : "Debug Mode (off)"}
+            onClick={toggleDebugMode}
+          >
+            <IconDebug />
+          </button>
         </div>
       </header>
 

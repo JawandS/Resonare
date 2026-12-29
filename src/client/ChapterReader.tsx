@@ -317,6 +317,47 @@ export function ChapterReader({
     };
   }, []);
 
+  // Sync OS lockscreen/media-notification metadata & hardware play/pause buttons
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine || !activeChapter) return;
+    engine.setMediaMetadata({
+      title: activeChapter.title,
+      artist: book.author || book.title,
+      album: book.title,
+    });
+  }, [book.title, book.author, activeChapter]);
+
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    try {
+      navigator.mediaSession.setActionHandler("pause", () => {
+        userPausedRef.current = true;
+        engineRef.current?.pause();
+        setReadingMode(false);
+      });
+      navigator.mediaSession.setActionHandler("play", () => {
+        userPausedRef.current = false;
+        const engine = engineRef.current;
+        if (!engine) return;
+        engine.tryUnlock();
+        void engine.playOrTransition(activeAudioUrlRef.current, 4500).then((ok) => {
+          if (ok) setReadingMode(true);
+        });
+      });
+    } catch {
+      // Unsupported MediaSession action
+    }
+    return () => {
+      try {
+        navigator.mediaSession.setActionHandler("pause", null);
+        navigator.mediaSession.setActionHandler("play", null);
+      } catch {
+        // Ignore
+      }
+    };
+  }, []);
+
   // Keep sidebar highlight & URL synced as reader scrolls across chapters
   useEffect(() => {
     if (!activeChapter) return;
@@ -386,8 +427,11 @@ export function ChapterReader({
 
     const handleInteraction = (ev: Event) => {
       if (userPausedRef.current || readingModeRef.current || !hasAnyAudioRef.current) return;
-      const target = ev.target as HTMLElement | null;
-      if (target?.closest(".reader-floating-dock, header, dialog, button, a, input, textarea, select")) {
+      const target = ev.target;
+      if (
+        target instanceof Element &&
+        target.closest(".reader-floating-dock, header, dialog, button, a, input, textarea, select")
+      ) {
         return;
       }
       const engine = engineRef.current;
@@ -410,14 +454,19 @@ export function ChapterReader({
       "touchend",
       "click",
       "keydown",
+      "wheel",
+      "scroll",
     ];
     for (const evt of events) {
       window.addEventListener(evt, handleInteraction, { passive: true, capture: true });
     }
+    const scrollEl = scrollContainerRef.current;
+    scrollEl?.addEventListener("scroll", handleInteraction, { passive: true });
     return () => {
       for (const evt of events) {
         window.removeEventListener(evt, handleInteraction, { capture: true });
       }
+      scrollEl?.removeEventListener("scroll", handleInteraction);
     };
   }, [readingMode, hasAnyAudio]);
 
@@ -525,22 +574,34 @@ export function ChapterReader({
 
   return (
     <div className="chapter-workspace">
-      {/* Auto-hiding Floating Play/Pause Control (hides on scroll-down, reveals on scroll-up) */}
+      {/* Auto-hiding Floating Play/Pause Control (anchored rightmost so Play/Pause never shifts in Debug Mode) */}
       {(hasAnyAudio || debugMode) && (
         <div
           className={`reader-floating-dock${dockVisible ? "" : " reader-floating-dock-hidden"}`}
           aria-hidden={!dockVisible}
         >
-          {hasAnyAudio && (
+          {debugMode && (
             <button
               type="button"
-              className={`icon-btn reader-fab${readingMode ? " reader-fab-playing" : ""}`}
-              aria-label={readingMode ? "Pause soundtrack" : "Play soundtrack"}
-              title={readingMode ? "Pause soundtrack" : "Play soundtrack"}
+              className="icon-btn reader-fab"
+              aria-label="Open director notes and cast visual identities"
+              title="Director notes & cast visual identities"
               tabIndex={dockVisible ? 0 : -1}
-              onClick={() => void toggleReadingMode()}
+              onClick={() => infoDialogRef.current?.showModal()}
             >
-              {readingMode ? icons.pause : icons.play}
+              {icons.info}
+            </button>
+          )}
+
+          {showAuthorTools && liveWpm && liveWpm !== savedWpm && liveWpm !== book.readingWpm && (
+            <button
+              type="button"
+              className="reader-save-wpm"
+              disabled={savingWpm}
+              tabIndex={dockVisible ? 0 : -1}
+              onClick={() => void handleSaveLiveWpm()}
+            >
+              {savingWpm ? "..." : `Save ${liveWpm}`}
             </button>
           )}
 
@@ -558,28 +619,16 @@ export function ChapterReader({
             </span>
           )}
 
-          {showAuthorTools && liveWpm && liveWpm !== savedWpm && liveWpm !== book.readingWpm && (
+          {hasAnyAudio && (
             <button
               type="button"
-              className="reader-save-wpm"
-              disabled={savingWpm}
+              className={`icon-btn reader-fab${readingMode ? " reader-fab-playing" : ""}`}
+              aria-label={readingMode ? "Pause soundtrack" : "Play soundtrack"}
+              title={readingMode ? "Pause soundtrack" : "Play soundtrack"}
               tabIndex={dockVisible ? 0 : -1}
-              onClick={() => void handleSaveLiveWpm()}
+              onClick={() => void toggleReadingMode()}
             >
-              {savingWpm ? "..." : `Save ${liveWpm}`}
-            </button>
-          )}
-
-          {debugMode && (
-            <button
-              type="button"
-              className="icon-btn reader-fab"
-              aria-label="Open director notes and cast visual identities"
-              title="Director notes & cast visual identities"
-              tabIndex={dockVisible ? 0 : -1}
-              onClick={() => infoDialogRef.current?.showModal()}
-            >
-              {icons.info}
+              {readingMode ? icons.pause : icons.play}
             </button>
           )}
         </div>

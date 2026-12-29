@@ -444,8 +444,15 @@ export function ChapterReader({
         ),
       );
 
+    const isProseTextTarget = (target: EventTarget | null): boolean =>
+      target instanceof Element &&
+      Boolean(target.closest(".chapter-prose")) &&
+      !target.closest(
+        ".reader-floating-dock, header, dialog, button, a, input, textarea, select",
+      );
+
     const handlePointerDown = (ev: PointerEvent) => {
-      if (ev.button !== 0 || isInteractiveControl(ev.target)) {
+      if (ev.button !== 0 || !isProseTextTarget(ev.target)) {
         tapStartRef.current = null;
         return;
       }
@@ -455,13 +462,13 @@ export function ChapterReader({
     const handlePointerUp = (ev: PointerEvent) => {
       const start = tapStartRef.current;
       tapStartRef.current = null;
-      if (!start || isInteractiveControl(ev.target)) return;
+      if (!start || !isProseTextTarget(ev.target)) return;
 
       const dist = Math.hypot(ev.clientX - start.x, ev.clientY - start.y);
       const elapsed = Date.now() - start.time;
       const selectedText = window.getSelection?.()?.toString().trim() ?? "";
 
-      // Clean tap (not a scroll drag or text selection) -> toggle Play/Pause
+      // Clean tap directly on reading prose -> toggle Play/Pause
       if (dist < 10 && elapsed < 400 && !selectedText) {
         const engine = engineRef.current;
         if (!engine) return;

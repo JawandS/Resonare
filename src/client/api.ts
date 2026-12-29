@@ -14,6 +14,7 @@ import type {
   FeatureFlags,
   PublicSharedTake,
   ReferenceStorySummary,
+  SeriesSummary,
 } from "../shared/types";
 
 export class ApiError extends Error {
@@ -76,7 +77,50 @@ export const api = {
   getFlags: () =>
     requestJson<{ flags: FeatureFlags; descriptors: FeatureFlagDescriptor[] }>("/api/flags"),
 
-  // Books -> Chapters -> Scenes
+  // Series -> Books -> Chapters -> Scenes
+  listSeries: () => requestJson<{ series: SeriesSummary[] }>("/api/series"),
+
+  createSeries: (payload: {
+    title: string;
+    author?: string;
+    synopsis?: string;
+    category?: BookCategory;
+  }) =>
+    requestJson<{ series: SeriesSummary }>("/api/series", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  updateSeries: (
+    seriesId: string,
+    payload: {
+      title?: string;
+      author?: string;
+      synopsis?: string;
+      artStyle?: string;
+      musicalPalette?: string;
+      category?: BookCategory;
+    },
+  ) =>
+    requestJson<{ series: SeriesSummary }>(`/api/series/${encodeURIComponent(seriesId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+
+  deleteSeries: (seriesId: string) =>
+    requestJson<{ deleted: boolean }>(`/api/series/${encodeURIComponent(seriesId)}`, {
+      method: "DELETE",
+    }),
+
+  resetSeriesContext: (seriesId: string, payload: { includeBooks?: boolean } = {}) =>
+    requestJson<{ series: SeriesSummary }>(
+      `/api/series/${encodeURIComponent(seriesId)}/reset-context`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
+
   listBooks: () => requestJson<{ books: BookSummary[] }>("/api/books"),
 
   getBookRead: (bookId: string) =>
@@ -87,6 +131,8 @@ export const api = {
     author?: string;
     synopsis?: string;
     category?: BookCategory;
+    seriesId?: string | null;
+    seriesPosition?: number | null;
     readingWpm?: number;
   }) =>
     requestJson<{ book: Book }>("/api/books", {
@@ -101,6 +147,8 @@ export const api = {
       author?: string;
       synopsis?: string;
       category?: BookCategory;
+      seriesId?: string | null;
+      seriesPosition?: number | null;
       readingWpm?: number;
     },
   ) =>

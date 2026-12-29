@@ -23,6 +23,7 @@ import {
   type FeatureFlags,
   type PublicSharedTake,
   type ReferenceStorySummary,
+  type SeriesSummary,
 } from "../shared/types";
 import { api } from "./api";
 import { ChapterReader } from "./ChapterReader";
@@ -209,6 +210,16 @@ function IconBook() {
         stroke="currentColor"
         strokeWidth="1.5"
       />
+    </svg>
+  );
+}
+
+function IconSeries() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <rect x="3" y="3.5" width="4" height="13" stroke="currentColor" strokeWidth="1.5" />
+      <rect x="8.5" y="3.5" width="4" height="13" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M14 4.5l3 11.5" stroke="currentColor" strokeWidth="1.6" />
     </svg>
   );
 }
@@ -671,6 +682,7 @@ function BookApp() {
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [flags, setFlags] = useState<FeatureFlags>(DEFAULT_FEATURE_FLAGS);
   const [books, setBooks] = useState<BookSummary[]>([]);
+  const [seriesList, setSeriesList] = useState<SeriesSummary[]>([]);
   const [activeBookBundle, setActiveBookBundle] = useState<BookReadBundle | null>(null);
   const [activeChapterId, setActiveChapterId] = useState<string | null>(null);
   const [scrollRequest, setScrollRequest] = useState<{ chapterId: string; seq: number }>({
@@ -680,9 +692,16 @@ function BookApp() {
   const [costs, setCosts] = useState<CostSummary | null>(null);
 
   // Modals state
+  const [newSeriesTitle, setNewSeriesTitle] = useState("");
+  const [newSeriesAuthor, setNewSeriesAuthor] = useState("");
+  const [newSeriesSynopsis, setNewSeriesSynopsis] = useState("");
+  const [newSeriesCategory, setNewSeriesCategory] = useState<BookCategory>("promoted");
+  const [creatingSeries, setCreatingSeries] = useState(false);
+
   const [newBookTitle, setNewBookTitle] = useState("");
   const [newBookAuthor, setNewBookAuthor] = useState("");
   const [newBookCategory, setNewBookCategory] = useState<BookCategory>("promoted");
+  const [newBookSeriesId, setNewBookSeriesId] = useState<string>("");
   const [newBookWpm, setNewBookWpm] = useState(DEFAULT_READING_WPM);
   const [creatingBook, setCreatingBook] = useState(false);
 
@@ -710,6 +729,7 @@ function BookApp() {
   const drawerDialogRef = useRef<HTMLDialogElement | null>(null);
   const authDialogRef = useRef<HTMLDialogElement | null>(null);
   const costDialogRef = useRef<HTMLDialogElement | null>(null);
+  const newSeriesDialogRef = useRef<HTMLDialogElement | null>(null);
   const newBookDialogRef = useRef<HTMLDialogElement | null>(null);
   const addChapterDialogRef = useRef<HTMLDialogElement | null>(null);
   const appendSceneDialogRef = useRef<HTMLDialogElement | null>(null);
@@ -724,9 +744,13 @@ function BookApp() {
   }, []);
 
   const refreshBooks = useCallback(async () => {
-    const res = await api.listBooks();
-    setBooks(res.books);
-    return res.books;
+    const [booksRes, seriesRes] = await Promise.all([
+      api.listBooks(),
+      api.listSeries().catch(() => ({ series: [] as SeriesSummary[] })),
+    ]);
+    setBooks(booksRes.books);
+    setSeriesList(seriesRes.series);
+    return booksRes.books;
   }, []);
 
   const activeBookBundleRef = useRef<BookReadBundle | null>(null);
@@ -891,12 +915,14 @@ function BookApp() {
     let stopped = false;
     const timer = window.setInterval(async () => {
       try {
-        const [bookList, bundle] = await Promise.all([
+        const [bookList, seriesRes, bundle] = await Promise.all([
           api.listBooks(),
+          api.listSeries().catch(() => null),
           activeBookId ? api.getBookRead(activeBookId).catch(() => null) : Promise.resolve(null),
         ]);
         if (stopped) return;
         setBooks(bookList.books);
+        if (seriesRes) setSeriesList(seriesRes.series);
         if (bundle) {
           setActiveBookBundle(bundle);
           if (bundle.chapters.every((c) => c.status === "ready" || c.status === "failed")) {
@@ -943,21 +969,121 @@ function BookApp() {
     costDialogRef.current?.showModal();
   };
 
+  const openNewBookModal = (presetSeriesId = "", presetCategory: BookCategory = "promoted") => {
+    drawerDialogRef.current?.close();
+    setNewBookTitle("");
+    setNewBookAuthor("");
+    setNewBookSeriesId(presetSeriesId);
+    setNewBookCategory(presetCategory);
+    setNewBookWpm(DEFAULT_READING_WPM);
+    newBookDialogRef.current?.showModal();
+  };
+
+  const handleCreateSeries = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!newSeriesTitle.trim() || creatingSeries) return;
+    setCreatingSeries(true);
+    setErrorMessage(null);
+    try {
+      const res = await api.createSeries({
+        title: newSeriesTitle.trim(),
+        author: newSeriesAuthor.trim(),
+        synopsis: newSeriesSynopsis.trim(),
+        category: newSeriesCategory,
+      });
+      await refreshBooks();
+      setNewSeriesTitle("");
+      setNewSeriesAuthor("");
+      setNewSeriesSynopsis("");
+      setNewSeriesCategory("promoted");
+      newSeriesDialogRef.current?.close();
+      setNotice(`Created series "${res.series.title}".`);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to create series.");
+    } finally {
+      setCreatingSeries(false);
+    }
+  };
+
+  const handleToggleSeriesCategory = async (ser: SeriesSummary) => {
+    const next: BookCategory = ser.category === "test" ? "promoted" : "test";
+    try {
+      await api.updateSeries(ser.id, { category: next });
+      await refreshBooks();
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to move series.");
+    }
+  };
+
+  const handleDeleteSeries = async (ser: SeriesSummary) => {
+    try {
+      await api.deleteSeries(ser.id);
+      await refreshBooks();
+      if (activeBookBundle?.book.seriesId === ser.id) {
+        setActiveBookBundle(await api.getBookRead(activeBookBundle.book.id));
+      }
+      setNotice(`Removed series "${ser.title}" (books kept standalone).`);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to remove series.");
+    }
+  };
+
+  const handleAssignBookSeries = async (
+    bookId: string,
+    seriesId: string | null,
+    seriesPosition?: number | null,
+  ) => {
+    setErrorMessage(null);
+    try {
+      await api.updateBook(bookId, {
+        seriesId,
+        ...(seriesPosition !== undefined ? { seriesPosition } : {}),
+      });
+      const [bundle] = await Promise.all([api.getBookRead(bookId), refreshBooks()]);
+      setActiveBookBundle(bundle);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to update series.");
+    }
+  };
+
+  const handleResetSeriesContext = async (seriesId: string, includeBooks: boolean) => {
+    setErrorMessage(null);
+    try {
+      await api.resetSeriesContext(seriesId, { includeBooks });
+      await refreshBooks();
+      if (activeBookBundle) {
+        setActiveBookBundle(await api.getBookRead(activeBookBundle.book.id));
+      }
+      setNotice(
+        includeBooks
+          ? "Series and member book contexts cleared."
+          : "Series art & sonic context cleared.",
+      );
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to reset series context.");
+    }
+  };
+
   const handleCreateBook = async (e: FormEvent) => {
     e.preventDefault();
     if (!newBookTitle.trim() || creatingBook) return;
     setCreatingBook(true);
     setErrorMessage(null);
     try {
+      const selectedSeries = newBookSeriesId
+        ? seriesList.find((s) => s.id === newBookSeriesId) ?? null
+        : null;
       const res = await api.createBook({
         title: newBookTitle.trim(),
-        author: newBookAuthor.trim(),
-        category: newBookCategory,
+        author: newBookAuthor.trim() || selectedSeries?.author || "",
+        category: selectedSeries ? selectedSeries.category : newBookCategory,
+        seriesId: selectedSeries ? selectedSeries.id : null,
         readingWpm: newBookWpm,
       });
       await refreshBooks();
       setNewBookTitle("");
       setNewBookAuthor("");
+      setNewBookSeriesId("");
       setNewBookCategory("promoted");
       setNewBookWpm(DEFAULT_READING_WPM);
       newBookDialogRef.current?.close();
@@ -1183,13 +1309,27 @@ function BookApp() {
 
   const canEdit = !auth.authRequired || auth.authenticated;
   const showAuthorTools = debugMode && canEdit;
-  const promotedBooks = books.filter((b) => b.category !== "test");
-  const testBooks = books.filter((b) => b.category === "test");
+  const promotedSeries = seriesList.filter((s) => s.category !== "test");
+  const testSeries = seriesList.filter((s) => s.category === "test");
+  const promotedBooks = books.filter((b) => !b.seriesId && b.category !== "test");
+  const testBooks = books.filter((b) => !b.seriesId && b.category === "test");
+  const promotedTotalCount =
+    promotedBooks.length + promotedSeries.reduce((sum, s) => sum + s.books.length, 0);
+  const testTotalCount =
+    testBooks.length + testSeries.reduce((sum, s) => sum + s.books.length, 0);
+  const hasPromotedItems = promotedSeries.length > 0 || promotedBooks.length > 0;
+  const hasTestItems = testSeries.length > 0 || testBooks.length > 0;
+  const activeBookInTestShelf =
+    testBooks.some((b) => b.id === activeBookBundle?.book.id) ||
+    testSeries.some((s) => s.books.some((b) => b.id === activeBookBundle?.book.id));
 
-  const renderBookGroup = (book: BookSummary) => (
-    <div key={book.id} className="book-group">
+  const renderBookGroup = (book: BookSummary, opts: { inSeries?: boolean } = {}) => (
+    <div key={book.id} className={`book-group${opts.inSeries ? " book-group-in-series" : ""}`}>
       <div className="book-group-head">
         <div className="book-group-title-wrap">
+          {opts.inSeries && book.seriesPosition && (
+            <span className="book-series-pos tabular">Book {book.seriesPosition}</span>
+          )}
           <span className="book-group-title">{book.title}</span>
           {debugMode && (
             <span className="book-group-meta tabular">
@@ -1200,14 +1340,16 @@ function BookApp() {
         </div>
         {showAuthorTools && (
           <div className="book-group-actions">
-            <button
-              type="button"
-              className="btn-quiet book-cat-btn"
-              title={book.category === "test" ? "Move to Promoted" : "Move to Test"}
-              onClick={() => void handleToggleBookCategory(book)}
-            >
-              {book.category === "test" ? "Promote" : "Test"}
-            </button>
+            {!opts.inSeries && (
+              <button
+                type="button"
+                className="btn-quiet book-cat-btn"
+                title={book.category === "test" ? "Move to Promoted" : "Move to Test"}
+                onClick={() => void handleToggleBookCategory(book)}
+              >
+                {book.category === "test" ? "Promote" : "Test"}
+              </button>
+            )}
             <button
               type="button"
               className="icon-btn icon-btn-sm"
@@ -1272,6 +1414,63 @@ function BookApp() {
     </div>
   );
 
+  const renderSeriesGroup = (ser: SeriesSummary) => {
+    const containsActive = ser.books.some((b) => b.id === activeBookBundle?.book.id);
+    return (
+      <details
+        key={ser.id}
+        className="series-group"
+        open={containsActive || debugMode || ser.books.length <= 3}
+      >
+        <summary className="series-group-summary">
+          <span className="series-group-name">{ser.title}</span>
+          <span className="series-group-count tabular">
+            {ser.books.length} {ser.books.length === 1 ? "book" : "books"}
+          </span>
+        </summary>
+        <div className="series-group-body">
+          {showAuthorTools && (
+            <div className="series-admin-bar">
+              <button
+                type="button"
+                className="btn-quiet book-cat-btn"
+                title={ser.category === "test" ? "Move series to Promoted" : "Move series to Test"}
+                onClick={() => void handleToggleSeriesCategory(ser)}
+              >
+                {ser.category === "test" ? "Promote" : "Test"}
+              </button>
+              <div className="book-group-actions">
+                <button
+                  type="button"
+                  className="icon-btn icon-btn-sm"
+                  aria-label={`Add book to ${ser.title}`}
+                  title="Add book to series"
+                  onClick={() => openNewBookModal(ser.id, ser.category)}
+                >
+                  <IconPlus />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn icon-btn-sm icon-btn-danger"
+                  aria-label={`Remove series ${ser.title} (keeps books)`}
+                  title="Remove series (keeps books)"
+                  onClick={() => void handleDeleteSeries(ser)}
+                >
+                  <IconTrash />
+                </button>
+              </div>
+            </div>
+          )}
+          {ser.books.length === 0 ? (
+            <p className="book-empty-chapters">No books in series yet.</p>
+          ) : (
+            ser.books.map((b) => renderBookGroup(b, { inSeries: true }))
+          )}
+        </div>
+      </details>
+    );
+  };
+
   const booksNavList = (
     <>
       <div className="library-head">
@@ -1292,12 +1491,21 @@ function BookApp() {
             <button
               type="button"
               className="icon-btn"
-              aria-label="New book"
-              title="New book"
+              aria-label="New series"
+              title="New series"
               onClick={() => {
                 drawerDialogRef.current?.close();
-                newBookDialogRef.current?.showModal();
+                newSeriesDialogRef.current?.showModal();
               }}
+            >
+              <IconSeries />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="New book"
+              title="New book"
+              onClick={() => openNewBookModal()}
             >
               <IconPlus />
             </button>
@@ -1305,27 +1513,29 @@ function BookApp() {
         )}
       </div>
 
-      {books.length === 0 ? (
+      {books.length === 0 && seriesList.length === 0 ? (
         <p className="empty-state">
-          {showAuthorTools ? "Add a book or load a reference chapter to begin." : "No books published yet."}
+          {showAuthorTools ? "Add a series, book, or reference chapter to begin." : "No books published yet."}
         </p>
       ) : (
         <div className="books-tree">
-          {promotedBooks.length > 0 && (
+          {hasPromotedItems && (
             <section className="book-shelf" aria-label="Promoted books">
-              <div className="book-shelf-label tabular">Promoted ({promotedBooks.length})</div>
-              {promotedBooks.map(renderBookGroup)}
+              <div className="book-shelf-label tabular">Promoted ({promotedTotalCount})</div>
+              {promotedSeries.map(renderSeriesGroup)}
+              {promotedBooks.map((b) => renderBookGroup(b))}
             </section>
           )}
-          {testBooks.length > 0 && (
+          {hasTestItems && (
             <details
               className="book-shelf book-shelf-test"
-              open={debugMode || promotedBooks.length === 0 || testBooks.some((b) => b.id === activeBookBundle?.book.id)}
+              open={debugMode || !hasPromotedItems || activeBookInTestShelf}
             >
               <summary className="book-shelf-label book-shelf-summary tabular">
-                Test ({testBooks.length})
+                Test ({testTotalCount})
               </summary>
-              {testBooks.map(renderBookGroup)}
+              {testSeries.map(renderSeriesGroup)}
+              {testBooks.map((b) => renderBookGroup(b))}
             </details>
           )}
         </div>
@@ -1444,6 +1654,8 @@ function BookApp() {
             <ChapterReader
               book={activeBookBundle.book}
               chapters={activeBookBundle.chapters}
+              series={activeBookBundle.series ?? null}
+              allSeries={seriesList}
               focusChapterId={scrollRequest.chapterId || null}
               focusRequestSeq={scrollRequest.seq}
               debugMode={debugMode}
@@ -1453,6 +1665,14 @@ function BookApp() {
                 setActiveChapterId(chId);
                 syncUrlParams(activeBookBundle.book.id, chId);
               }}
+              onSelectBook={(bookId) => {
+                void openBookAtChapter(bookId, null, {
+                  forceReload: true,
+                  scrollToChapter: false,
+                });
+              }}
+              onAssignBookSeries={handleAssignBookSeries}
+              onResetSeriesContext={handleResetSeriesContext}
               onSaveWpm={handleSaveWpm}
               onOpenAddScene={(chId) => {
                 setAppendTargetChapterId(chId);
@@ -1604,6 +1824,90 @@ function BookApp() {
         <div style={{ overflowY: "auto", flex: 1 }}>{booksNavList}</div>
       </dialog>
 
+      {/* New Series dialog */}
+      <dialog
+        ref={newSeriesDialogRef}
+        aria-labelledby="new-series-title"
+        {...({ closedby: "any" } as Record<string, string>)}
+      >
+        <form className="dialog-body" onSubmit={handleCreateSeries}>
+          <div className="section-header">
+            <h1 id="new-series-title">New Series</h1>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Close"
+              onClick={() => newSeriesDialogRef.current?.close()}
+            >
+              <IconClose />
+            </button>
+          </div>
+          <div className="field">
+            <label htmlFor="series-title-input">Series Title</label>
+            <input
+              id="series-title-input"
+              type="text"
+              className="input"
+              required
+              placeholder="The Zenith Chronicles"
+              value={newSeriesTitle}
+              onChange={(e) => setNewSeriesTitle(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="series-author-input">Author (optional)</label>
+            <input
+              id="series-author-input"
+              type="text"
+              className="input"
+              placeholder="Author name"
+              value={newSeriesAuthor}
+              onChange={(e) => setNewSeriesAuthor(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="series-synopsis-input">Premise (optional)</label>
+            <textarea
+              id="series-synopsis-input"
+              className="textarea"
+              rows={3}
+              placeholder="Shared world premise carried across books..."
+              value={newSeriesSynopsis}
+              onChange={(e) => setNewSeriesSynopsis(e.target.value)}
+            />
+          </div>
+          <div className="radio-row" role="radiogroup" aria-label="Series shelf">
+            <label className="radio-option">
+              <input
+                type="radio"
+                name="seriesCategory"
+                value="promoted"
+                className="visually-hidden"
+                checked={newSeriesCategory === "promoted"}
+                onChange={() => setNewSeriesCategory("promoted")}
+              />
+              <span>Promoted</span>
+            </label>
+            <label className="radio-option">
+              <input
+                type="radio"
+                name="seriesCategory"
+                value="test"
+                className="visually-hidden"
+                checked={newSeriesCategory === "test"}
+                onChange={() => setNewSeriesCategory("test")}
+              />
+              <span>Test</span>
+            </label>
+          </div>
+          <div className="dialog-actions">
+            <button type="submit" className="btn btn-primary" disabled={creatingSeries}>
+              {creatingSeries ? "Creating..." : "Create Series"}
+            </button>
+          </div>
+        </form>
+      </dialog>
+
       {/* New Book dialog */}
       <dialog
         ref={newBookDialogRef}
@@ -1645,30 +1949,50 @@ function BookApp() {
               onChange={(e) => setNewBookAuthor(e.target.value)}
             />
           </div>
-          <div className="radio-row" role="radiogroup" aria-label="Library shelf">
-            <label className="radio-option">
-              <input
-                type="radio"
-                name="bookCategory"
-                value="promoted"
-                className="visually-hidden"
-                checked={newBookCategory === "promoted"}
-                onChange={() => setNewBookCategory("promoted")}
-              />
-              <span>Promoted</span>
-            </label>
-            <label className="radio-option">
-              <input
-                type="radio"
-                name="bookCategory"
-                value="test"
-                className="visually-hidden"
-                checked={newBookCategory === "test"}
-                onChange={() => setNewBookCategory("test")}
-              />
-              <span>Test</span>
-            </label>
-          </div>
+          {seriesList.length > 0 && (
+            <div className="field">
+              <label htmlFor="book-series-select">Series (optional)</label>
+              <select
+                id="book-series-select"
+                className="input"
+                value={newBookSeriesId}
+                onChange={(e) => setNewBookSeriesId(e.target.value)}
+              >
+                <option value="">Standalone book</option>
+                {seriesList.map((ser) => (
+                  <option key={ser.id} value={ser.id}>
+                    {ser.title} ({ser.books.length} {ser.books.length === 1 ? "book" : "books"})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {!newBookSeriesId && (
+            <div className="radio-row" role="radiogroup" aria-label="Library shelf">
+              <label className="radio-option">
+                <input
+                  type="radio"
+                  name="bookCategory"
+                  value="promoted"
+                  className="visually-hidden"
+                  checked={newBookCategory === "promoted"}
+                  onChange={() => setNewBookCategory("promoted")}
+                />
+                <span>Promoted</span>
+              </label>
+              <label className="radio-option">
+                <input
+                  type="radio"
+                  name="bookCategory"
+                  value="test"
+                  className="visually-hidden"
+                  checked={newBookCategory === "test"}
+                  onChange={() => setNewBookCategory("test")}
+                />
+                <span>Test</span>
+              </label>
+            </div>
+          )}
           <div className="field">
             <div className="bound-label tabular">
               <label htmlFor="book-wpm-input">Reading Speed</label>

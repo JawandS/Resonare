@@ -22,9 +22,23 @@ import {
   type ImageFocus,
   type MusicalBrief,
   type SceneCharacterState,
+  type SeriesBookLink,
+  type SeriesSummary,
 } from "../shared/types.ts";
 import { normalizeAudioMode } from "./db.ts";
 import { roundUsd } from "./pricing.ts";
+
+interface SeriesRow {
+  id: string;
+  title: string;
+  author: string;
+  synopsis: string;
+  art_style: string;
+  musical_palette: string;
+  category: string;
+  created_at: string;
+  updated_at: string;
+}
 
 interface BookRow {
   id: string;
@@ -34,6 +48,8 @@ interface BookRow {
   art_style: string;
   musical_palette: string;
   category: string;
+  series_id: string | null;
+  series_position: number | null;
   reading_wpm: number;
   created_at: string;
   updated_at: string;
@@ -135,6 +151,42 @@ interface ImageTakeRow {
   created_at: string;
 }
 
+export interface CreateSeriesInput {
+  title: string;
+  author?: string;
+  synopsis?: string;
+  artStyle?: string;
+  musicalPalette?: string;
+  category?: BookCategory;
+}
+
+export interface UpdateSeriesInput {
+  title?: string;
+  author?: string;
+  synopsis?: string;
+  artStyle?: string;
+  musicalPalette?: string;
+  category?: BookCategory;
+}
+
+export interface SeriesContextForBook {
+  series: SeriesSummary | null;
+  effectiveArtStyle: string;
+  effectiveMusicalPalette: string;
+  effectiveCharacters: BookCharacter[];
+  priorBookDigests: Array<{
+    chapterPosition: number;
+    title: string;
+    storySummary: string;
+    endingTone: string;
+    lastSceneTitle?: string;
+    lastSceneAudioMode?: AudioMode;
+    lastSceneMood?: string;
+    lastSceneInstrumentation?: string;
+  }>;
+  previousBookLastSceneNote: string;
+}
+
 export interface CreateBookInput {
   title: string;
   author?: string;
@@ -142,6 +194,8 @@ export interface CreateBookInput {
   artStyle?: string;
   musicalPalette?: string;
   category?: BookCategory;
+  seriesId?: string | null;
+  seriesPosition?: number | null;
   readingWpm?: number;
 }
 
@@ -152,6 +206,8 @@ export interface UpdateBookInput {
   artStyle?: string;
   musicalPalette?: string;
   category?: BookCategory;
+  seriesId?: string | null;
+  seriesPosition?: number | null;
   readingWpm?: number;
 }
 
@@ -340,6 +396,18 @@ export class BooksStore {
   constructor(db: DatabaseSync) {
     this.db = db;
     this.db.exec(`
+      CREATE TABLE IF NOT EXISTS series (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        author TEXT NOT NULL DEFAULT '',
+        synopsis TEXT NOT NULL DEFAULT '',
+        art_style TEXT NOT NULL DEFAULT '',
+        musical_palette TEXT NOT NULL DEFAULT '',
+        category TEXT NOT NULL DEFAULT 'promoted' CHECK (category IN ('promoted', 'test')),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS books (
         id TEXT PRIMARY KEY,
         title TEXT NOT NULL,
@@ -348,6 +416,8 @@ export class BooksStore {
         art_style TEXT NOT NULL DEFAULT '',
         musical_palette TEXT NOT NULL DEFAULT '',
         category TEXT NOT NULL DEFAULT 'promoted' CHECK (category IN ('promoted', 'test')),
+        series_id TEXT REFERENCES series(id) ON DELETE SET NULL,
+        series_position INTEGER,
         reading_wpm INTEGER NOT NULL DEFAULT ${DEFAULT_READING_WPM},
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
@@ -484,6 +554,13 @@ export class BooksStore {
         `ALTER TABLE books ADD COLUMN category TEXT NOT NULL DEFAULT 'promoted' CHECK (category IN ('promoted', 'test'))`,
       );
     }
+    if (!this.hasColumn("books", "series_id")) {
+      this.db.exec(`ALTER TABLE books ADD COLUMN series_id TEXT REFERENCES series(id) ON DELETE SET NULL`);
+    }
+    if (!this.hasColumn("books", "series_position")) {
+      this.db.exec(`ALTER TABLE books ADD COLUMN series_position INTEGER`);
+    }
+    this.db.exec(`CREATE INDEX IF NOT EXISTS idx_books_series_id ON books(series_id, series_position)`);
     if (!this.hasColumn("chapters", "story_summary")) {
       this.db.exec(`ALTER TABLE chapters ADD COLUMN story_summary TEXT NOT NULL DEFAULT ''`);
     }
@@ -730,41 +807,26 @@ export class BooksStore {
     return Number(res.changes) > 0;
   }
 
-  listBooks(): BookSummary[] {
-    const rows = this.db
-      .prepare(`SELECT * FROM books ORDER BY updated_at DESC`)
-      .all() as unknown as BookRow[];
-
-    return rows.map((row) => {
-      const chapters = this.getChapterSummariesForBook(row.id);
-      const characters = this.listBookCharacters(row.id);
-      const totalCostUsd = roundUsd(chapters.reduce((sum, ch) => sum + ch.totalCostUsd, 0));
-      return {
-        id: row.id,
-        title: row.title,
-        author: row.author,
-        synopsis: row.synopsis,
-        artStyle: row.art_style ?? "",
-        musicalPalette: row.musical_palette ?? "",
-        category: normalizeBookCategory(row.category),
-        readingWpm: normalizeReadingWpm(row.reading_wpm),
-        chapterCount: chapters.length,
-        characterCount: characters.length,
-        totalCostUsd,
-        updatedAt: row.updated_at,
-        chapters,
-      };
-    });
-  }
-
-  getBook(bookId: string): Book | null {
-    const row = this.db
-      .prepare(`SELECT * FROM books WHERE id = ?`)
-      .get(bookId) as unknown as BookRow | undefined;
-    if (!row) return null;
+  private hydrateBookSummary(row: BookRow, seriesTitleMap?: Map<string, string>): BookSummary {
     const chapters = this.getChapterSummariesForBook(row.id);
     const characters = this.listBookCharacters(row.id);
     const totalCostUsd = roundUsd(chapters.reduce((sum, ch) => sum + ch.totalCostUsd, 0));
+    const seriesId = row.series_id ?? null;
+    let seriesTitle: string | null = null;
+    if (seriesId) {
+      if (seriesTitleMap) {
+        seriesTitle = seriesTitleMap.get(seriesId) ?? null;
+      } else {
+        const sRow = this.db
+          .prepare(`SELECT title FROM series WHERE id = ?`)
+          .get(seriesId) as unknown as { title: string } | undefined;
+        seriesTitle = sRow?.title ?? null;
+      }
+    }
+    const seriesPosition =
+      seriesId && typeof row.series_position === "number" && Number.isFinite(row.series_position)
+        ? Math.max(1, Math.round(row.series_position))
+        : null;
     return {
       id: row.id,
       title: row.title,
@@ -773,12 +835,353 @@ export class BooksStore {
       artStyle: row.art_style ?? "",
       musicalPalette: row.musical_palette ?? "",
       category: normalizeBookCategory(row.category),
+      seriesId,
+      seriesTitle,
+      seriesPosition,
       readingWpm: normalizeReadingWpm(row.reading_wpm),
+      chapterCount: chapters.length,
+      characterCount: characters.length,
+      totalCostUsd,
+      updatedAt: row.updated_at,
+      chapters,
+    };
+  }
+
+  private nextSeriesPosition(seriesId: string): number {
+    const row = this.db
+      .prepare(`SELECT COALESCE(MAX(series_position), 0) + 1 AS next_pos FROM books WHERE series_id = ?`)
+      .get(seriesId) as unknown as { next_pos: number };
+    return Math.max(1, Number(row?.next_pos ?? 1));
+  }
+
+  private hydrateSeriesSummary(row: SeriesRow): SeriesSummary {
+    const bookRows = this.db
+      .prepare(`
+        SELECT * FROM books
+        WHERE series_id = ?
+        ORDER BY COALESCE(series_position, 999999) ASC, created_at ASC
+      `)
+      .all(row.id) as unknown as BookRow[];
+    const titleMap = new Map<string, string>([[row.id, row.title]]);
+    const booksList = bookRows.map((b) => this.hydrateBookSummary(b, titleMap));
+    const totalCostUsd = roundUsd(booksList.reduce((sum, b) => sum + b.totalCostUsd, 0));
+    return {
+      id: row.id,
+      title: row.title,
+      author: row.author,
+      synopsis: row.synopsis,
+      artStyle: row.art_style ?? "",
+      musicalPalette: row.musical_palette ?? "",
+      category: normalizeBookCategory(row.category),
+      bookCount: booksList.length,
       totalCostUsd,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
+      books: booksList,
+    };
+  }
+
+  listSeries(): SeriesSummary[] {
+    const rows = this.db
+      .prepare(`SELECT * FROM series ORDER BY updated_at DESC`)
+      .all() as unknown as SeriesRow[];
+    return rows.map((row) => this.hydrateSeriesSummary(row));
+  }
+
+  getSeries(seriesId: string): SeriesSummary | null {
+    const row = this.db
+      .prepare(`SELECT * FROM series WHERE id = ?`)
+      .get(seriesId) as unknown as SeriesRow | undefined;
+    return row ? this.hydrateSeriesSummary(row) : null;
+  }
+
+  findSeriesByTitle(title: string): SeriesSummary | null {
+    const row = this.db
+      .prepare(`SELECT id FROM series WHERE LOWER(title) = LOWER(?) LIMIT 1`)
+      .get(title.trim()) as unknown as { id: string } | undefined;
+    return row ? this.getSeries(row.id) : null;
+  }
+
+  createSeries(input: CreateSeriesInput): SeriesSummary {
+    const id = makeId("ser");
+    const now = new Date().toISOString();
+    const title = input.title.trim().slice(0, 140) || "Untitled Series";
+    const author = (input.author ?? "").trim().slice(0, 120);
+    const synopsis = (input.synopsis ?? "").trim();
+    const artStyle = (input.artStyle ?? "").trim();
+    const musicalPalette = (input.musicalPalette ?? "").trim();
+    const category = normalizeBookCategory(input.category);
+
+    this.db
+      .prepare(`
+        INSERT INTO series (id, title, author, synopsis, art_style, musical_palette, category, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(id, title, author, synopsis, artStyle, musicalPalette, category, now, now);
+
+    return this.getSeries(id)!;
+  }
+
+  updateSeries(seriesId: string, patch: UpdateSeriesInput): SeriesSummary | null {
+    const existing = this.getSeries(seriesId);
+    if (!existing) return null;
+    const now = new Date().toISOString();
+    const title =
+      patch.title !== undefined
+        ? patch.title.trim().slice(0, 140) || existing.title
+        : existing.title;
+    const author = patch.author !== undefined ? patch.author.trim().slice(0, 120) : existing.author;
+    const synopsis = patch.synopsis !== undefined ? patch.synopsis.trim() : existing.synopsis;
+    const artStyle = patch.artStyle !== undefined ? patch.artStyle.trim() : existing.artStyle;
+    const musicalPalette =
+      patch.musicalPalette !== undefined ? patch.musicalPalette.trim() : existing.musicalPalette;
+    const category =
+      patch.category !== undefined ? normalizeBookCategory(patch.category) : existing.category;
+
+    this.db
+      .prepare(`
+        UPDATE series
+        SET title = ?, author = ?, synopsis = ?, art_style = ?, musical_palette = ?, category = ?, updated_at = ?
+        WHERE id = ?
+      `)
+      .run(title, author, synopsis, artStyle, musicalPalette, category, now, seriesId);
+
+    if (patch.category !== undefined) {
+      this.db
+        .prepare(`UPDATE books SET category = ?, updated_at = ? WHERE series_id = ?`)
+        .run(category, now, seriesId);
+    }
+
+    return this.getSeries(seriesId);
+  }
+
+  resetSeriesContext(
+    seriesId: string,
+    opts: { includeBooks?: boolean } = {},
+  ): SeriesSummary | null {
+    const existing = this.getSeries(seriesId);
+    if (!existing) return null;
+    const now = new Date().toISOString();
+    this.db
+      .prepare(`UPDATE series SET art_style = '', musical_palette = '', updated_at = ? WHERE id = ?`)
+      .run(now, seriesId);
+    if (opts.includeBooks) {
+      for (const b of existing.books) {
+        this.resetBookContext(b.id);
+      }
+    }
+    return this.getSeries(seriesId);
+  }
+
+  deleteSeries(seriesId: string): boolean {
+    const now = new Date().toISOString();
+    this.db.exec("BEGIN");
+    try {
+      this.db
+        .prepare(`UPDATE books SET series_id = NULL, series_position = NULL, updated_at = ? WHERE series_id = ?`)
+        .run(now, seriesId);
+      const res = this.db.prepare(`DELETE FROM series WHERE id = ?`).run(seriesId);
+      this.db.exec("COMMIT");
+      return Number(res.changes) > 0;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  getSeriesContextForBook(bookId: string): SeriesContextForBook {
+    const book = this.getBook(bookId);
+    if (!book) {
+      return {
+        series: null,
+        effectiveArtStyle: "",
+        effectiveMusicalPalette: "",
+        effectiveCharacters: [],
+        priorBookDigests: [],
+        previousBookLastSceneNote: "",
+      };
+    }
+
+    if (!book.seriesId) {
+      return {
+        series: null,
+        effectiveArtStyle: book.artStyle,
+        effectiveMusicalPalette: book.musicalPalette,
+        effectiveCharacters: book.characters,
+        priorBookDigests: [],
+        previousBookLastSceneNote: "",
+      };
+    }
+
+    const series = this.getSeries(book.seriesId);
+    if (!series) {
+      return {
+        series: null,
+        effectiveArtStyle: book.artStyle,
+        effectiveMusicalPalette: book.musicalPalette,
+        effectiveCharacters: book.characters,
+        priorBookDigests: [],
+        previousBookLastSceneNote: "",
+      };
+    }
+
+    const currentPos = book.seriesPosition ?? Number.MAX_SAFE_INTEGER;
+    const priorBooks = series.books.filter(
+      (b) => b.id !== book.id && (b.seriesPosition ?? Number.MAX_SAFE_INTEGER) < currentPos,
+    );
+
+    const effectiveArtStyle =
+      book.artStyle ||
+      series.artStyle ||
+      [...priorBooks].reverse().find((b) => b.artStyle)?.artStyle ||
+      "";
+    const effectiveMusicalPalette =
+      book.musicalPalette ||
+      series.musicalPalette ||
+      [...priorBooks].reverse().find((b) => b.musicalPalette)?.musicalPalette ||
+      "";
+
+    // Merge recurring characters across earlier books in the series with current book's cast.
+    // Carry forward the latest portrait reference from prior books at chapterPosition=0, scenePosition=0
+    // so visual likeness locks cleanly on Book 2 Chapter 1.
+    const mergedCharacters: BookCharacter[] = book.characters.map((ch) => ({
+      ...ch,
+      aliases: [...ch.aliases],
+      states: [...ch.states],
+    }));
+
+    const findMergedCharacter = (name: string, aliases: string[]): BookCharacter | undefined => {
+      const candidates = new Set([name, ...aliases].map((s) => s.trim().toLowerCase()).filter(Boolean));
+      return mergedCharacters.find((c) => {
+        const existingNames = [c.name, ...c.aliases].map((s) => s.trim().toLowerCase());
+        return existingNames.some((n) => candidates.has(n));
+      });
+    };
+
+    for (const priorBook of priorBooks) {
+      const priorChars = this.listBookCharacters(priorBook.id);
+      for (const pc of priorChars) {
+        const latestStateWithRef = [...pc.states]
+          .filter((st) => Boolean(st.referenceImageFilename))
+          .at(-1);
+        const latestState = pc.states.at(-1);
+        const carryAnchor: CharacterTimelineState | null =
+          latestStateWithRef || latestState
+            ? {
+                ...(latestStateWithRef ?? latestState)!,
+                chapterPosition: 0,
+                scenePosition: 0,
+                stateLabel: `Book ${priorBook.seriesPosition ?? "?"}: ${(latestStateWithRef ?? latestState)!.stateLabel}`,
+              }
+            : null;
+
+        const match = findMergedCharacter(pc.name, pc.aliases);
+        if (match) {
+          if (carryAnchor && !match.states.some((st) => st.chapterPosition === 0)) {
+            match.states = [carryAnchor, ...match.states];
+          }
+          if (match.visualProfile.length < 20 && pc.visualProfile.length >= 20) {
+            match.visualProfile = pc.visualProfile;
+          }
+        } else {
+          mergedCharacters.push({
+            ...pc,
+            states: carryAnchor ? [carryAnchor] : [],
+          });
+        }
+      }
+    }
+
+    const priorBookDigests: SeriesContextForBook["priorBookDigests"] = [];
+    let previousBookLastSceneNote = "";
+
+    for (const priorBook of priorBooks) {
+      const bundle = this.getBookWithChapters(priorBook.id);
+      if (!bundle || bundle.chapters.length === 0) continue;
+      const lastCh = bundle.chapters.at(-1)!;
+      const lastSc = lastCh.scenes.at(-1);
+      const chapterSummaries = bundle.chapters
+        .map((ch) => ch.storySummary || `${ch.title}`)
+        .filter(Boolean)
+        .join(" | ");
+      const summary = priorBook.synopsis
+        ? `${priorBook.synopsis} (${chapterSummaries})`.slice(0, 650)
+        : chapterSummaries.slice(0, 650);
+      const endingTone =
+        lastCh.endingTone ||
+        lastSc?.musicalBrief?.authorTone ||
+        lastSc?.musicalBrief?.mood ||
+        "";
+
+      priorBookDigests.push({
+        chapterPosition: 0,
+        title: `Book ${priorBook.seriesPosition ?? "?"}: ${priorBook.title}`,
+        storySummary: summary,
+        endingTone,
+        lastSceneTitle: lastSc?.title,
+        lastSceneAudioMode: lastSc?.audioMode,
+        lastSceneMood: lastSc?.musicalBrief?.mood,
+        lastSceneInstrumentation: lastSc?.musicalBrief?.instrumentation,
+      });
+
+      if (lastSc) {
+        const parts = [
+          `Book ${priorBook.seriesPosition ?? "?"} "${priorBook.title}" ended on "${lastSc.title}" (${lastSc.audioMode})`,
+          lastSc.musicalBrief?.mood ? `Mood: ${lastSc.musicalBrief.mood}` : "",
+          lastSc.musicalBrief?.instrumentation
+            ? `Instruments: ${lastSc.musicalBrief.instrumentation}`
+            : "",
+          endingTone ? `Ending tone: ${endingTone}` : "",
+        ].filter(Boolean);
+        previousBookLastSceneNote = parts.join(" | ");
+      }
+    }
+
+    return {
+      series,
+      effectiveArtStyle,
+      effectiveMusicalPalette,
+      effectiveCharacters: mergedCharacters,
+      priorBookDigests,
+      previousBookLastSceneNote,
+    };
+  }
+
+  listBooks(): BookSummary[] {
+    const rows = this.db
+      .prepare(`SELECT * FROM books ORDER BY updated_at DESC`)
+      .all() as unknown as BookRow[];
+    const seriesRows = this.db
+      .prepare(`SELECT id, title FROM series`)
+      .all() as unknown as Array<{ id: string; title: string }>;
+    const titleMap = new Map(seriesRows.map((s) => [s.id, s.title]));
+    return rows.map((row) => this.hydrateBookSummary(row, titleMap));
+  }
+
+  getBook(bookId: string): Book | null {
+    const row = this.db
+      .prepare(`SELECT * FROM books WHERE id = ?`)
+      .get(bookId) as unknown as BookRow | undefined;
+    if (!row) return null;
+    const summary = this.hydrateBookSummary(row);
+    const characters = this.listBookCharacters(row.id);
+    return {
+      id: summary.id,
+      title: summary.title,
+      author: summary.author,
+      synopsis: summary.synopsis,
+      artStyle: summary.artStyle,
+      musicalPalette: summary.musicalPalette,
+      category: summary.category,
+      seriesId: summary.seriesId,
+      seriesTitle: summary.seriesTitle,
+      seriesPosition: summary.seriesPosition,
+      readingWpm: summary.readingWpm,
+      totalCostUsd: summary.totalCostUsd,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
       characters,
-      chapters,
+      chapters: summary.chapters,
     };
   }
 
@@ -790,7 +1193,35 @@ export class BooksStore {
       const ch = this.getChapter(summary.id);
       if (ch) chapters.push(ch);
     }
-    return { book, chapters };
+
+    let seriesInfo: BookReadBundle["series"] = null;
+    if (book.seriesId) {
+      const ser = this.getSeries(book.seriesId);
+      if (ser) {
+        const idx = ser.books.findIndex((b) => b.id === book.id);
+        const prev = idx > 0 ? ser.books[idx - 1] : null;
+        const next = idx >= 0 && idx + 1 < ser.books.length ? ser.books[idx + 1] : null;
+        const toLink = (b: BookSummary | null): SeriesBookLink | null =>
+          b
+            ? {
+                id: b.id,
+                title: b.title,
+                seriesPosition: b.seriesPosition ?? 1,
+                chapterCount: b.chapterCount,
+              }
+            : null;
+        seriesInfo = {
+          id: ser.id,
+          title: ser.title,
+          artStyle: ser.artStyle,
+          musicalPalette: ser.musicalPalette,
+          prevBook: toLink(prev),
+          nextBook: toLink(next),
+        };
+      }
+    }
+
+    return { book, chapters, series: seriesInfo };
   }
 
   findBookByTitle(title: string): Book | null {
@@ -810,13 +1241,39 @@ export class BooksStore {
     const musicalPalette = (input.musicalPalette ?? "").trim();
     const category = normalizeBookCategory(input.category);
     const readingWpm = normalizeReadingWpm(input.readingWpm);
+    const seriesId = input.seriesId && input.seriesId.trim() ? input.seriesId.trim() : null;
+    const seriesPosition = seriesId
+      ? typeof input.seriesPosition === "number" && Number.isFinite(input.seriesPosition) && input.seriesPosition >= 1
+        ? Math.round(input.seriesPosition)
+        : this.nextSeriesPosition(seriesId)
+      : null;
 
     this.db
       .prepare(`
-        INSERT INTO books (id, title, author, synopsis, art_style, musical_palette, category, reading_wpm, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO books (
+          id, title, author, synopsis, art_style, musical_palette,
+          category, series_id, series_position, reading_wpm, created_at, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
-      .run(id, title, author, synopsis, artStyle, musicalPalette, category, readingWpm, now, now);
+      .run(
+        id,
+        title,
+        author,
+        synopsis,
+        artStyle,
+        musicalPalette,
+        category,
+        seriesId,
+        seriesPosition,
+        readingWpm,
+        now,
+        now,
+      );
+
+    if (seriesId) {
+      this.db.prepare(`UPDATE series SET updated_at = ? WHERE id = ?`).run(now, seriesId);
+    }
 
     return this.getBook(id)!;
   }
@@ -836,13 +1293,55 @@ export class BooksStore {
     const readingWpm =
       patch.readingWpm !== undefined ? normalizeReadingWpm(patch.readingWpm) : existing.readingWpm;
 
+    let seriesId = existing.seriesId;
+    let seriesPosition = existing.seriesPosition;
+    if (patch.seriesId !== undefined) {
+      const nextSeriesId = patch.seriesId && patch.seriesId.trim() ? patch.seriesId.trim() : null;
+      if (!nextSeriesId) {
+        seriesId = null;
+        seriesPosition = null;
+      } else {
+        seriesId = nextSeriesId;
+        if (typeof patch.seriesPosition === "number" && Number.isFinite(patch.seriesPosition) && patch.seriesPosition >= 1) {
+          seriesPosition = Math.round(patch.seriesPosition);
+        } else if (nextSeriesId !== existing.seriesId || !existing.seriesPosition) {
+          seriesPosition = this.nextSeriesPosition(nextSeriesId);
+        }
+      }
+    } else if (patch.seriesPosition !== undefined && seriesId) {
+      seriesPosition =
+        typeof patch.seriesPosition === "number" && Number.isFinite(patch.seriesPosition) && patch.seriesPosition >= 1
+          ? Math.round(patch.seriesPosition)
+          : existing.seriesPosition ?? this.nextSeriesPosition(seriesId);
+    }
+
     this.db
       .prepare(`
         UPDATE books
-        SET title = ?, author = ?, synopsis = ?, art_style = ?, musical_palette = ?, category = ?, reading_wpm = ?, updated_at = ?
+        SET title = ?, author = ?, synopsis = ?, art_style = ?, musical_palette = ?,
+            category = ?, series_id = ?, series_position = ?, reading_wpm = ?, updated_at = ?
         WHERE id = ?
       `)
-      .run(title, author, synopsis, artStyle, musicalPalette, category, readingWpm, now, bookId);
+      .run(
+        title,
+        author,
+        synopsis,
+        artStyle,
+        musicalPalette,
+        category,
+        seriesId,
+        seriesPosition,
+        readingWpm,
+        now,
+        bookId,
+      );
+
+    if (seriesId) {
+      this.db.prepare(`UPDATE series SET updated_at = ? WHERE id = ?`).run(now, seriesId);
+    }
+    if (existing.seriesId && existing.seriesId !== seriesId) {
+      this.db.prepare(`UPDATE series SET updated_at = ? WHERE id = ?`).run(now, existing.seriesId);
+    }
 
     return this.getBook(bookId);
   }
@@ -954,9 +1453,11 @@ export class BooksStore {
   getChapter(chapterId: string): Chapter | null {
     const row = this.db
       .prepare(`
-        SELECT c.*, b.title AS book_title, b.art_style, b.musical_palette, b.reading_wpm
+        SELECT c.*, b.title AS book_title, b.art_style, b.musical_palette, b.reading_wpm,
+               b.series_id, b.series_position, s.title AS series_title
         FROM chapters c
         JOIN books b ON b.id = c.book_id
+        LEFT JOIN series s ON s.id = b.series_id
         WHERE c.id = ?
       `)
       .get(chapterId) as unknown as
@@ -965,6 +1466,9 @@ export class BooksStore {
           art_style: string;
           musical_palette: string;
           reading_wpm: number;
+          series_id: string | null;
+          series_position: number | null;
+          series_title: string | null;
         })
       | undefined;
     if (!row) return null;
@@ -985,6 +1489,12 @@ export class BooksStore {
       id: row.id,
       bookId: row.book_id,
       bookTitle: row.book_title,
+      seriesId: row.series_id ?? null,
+      seriesTitle: row.series_title ?? null,
+      seriesPosition:
+        row.series_id && typeof row.series_position === "number" && Number.isFinite(row.series_position)
+          ? Math.max(1, Math.round(row.series_position))
+          : null,
       artStyle: row.art_style ?? "",
       musicalPalette: row.musical_palette ?? "",
       characters: this.listBookCharacters(row.book_id),

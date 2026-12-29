@@ -1201,3 +1201,194 @@ test("v2.0 Books -> Chapters -> Scenes automated pipeline, selective end-of-scen
   assert.equal(existsSync(audioDisk), false);
   assert.equal(existsSync(imgDisk), false);
 });
+
+test("series CRUD, public reads, cross-book context continuity, and safe unlink on delete", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "resonare-series-test-"));
+  const provider = new MockGeminiProvider();
+  const resonare = createApp({
+    config: { dataDir: dir, appPassword: "purple phoenix", geminiApiKey: "mock-key" },
+    provider,
+  });
+
+  t.after(() => {
+    resonare.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const bearerHeaders = {
+    Authorization: "Bearer purple phoenix",
+    "Content-Type": "application/json",
+  };
+
+  // Unauthenticated series write rejected; public read allowed
+  const unauthCreate = await resonare.app.request("/api/series", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title: "The Zenith Chronicles" }),
+  });
+  assert.equal(unauthCreate.status, 401);
+
+  const createSeriesRes = await resonare.app.request("/api/series", {
+    method: "POST",
+    headers: bearerHeaders,
+    body: JSON.stringify({
+      title: "The Zenith Chronicles",
+      author: "JawandS",
+      synopsis: "An alpine frontier empire under creeping stillness.",
+    }),
+  });
+  assert.equal(createSeriesRes.status, 201);
+  const { series } = (await createSeriesRes.json()) as {
+    series: { id: string; title: string; category: string; bookCount: number };
+  };
+  assert.equal(series.title, "The Zenith Chronicles");
+  assert.equal(series.category, "promoted");
+  assert.equal(series.bookCount, 0);
+
+  // Public GET /api/series and /api/series/:id work without auth
+  const pubList = await resonare.app.request("/api/series");
+  assert.equal(pubList.status, 200);
+  const { series: pubSeriesList } = (await pubList.json()) as { series: Array<{ id: string }> };
+  assert.equal(pubSeriesList.length, 1);
+  assert.equal(pubSeriesList[0].id, series.id);
+
+  // Reject unknown seriesId on book creation
+  const badBook = await resonare.app.request("/api/books", {
+    method: "POST",
+    headers: bearerHeaders,
+    body: JSON.stringify({ title: "Orphan", seriesId: "ser_nonexistent" }),
+  });
+  assert.equal(badBook.status, 400);
+
+  // Create Book 1 and Book 2 in the series -> auto-assigned positions 1 and 2
+  const b1Res = await resonare.app.request("/api/books", {
+    method: "POST",
+    headers: bearerHeaders,
+    body: JSON.stringify({ title: "Book One: Ash Ridge", seriesId: series.id }),
+  });
+  assert.equal(b1Res.status, 201);
+  const { book: book1 } = (await b1Res.json()) as {
+    book: { id: string; seriesId: string | null; seriesTitle: string | null; seriesPosition: number | null };
+  };
+  assert.equal(book1.seriesId, series.id);
+  assert.equal(book1.seriesTitle, "The Zenith Chronicles");
+  assert.equal(book1.seriesPosition, 1);
+
+  const b2Res = await resonare.app.request("/api/books", {
+    method: "POST",
+    headers: bearerHeaders,
+    body: JSON.stringify({ title: "Book Two: Salt Harbor", seriesId: series.id }),
+  });
+  assert.equal(b2Res.status, 201);
+  const { book: book2 } = (await b2Res.json()) as {
+    book: { id: string; seriesPosition: number | null };
+  };
+  assert.equal(book2.seriesPosition, 2);
+
+  // Produce Book 1 Chapter 1 -> populates series artStyle, musicalPalette, and character portrait anchor
+  const ch1Res = await resonare.app.request(`/api/books/${book1.id}/chapters`, {
+    method: "POST",
+    headers: bearerHeaders,
+    body: JSON.stringify({
+      title: "Chapter 1: Another Dawn",
+      text: "Dawn at the base of the soaring mountains.\n\n* * *\n\nCorporal Rygar emerged from the twilight.",
+      autoProduce: true,
+    }),
+  });
+  assert.equal(ch1Res.status, 202);
+  await resonare.waitForPendingJobs();
+
+  const serAfterB1 = await resonare.app.request(`/api/series/${series.id}`);
+  assert.equal(serAfterB1.status, 200);
+  const { series: populatedSeries } = (await serAfterB1.json()) as {
+    series: { artStyle: string; musicalPalette: string; books: Array<{ id: string }> };
+  };
+  assert.match(populatedSeries.artStyle, /Painterly atmospheric realism/);
+  assert.match(populatedSeries.musicalPalette, /European chamber strings/);
+  assert.equal(populatedSeries.books.length, 2);
+
+  // Produce Book 2 Chapter 1 -> inherits series artStyle, musicalPalette, Book 1 prior digest, and Book 1 character portrait
+  const imgCallsBeforeB2 = provider.imageCalls.length;
+  const ch2Res = await resonare.app.request(`/api/books/${book2.id}/chapters`, {
+    method: "POST",
+    headers: bearerHeaders,
+    body: JSON.stringify({
+      title: "Chapter 1: The Harbor Gate",
+      text: "Winter fog clung to the harbor piers.\n\n* * *\n\nCorporal Rygar stepped out of the salt mist.",
+      autoProduce: true,
+    }),
+  });
+  assert.equal(ch2Res.status, 202);
+  await resonare.waitForPendingJobs();
+
+  const b2ChunkCall = provider.chunkCalls[1];
+  assert.ok(b2ChunkCall);
+  assert.match(b2ChunkCall.existingArtStyle ?? "", /Painterly atmospheric realism/);
+  assert.match(b2ChunkCall.existingMusicalPalette ?? "", /European chamber strings/);
+  assert.ok(
+    (b2ChunkCall.existingCharacters ?? []).some((c) => c.name === "Corporal Rygar"),
+    "Book 2 inherits Book 1 characters",
+  );
+  assert.ok(
+    (b2ChunkCall.priorChapters ?? []).some((pc) => pc.title.includes("Book One: Ash Ridge")),
+    "Book 2 receives Book 1 story & ending-tone digest",
+  );
+
+  // Book 2 character illustration locks likeness using Book 1's generated portrait reference
+  const b2ImageCalls = provider.imageCalls.slice(imgCallsBeforeB2);
+  assert.ok(
+    b2ImageCalls.some((call) => (call.referenceImages?.length ?? 0) > 0),
+    "Book 2 character scene passes Book 1 portrait reference image",
+  );
+
+  // BookReadBundle exposes nextBook / prevBook links across the series
+  const readB1Res = await resonare.app.request(`/api/books/${book1.id}/read`);
+  assert.equal(readB1Res.status, 200);
+  const readB1 = (await readB1Res.json()) as {
+    series?: { id: string; nextBook?: { id: string; seriesPosition: number } | null; prevBook?: unknown };
+  };
+  assert.equal(readB1.series?.id, series.id);
+  assert.equal(readB1.series?.prevBook, null);
+  assert.equal(readB1.series?.nextBook?.id, book2.id);
+  assert.equal(readB1.series?.nextBook?.seriesPosition, 2);
+
+  // Moving series to Test syncs member books' category
+  const moveSeriesRes = await resonare.app.request(`/api/series/${series.id}`, {
+    method: "PATCH",
+    headers: bearerHeaders,
+    body: JSON.stringify({ category: "test" }),
+  });
+  assert.equal(moveSeriesRes.status, 200);
+  const checkB1AfterMove = (await (await resonare.app.request(`/api/books/${book1.id}`)).json()) as {
+    book: { category: string };
+  };
+  assert.equal(checkB1AfterMove.book.category, "test");
+
+  // Reset series context clears series artStyle & musicalPalette
+  const resetSerRes = await resonare.app.request(`/api/series/${series.id}/reset-context`, {
+    method: "POST",
+    headers: bearerHeaders,
+    body: JSON.stringify({ includeBooks: false }),
+  });
+  assert.equal(resetSerRes.status, 200);
+  const { series: afterSerReset } = (await resetSerRes.json()) as {
+    series: { artStyle: string; musicalPalette: string };
+  };
+  assert.equal(afterSerReset.artStyle, "");
+  assert.equal(afterSerReset.musicalPalette, "");
+
+  // Deleting a series NEVER deletes its books — unlinks them back to standalone
+  const delSerRes = await resonare.app.request(`/api/series/${series.id}`, {
+    method: "DELETE",
+    headers: bearerHeaders,
+  });
+  assert.equal(delSerRes.status, 200);
+
+  const b1AfterDel = (await (await resonare.app.request(`/api/books/${book1.id}`)).json()) as {
+    book: { id: string; seriesId: string | null; seriesPosition: number | null; chapters: unknown[] };
+  };
+  assert.equal(b1AfterDel.book.id, book1.id);
+  assert.equal(b1AfterDel.book.seriesId, null);
+  assert.equal(b1AfterDel.book.seriesPosition, null);
+  assert.equal(b1AfterDel.book.chapters.length, 1);
+});

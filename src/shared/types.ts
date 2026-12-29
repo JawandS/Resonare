@@ -345,6 +345,9 @@ export interface Chapter {
   id: string;
   bookId: string;
   bookTitle: string;
+  seriesId: string | null;
+  seriesTitle: string | null;
+  seriesPosition: number | null;
   artStyle: string;
   musicalPalette: string;
   characters: BookCharacter[];
@@ -376,6 +379,9 @@ export interface BookSummary {
   artStyle: string;
   musicalPalette: string;
   category: BookCategory;
+  seriesId: string | null;
+  seriesTitle: string | null;
+  seriesPosition: number | null;
   readingWpm: number;
   chapterCount: number;
   characterCount: number;
@@ -392,6 +398,9 @@ export interface Book {
   artStyle: string;
   musicalPalette: string;
   category: BookCategory;
+  seriesId: string | null;
+  seriesTitle: string | null;
+  seriesPosition: number | null;
   readingWpm: number;
   totalCostUsd: number;
   createdAt: string;
@@ -400,9 +409,39 @@ export interface Book {
   chapters: ChapterSummary[];
 }
 
+export interface SeriesBookLink {
+  id: string;
+  title: string;
+  seriesPosition: number;
+  chapterCount: number;
+}
+
+export interface SeriesSummary {
+  id: string;
+  title: string;
+  author: string;
+  synopsis: string;
+  artStyle: string;
+  musicalPalette: string;
+  category: BookCategory;
+  bookCount: number;
+  totalCostUsd: number;
+  createdAt: string;
+  updatedAt: string;
+  books: BookSummary[];
+}
+
 export interface BookReadBundle {
   book: Book;
   chapters: Chapter[];
+  series?: {
+    id: string;
+    title: string;
+    artStyle: string;
+    musicalPalette: string;
+    prevBook: SeriesBookLink | null;
+    nextBook: SeriesBookLink | null;
+  } | null;
 }
 
 export interface PublicSharedTake {

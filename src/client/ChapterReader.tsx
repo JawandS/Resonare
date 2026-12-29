@@ -5,9 +5,11 @@ import {
   formatDuration,
   formatUsd,
   type Book,
+  type BookReadBundle,
   type Chapter,
   type ChapterScene,
   type ReadingSample,
+  type SeriesSummary,
 } from "../shared/types";
 import { api } from "./api";
 import { CrossfadeAudioEngine, type CrossfadeState } from "./crossfade";
@@ -15,12 +17,21 @@ import { CrossfadeAudioEngine, type CrossfadeState } from "./crossfade";
 interface ChapterReaderProps {
   book: Book;
   chapters: Chapter[];
+  series?: BookReadBundle["series"];
+  allSeries?: SeriesSummary[];
   focusChapterId: string | null;
   focusRequestSeq: number;
   debugMode: boolean;
   canEdit: boolean;
   onControlsVisibleChange?: (visible: boolean) => void;
   onActiveChapterChange?: (chapterId: string) => void;
+  onSelectBook?: (bookId: string) => void;
+  onAssignBookSeries?: (
+    bookId: string,
+    seriesId: string | null,
+    seriesPosition?: number | null,
+  ) => Promise<void>;
+  onResetSeriesContext?: (seriesId: string, includeBooks: boolean) => Promise<void>;
   onSaveWpm: (wpm: number) => Promise<void>;
   onOpenAddScene: (chapterId: string) => void;
   onDeleteChapter: (chapter: Chapter) => void;
@@ -97,12 +108,17 @@ function splitParagraphs(text: string): string[] {
 export function ChapterReader({
   book,
   chapters,
+  series = null,
+  allSeries = [],
   focusChapterId,
   focusRequestSeq,
   debugMode,
   canEdit,
   onControlsVisibleChange,
   onActiveChapterChange,
+  onSelectBook,
+  onAssignBookSeries,
+  onResetSeriesContext,
   onSaveWpm,
   onOpenAddScene,
   onDeleteChapter,
@@ -750,7 +766,14 @@ export function ChapterReader({
                   {(chapterIdx === 0 || showAuthorTools) && (
                     <div className="chapter-title-top">
                       {chapterIdx === 0 ? (
-                        <div className="chapter-book-kicker">{book.title}</div>
+                        <div className="chapter-book-kicker-wrap">
+                          {book.seriesTitle && (
+                            <div className="chapter-series-kicker tabular">
+                              {book.seriesTitle} · Book {book.seriesPosition ?? 1}
+                            </div>
+                          )}
+                          <div className="chapter-book-kicker">{book.title}</div>
+                        </div>
                       ) : (
                         <span />
                       )}
@@ -867,6 +890,19 @@ export function ChapterReader({
               </div>
             );
           })}
+
+          {series?.nextBook && series.nextBook.chapterCount > 0 && onSelectBook && (
+            <nav className="series-next-nav" aria-label="Next book in series">
+              <span className="series-next-label">Next in {series.title}</span>
+              <button
+                type="button"
+                className="btn series-next-btn"
+                onClick={() => onSelectBook(series.nextBook!.id)}
+              >
+                Book {series.nextBook.seriesPosition}: {series.nextBook.title}
+              </button>
+            </nav>
+          )}
         </article>
       </div>
 
@@ -914,6 +950,68 @@ export function ChapterReader({
           </div>
         </div>
         <div className="cost-dialog-content">
+          {showAuthorTools && onAssignBookSeries && (
+            <div className="director-note-row">
+              <div className="director-note-head">
+                <strong>Series</strong>
+                {series && onResetSeriesContext && !producingChapter && (
+                  <button
+                    type="button"
+                    className="btn-quiet book-cat-btn"
+                    onClick={() => void onResetSeriesContext(series.id, false)}
+                  >
+                    Reset Series Context
+                  </button>
+                )}
+              </div>
+              <div className="series-assign-row">
+                <select
+                  aria-label="Assign book to series"
+                  className="input"
+                  value={book.seriesId ?? ""}
+                  onChange={(e) => {
+                    const nextId = e.target.value || null;
+                    void onAssignBookSeries(book.id, nextId);
+                  }}
+                >
+                  <option value="">Standalone book</option>
+                  {allSeries.map((ser) => (
+                    <option key={ser.id} value={ser.id}>
+                      {ser.title}
+                    </option>
+                  ))}
+                </select>
+                {book.seriesId && (
+                  <label className="series-pos-field">
+                    <span className="series-pos-label">Book #</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={99}
+                      className="input series-pos-input tabular"
+                      value={book.seriesPosition ?? 1}
+                      onChange={(e) => {
+                        const pos = Number(e.target.value);
+                        if (Number.isFinite(pos) && pos >= 1) {
+                          void onAssignBookSeries(book.id, book.seriesId, pos);
+                        }
+                      }}
+                    />
+                  </label>
+                )}
+              </div>
+              {series?.artStyle && (
+                <p className="director-note-copy">
+                  <strong>Series Art Style:</strong> {series.artStyle}
+                </p>
+              )}
+              {series?.musicalPalette && (
+                <p className="director-note-copy">
+                  <strong>Series Sonic Palette:</strong> {series.musicalPalette}
+                </p>
+              )}
+            </div>
+          )}
           {book.artStyle && (
             <div className="director-note-row">
               <div className="director-note-head">

@@ -111,6 +111,7 @@ function isPublicReadPath(method: string, reqPath: string): boolean {
   if (method !== "GET" && method !== "HEAD") return false;
   if (reqPath === "/api/health" || reqPath === "/api/flags") return true;
   if (reqPath.startsWith("/api/public/")) return true;
+  if (reqPath === "/api/series" || /^\/api\/series\/[^/]+$/.test(reqPath)) return true;
   if (reqPath === "/api/books") return true;
   if (/^\/api\/books\/[^/]+(\/(characters|read))?$/.test(reqPath)) return true;
   if (/^\/api\/chapters\/[^/]+$/.test(reqPath)) return true;

@@ -402,8 +402,9 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       const audioFilename = `${chapterId}-${takeId}.mp3`;
       const audioPath = path.join(config.audioDir, audioFilename);
       try {
-        // Build preceding-scene tonal/musical continuity note (even across chapter boundaries)
+        // Build preceding-scene tonal/musical continuity note (across chapters and prior books in a series)
         let previousSceneNote = "";
+        const seriesCtxForAudio = books.getSeriesContextForBook(chapter.bookId);
         const bundleForAudio = books.getBookWithChapters(chapter.bookId);
         if (bundleForAudio) {
           const orderedScenes: Array<{ chPos: number; chTitle: string; endingTone: string; sc: typeof scene }> = [];
@@ -426,9 +427,17 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
                 : "",
             ].filter(Boolean);
             previousSceneNote = parts.join(" | ");
+          } else if (seriesCtxForAudio.previousBookLastSceneNote) {
+            previousSceneNote = seriesCtxForAudio.previousBookLastSceneNote;
           }
         }
-        const prompt = buildChapterSceneMusicPrompt(chapter, scene, { previousSceneNote });
+        const effectiveChapterForAudio = {
+          ...chapter,
+          musicalPalette: chapter.musicalPalette || seriesCtxForAudio.effectiveMusicalPalette,
+        };
+        const prompt = buildChapterSceneMusicPrompt(effectiveChapterForAudio, scene, {
+          previousSceneNote,
+        });
         const result = await provider.generateMusic({ prompt });
         await writeFile(audioPath, result.audioBuffer);
 
@@ -480,13 +489,20 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       let imagePath = "";
       try {
         const freshChapter = books.getChapter(chapterId) ?? chapter;
+        const seriesCtxForImg = books.getSeriesContextForBook(freshChapter.bookId);
+        const effectiveCharacters = seriesCtxForImg.effectiveCharacters;
+        const effectiveChapterForImg = {
+          ...freshChapter,
+          artStyle: freshChapter.artStyle || seriesCtxForImg.effectiveArtStyle,
+          characters: effectiveCharacters,
+        };
         const referenceImages: Array<{ data: Buffer; mimeType: string; label?: string }> = [];
         const referenceCharacterNames: string[] = [];
 
         const matchedCharacters =
           scene.imageFocus === "environment"
             ? []
-            : freshChapter.characters.filter((ch) => {
+            : effectiveCharacters.filter((ch) => {
                 const names = [ch.name, ...ch.aliases].map((n) => n.toLowerCase()).filter(Boolean);
                 const explicit = new Set(scene.characterNames.map((n) => n.toLowerCase()));
                 if (explicit.size > 0) {
@@ -523,7 +539,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
           }
         }
 
-        const prompt = buildChapterSceneImagePrompt(freshChapter, scene, freshChapter.characters, {
+        const prompt = buildChapterSceneImagePrompt(effectiveChapterForImg, scene, effectiveCharacters, {
           referenceCharacterNames,
         });
         const result = await provider.generateImage({
@@ -562,13 +578,24 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
 
         // Anchor this generated image on the timeline state of any featured characters for future scenes
         for (const ch of matchedCharacters) {
+          let bookCharId = ch.id;
+          if (ch.bookId !== freshChapter.bookId) {
+            const synced = books.upsertBookCharacters(freshChapter.bookId, [
+              { name: ch.name, aliases: ch.aliases, visualProfile: ch.visualProfile },
+            ]);
+            const localMatch = synced.find(
+              (c) => c.name.toLowerCase() === ch.name.toLowerCase(),
+            );
+            if (!localMatch) continue;
+            bookCharId = localMatch.id;
+          }
           const st = scene.characterStates.find(
             (s) =>
               s.name.toLowerCase() === ch.name.toLowerCase() ||
               ch.aliases.some((a) => a.toLowerCase() === s.name.toLowerCase()),
           );
           books.upsertCharacterTimelineState({
-            characterId: ch.id,
+            characterId: bookCharId,
             chapterId,
             chapterPosition: freshChapter.position,
             scenePosition: scene.position,
@@ -615,8 +642,9 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
           sceneTextLength: chapter.rawText.length,
           maxSeconds: 240,
         });
+        const seriesCtx = books.getSeriesContextForBook(chapter.bookId);
         const bookBundle = books.getBookWithChapters(chapter.bookId);
-        const priorChapters = (bookBundle?.chapters ?? [])
+        const priorBookChapters = (bookBundle?.chapters ?? [])
           .filter((ch) => ch.position < chapter!.position)
           .map((ch) => {
             const lastSc = ch.scenes.at(-1);
@@ -644,27 +672,43 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
             };
           });
 
+        const priorChapters = [...seriesCtx.priorBookDigests, ...priorBookChapters];
+
         const analysis = await provider.chunkScene({
           sceneText: chapter.rawText,
           kind: chapter.kind,
           direction: chapter.direction,
-          existingArtStyle: chapter.artStyle,
-          existingMusicalPalette: chapter.musicalPalette,
-          existingCharacters: chapter.characters,
+          existingArtStyle: seriesCtx.effectiveArtStyle,
+          existingMusicalPalette: seriesCtx.effectiveMusicalPalette,
+          existingCharacters: seriesCtx.effectiveCharacters,
           priorChapters,
           minSeconds: 45,
           maxSeconds: 240,
           readingWpm: chapter.readingWpm,
           vocalMode: "instrumental",
         });
+        const resolvedArtStyle = analysis.artStyle || seriesCtx.effectiveArtStyle;
+        const resolvedMusicalPalette = analysis.musicalPalette || seriesCtx.effectiveMusicalPalette;
         if (
-          (!chapter.artStyle && analysis.artStyle) ||
-          (!chapter.musicalPalette && analysis.musicalPalette)
+          (!chapter.artStyle && resolvedArtStyle) ||
+          (!chapter.musicalPalette && resolvedMusicalPalette)
         ) {
           books.updateBook(chapter.bookId, {
-            ...(!chapter.artStyle && analysis.artStyle ? { artStyle: analysis.artStyle } : {}),
-            ...(!chapter.musicalPalette && analysis.musicalPalette
-              ? { musicalPalette: analysis.musicalPalette }
+            ...(!chapter.artStyle && resolvedArtStyle ? { artStyle: resolvedArtStyle } : {}),
+            ...(!chapter.musicalPalette && resolvedMusicalPalette
+              ? { musicalPalette: resolvedMusicalPalette }
+              : {}),
+          });
+        }
+        if (
+          seriesCtx.series &&
+          ((!seriesCtx.series.artStyle && resolvedArtStyle) ||
+            (!seriesCtx.series.musicalPalette && resolvedMusicalPalette))
+        ) {
+          books.updateSeries(seriesCtx.series.id, {
+            ...(!seriesCtx.series.artStyle && resolvedArtStyle ? { artStyle: resolvedArtStyle } : {}),
+            ...(!seriesCtx.series.musicalPalette && resolvedMusicalPalette
+              ? { musicalPalette: resolvedMusicalPalette }
               : {}),
           });
         }
@@ -675,7 +719,23 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
           });
         }
         if (analysis.newCharacters && analysis.newCharacters.length > 0) {
-          books.upsertBookCharacters(chapter.bookId, analysis.newCharacters);
+          // Preserve canonical visual profiles from earlier books in the series if matched by name/alias
+          const syncedDrafts = analysis.newCharacters.map((draft) => {
+            const lower = draft.name.trim().toLowerCase();
+            const seriesChar = seriesCtx.effectiveCharacters.find(
+              (c) =>
+                c.name.toLowerCase() === lower ||
+                c.aliases.some((a) => a.toLowerCase() === lower),
+            );
+            return seriesChar && seriesChar.visualProfile.length >= 20
+              ? {
+                  name: seriesChar.name,
+                  aliases: Array.from(new Set([...seriesChar.aliases, ...(draft.aliases ?? [])])),
+                  visualProfile: seriesChar.visualProfile,
+                }
+              : draft;
+          });
+          books.upsertBookCharacters(chapter.bookId, syncedDrafts);
         }
         store.recordCostEvent({
           sceneId: chapterId,
@@ -703,11 +763,31 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
         // Record chronological character states extracted across every scene in this chapter
         for (const sc of chapter.scenes) {
           for (const st of sc.characterStates) {
-            const matched = chapter.characters.find(
+            let matched = chapter.characters.find(
               (ch) =>
                 ch.name.toLowerCase() === st.name.toLowerCase() ||
                 ch.aliases.some((a) => a.toLowerCase() === st.name.toLowerCase()),
             );
+            if (!matched) {
+              const fromSeries = seriesCtx.effectiveCharacters.find(
+                (ch) =>
+                  ch.name.toLowerCase() === st.name.toLowerCase() ||
+                  ch.aliases.some((a) => a.toLowerCase() === st.name.toLowerCase()),
+              );
+              if (fromSeries) {
+                const synced = books.upsertBookCharacters(chapter.bookId, [
+                  {
+                    name: fromSeries.name,
+                    aliases: fromSeries.aliases,
+                    visualProfile: fromSeries.visualProfile,
+                  },
+                ]);
+                matched = synced.find(
+                  (c) => c.name.toLowerCase() === fromSeries.name.toLowerCase(),
+                );
+                if (matched) chapter.characters = synced;
+              }
+            }
             if (matched) {
               books.upsertCharacterTimelineState({
                 characterId: matched.id,
@@ -811,6 +891,80 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
     return "started";
   };
 
+  app.get("/api/series", (c) => {
+    return c.json({ series: books.listSeries() });
+  });
+
+  app.post("/api/series", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      title?: string;
+      author?: string;
+      synopsis?: string;
+      artStyle?: string;
+      musicalPalette?: string;
+      category?: "promoted" | "test";
+    };
+    const title = typeof body.title === "string" ? body.title.trim() : "";
+    if (!title) {
+      return c.json({ error: "Series title is required." }, 400);
+    }
+    const created = books.createSeries({
+      title,
+      author: typeof body.author === "string" ? body.author : "",
+      synopsis: typeof body.synopsis === "string" ? body.synopsis : "",
+      artStyle: typeof body.artStyle === "string" ? body.artStyle : "",
+      musicalPalette: typeof body.musicalPalette === "string" ? body.musicalPalette : "",
+      category: body.category === "test" ? "test" : "promoted",
+    });
+    return c.json({ series: created }, 201);
+  });
+
+  app.get("/api/series/:seriesId", (c) => {
+    const found = books.getSeries(c.req.param("seriesId"));
+    if (!found) return c.json({ error: "Series not found." }, 404);
+    return c.json({ series: found });
+  });
+
+  app.patch("/api/series/:seriesId", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      title?: string;
+      author?: string;
+      synopsis?: string;
+      artStyle?: string;
+      musicalPalette?: string;
+      category?: "promoted" | "test";
+    };
+    const updated = books.updateSeries(c.req.param("seriesId"), body);
+    if (!updated) return c.json({ error: "Series not found." }, 404);
+    return c.json({ series: updated });
+  });
+
+  app.post("/api/series/:seriesId/reset-context", async (c) => {
+    const seriesId = c.req.param("seriesId");
+    const body = (await c.req.json().catch(() => ({}))) as { includeBooks?: boolean };
+    const existing = books.getSeries(seriesId);
+    if (!existing) return c.json({ error: "Series not found." }, 404);
+    if (
+      body.includeBooks &&
+      existing.books.some((b) =>
+        b.chapters.some((ch) => ch.status === "analyzing" || ch.status === "producing"),
+      )
+    ) {
+      return c.json(
+        { error: "Wait for active chapter production in this series to finish before resetting." },
+        409,
+      );
+    }
+    const reset = books.resetSeriesContext(seriesId, { includeBooks: Boolean(body.includeBooks) });
+    return c.json({ series: reset });
+  });
+
+  app.delete("/api/series/:seriesId", (c) => {
+    const deleted = books.deleteSeries(c.req.param("seriesId"));
+    if (!deleted) return c.json({ error: "Series not found." }, 404);
+    return c.json({ deleted: true });
+  });
+
   app.get("/api/books", (c) => {
     return c.json({ books: books.listBooks() });
   });
@@ -821,17 +975,27 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       author?: string;
       synopsis?: string;
       category?: "promoted" | "test";
+      seriesId?: string | null;
+      seriesPosition?: number | null;
       readingWpm?: number;
     };
     const title = typeof body.title === "string" ? body.title.trim() : "";
     if (!title) {
       return c.json({ error: "Book title is required." }, 400);
     }
+    const seriesId =
+      typeof body.seriesId === "string" && body.seriesId.trim() ? body.seriesId.trim() : null;
+    if (seriesId && !books.getSeries(seriesId)) {
+      return c.json({ error: "Series not found." }, 400);
+    }
     const book = books.createBook({
       title,
       author: typeof body.author === "string" ? body.author : "",
       synopsis: typeof body.synopsis === "string" ? body.synopsis : "",
       category: body.category === "test" ? "test" : "promoted",
+      seriesId,
+      seriesPosition:
+        typeof body.seriesPosition === "number" ? body.seriesPosition : undefined,
       readingWpm: typeof body.readingWpm === "number" ? body.readingWpm : undefined,
     });
     return c.json({ book }, 201);
@@ -934,8 +1098,13 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       artStyle?: string;
       musicalPalette?: string;
       category?: "promoted" | "test";
+      seriesId?: string | null;
+      seriesPosition?: number | null;
       readingWpm?: number;
     };
+    if (typeof body.seriesId === "string" && body.seriesId.trim() && !books.getSeries(body.seriesId.trim())) {
+      return c.json({ error: "Series not found." }, 400);
+    }
     const book = books.updateBook(c.req.param("bookId"), body);
     if (!book) return c.json({ error: "Book not found." }, 404);
     return c.json({ book });
@@ -2648,8 +2817,11 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
           const desc = excerpt
             ? trimPreviewText(excerpt)
             : `Read ${ch.bookTitle} with continuous crossfading score and editorial illustrations.`;
+          const bookLabel = ch.seriesTitle
+            ? `${ch.seriesTitle} · Book ${ch.seriesPosition ?? 1}: ${ch.bookTitle}`
+            : ch.bookTitle;
           return {
-            title: `${ch.bookTitle}: ${ch.title} | Resonare`,
+            title: `${bookLabel}: ${ch.title} | Resonare`,
             description: desc,
             url: `${origin}/?book=${encodeURIComponent(ch.bookId)}&chapter=${encodeURIComponent(ch.id)}`,
             imageUrl: `${origin}/api/public/chapter/${encodeURIComponent(ch.id)}/og-image.${imageExt}${versionQuery}`,
@@ -2691,10 +2863,13 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
           firstCh?.scenes[0]?.excerpt ||
           firstCh?.rawText ||
           "Read with continuous crossfading book score and editorial artwork.";
+        const seriesPrefix = targetBook.seriesTitle
+          ? `${targetBook.seriesTitle} · Book ${targetBook.seriesPosition ?? 1}: `
+          : "";
         return {
           title: targetBook.author
-            ? `${targetBook.title} by ${targetBook.author} | Resonare`
-            : `${targetBook.title} | Resonare`,
+            ? `${seriesPrefix}${targetBook.title} by ${targetBook.author} | Resonare`
+            : `${seriesPrefix}${targetBook.title} | Resonare`,
           description: trimPreviewText(descSource),
           url: queryBookId
             ? `${origin}/?book=${encodeURIComponent(targetBook.id)}`

@@ -457,22 +457,29 @@ function buildChunkPrompt(params: ChunkSceneParams): string {
           "PRIOR STORY & TONAL CONTINUITY (CRITICAL: inherit the emotional aftermath of what just happened!):",
           ...params.priorChapters.map((pc) => {
             const lastScenePart = pc.lastSceneTitle
-              ? ` | Final scene ended on "${pc.lastSceneTitle}" (${pc.lastSceneAudioMode ?? "score"}: ${pc.lastSceneMood || "n/a"}; ${pc.lastSceneInstrumentation || "chamber"})`
+              ? ` | Final scene ended on "${pc.lastSceneTitle}" (${pc.lastSceneAudioMode ?? "score"}: ${pc.lastSceneMood || "n/a"}; ${pc.lastSceneInstrumentation || "matched palette"})`
               : "";
-            return `- Ch.${pc.chapterPosition} "${pc.title}": ${pc.storySummary} | Ending emotional state: ${pc.endingTone}${lastScenePart}`;
+            const label =
+              pc.chapterPosition <= 0 ? `Prior Book "${pc.title}"` : `Ch.${pc.chapterPosition} "${pc.title}"`;
+            return `- ${label}: ${pc.storySummary} | Ending emotional state: ${pc.endingTone}${lastScenePart}`;
           }),
-          "CONTINUITY RULE: Scene 1 of THIS chapter MUST carry the lingering emotional weight of the previous chapter's ending (for example, waking the morning after a devastating tragedy MUST sound genuinely somber, heavy, hollow, and grieving — never neutral, breezy, or serene) while evolving cleanly as the new chapter unfolds. Every scene must still have its own distinct musical cue and harmonic contour.",
+          "CONTINUITY RULE: Scene 1 of THIS chapter MUST carry the lingering emotional weight of the previous chapter's or prior book's ending (for example, waking the morning after a devastating tragedy MUST sound genuinely somber, heavy, hollow, and grieving — never neutral, breezy, or serene) while evolving cleanly as the new chapter unfolds. Every scene must still have its own distinct musical cue and harmonic contour.",
         ].join("\n")
       : "";
 
   const characterBlock =
     params.existingCharacters && params.existingCharacters.length > 0
       ? [
-          "EXISTING BOOK CHARACTERS (preserve their exact canonical names and core immutable facial/physical identity; track their evolving appearance via characterStates):",
+          "EXISTING BOOK & SERIES CHARACTERS (preserve their exact canonical names and core immutable facial/physical identity; track their evolving appearance via characterStates):",
           ...params.existingCharacters.map((ch) => {
             const latestState = ch.states?.at(-1);
+            const stateLocation = latestState
+              ? latestState.chapterPosition <= 0
+                ? latestState.stateLabel
+                : `Ch.${latestState.chapterPosition} Sc.${latestState.scenePosition} ${latestState.stateLabel}`
+              : "";
             const stateNote = latestState
-              ? ` | Latest state (Ch.${latestState.chapterPosition} Sc.${latestState.scenePosition} ${latestState.stateLabel}): ${latestState.appearanceDelta}`
+              ? ` | Latest state (${stateLocation}): ${latestState.appearanceDelta}`
               : "";
             return `- [${ch.id}] ${ch.name}${ch.aliases.length > 0 ? ` (aliases: ${ch.aliases.join(", ")})` : ""}: ${ch.visualProfile}${stateNote}`;
           }),
@@ -731,6 +738,9 @@ export function buildChapterSceneImagePrompt(
   const lines: string[] = [
     "Create an evocative, cinematic widescreen editorial illustration designed to sit cleanly at the close of this book scene.",
     "Strictly no text, no letters, no book titles, no typography, and no watermarks anywhere in the image.",
+    ...(chapter.seriesTitle
+      ? [`Series: ${chapter.seriesTitle}${chapter.seriesPosition ? ` (Book ${chapter.seriesPosition})` : ""}`]
+      : []),
     `Book: ${chapter.bookTitle}`,
     `Chapter ${chapter.position}: ${chapter.title}`,
     `Scene ${scene.position}: ${scene.title}`,
@@ -777,7 +787,11 @@ export function buildChapterSceneImagePrompt(
         const stateText = sceneState
           ? `CURRENT STATE [Ch.${chapter.position} Sc.${scene.position} - ${sceneState.stateLabel}]: ${sceneState.appearanceDelta}`
           : priorState
-            ? `CURRENT STATE [Ch.${priorState.chapterPosition} Sc.${priorState.scenePosition} - ${priorState.stateLabel}]: ${priorState.appearanceDelta}`
+            ? `CURRENT STATE [${
+                priorState.chapterPosition <= 0
+                  ? priorState.stateLabel
+                  : `Ch.${priorState.chapterPosition} Sc.${priorState.scenePosition} - ${priorState.stateLabel}`
+              }]: ${priorState.appearanceDelta}`
             : "";
         lines.push(
           `- [${ch.id}] ${ch.name} — CORE IDENTITY: ${ch.visualProfile}${stateText ? ` | ${stateText}` : ""}`,

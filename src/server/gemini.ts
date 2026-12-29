@@ -161,17 +161,17 @@ const MUSICAL_BRIEF_SCHEMA = {
       type: "string",
       enum: ["score", "ambience", "silence"],
       description:
-        "Cinematic sound design decision: 'score' when music genuinely elevates emotion or atmosphere, 'ambience' when a subtle non-musical environmental soundbed (e.g. distant helicopter rotor thrum, rain on glass, mountain wind, cafe murmur) fits better than music, or 'silence' when stark quiet serves the scene best.",
+        "Cinematic sound design decision: 'score' when music (diegetic or underscore) genuinely elevates rhythm, emotion, or atmosphere; 'ambience' when an ultra-minimal, quiet atmospheric musical texture built from this book's sonic world fits better than full melody; or 'silence' when stark complete quiet serves the scene best.",
     },
     audioRationale: {
       type: "string",
       description:
-        "One crisp sentence explaining why this scene calls for score, subtle diegetic ambience, or silence.",
+        "One crisp sentence explaining why this scene calls for score, minimal atmospheric ambience, or silence.",
     },
     ambienceCue: {
       type: "string",
       description:
-        "Concrete purely diegetic environmental soundbed description (e.g. 'Subtle muted helicopter rotor thrum, soft cabin vibration, distant humid airflow; strictly no musical instruments or melody').",
+        "Minimal, clean atmospheric instrumental texture matching this book's sonic palette (e.g. 'Warm low analog pad and sparse muted Rhodes sustain', 'Soft sustained upright bass harmonic and airy studio space', 'Muted distant sub-bass pulse'). Never ask for raw non-musical foley noise.",
     },
     authorTone: {
       type: "string",
@@ -194,7 +194,7 @@ const MUSICAL_BRIEF_SCHEMA = {
     instrumentation: {
       type: "string",
       description:
-        "Specific restrained or genre-appropriate instruments matching the actual emotional stakes (or 'None: pure environmental foley' when ambience/silence).",
+        "Specific genre-authentic instruments matching this book's sonic palette and the scene's actual stakes (minimal sustained/sparse instruments for ambience; 'None: deliberate silence' only when silence).",
     },
     avoid: {
       type: "string",
@@ -1172,7 +1172,7 @@ export class LiveGeminiProvider implements GeminiProvider {
   }
 
   async generateMusic(params: GenerateMusicParams): Promise<GeneratedMusicResult> {
-    try {
+    const invoke = async (inputPrompt: string): Promise<RawInteraction> => {
       // Strictly omit system_instruction, thinking_config, tools, and image inputs for lyria-4.
       const request: {
         model: string;
@@ -1181,16 +1181,35 @@ export class LiveGeminiProvider implements GeminiProvider {
         previous_interaction_id?: string;
       } = {
         model: MUSIC_MODEL,
-        input: params.prompt,
+        input: inputPrompt,
         store: true,
       };
       if (params.previousInteractionId) {
         request.previous_interaction_id = params.previousInteractionId;
       }
+      return (await this.musicClient.interactions.create(request)) as unknown as RawInteraction;
+    };
 
-      const interaction = (await this.musicClient.interactions.create(
-        request,
-      )) as unknown as RawInteraction;
+    try {
+      let interaction: RawInteraction;
+      try {
+        interaction = await invoke(params.prompt);
+      } catch (firstErr) {
+        const msg = firstErr instanceof Error ? firstErr.message.toLowerCase() : String(firstErr).toLowerCase();
+        const isPolicyOrRecitation =
+          msg.includes("recitation") || msg.includes("copyright") || msg.includes("prohibited");
+        if (!isPolicyOrRecitation || params.previousInteractionId) {
+          throw firstErr;
+        }
+        // Retry once with a clean, original-composition framing stripped of titles/proper nouns
+        const safePrompt = [
+          "Compose a completely original instrumental soundtrack cue with zero references to any existing songs, artists, or copyrighted works.",
+          ...params.prompt
+            .split("\n")
+            .filter((line) => !/^(Title:|Book:|Chapter:|Continuity from preceding scene)/i.test(line.trim())),
+        ].join("\n");
+        interaction = await invoke(safePrompt);
+      }
 
       const audio = extractAudioFromInteraction(interaction);
       if (!audio) {

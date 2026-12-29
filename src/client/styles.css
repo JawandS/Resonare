@@ -1148,8 +1148,14 @@ input[type="range"] {
 .chapter-scroll {
   flex: 1;
   min-block-size: 0;
-  overflow-y: auto;
+  overflow-y: visible;
   padding: 1.5rem 1rem 4rem;
+}
+
+@media (min-width: 1024px) {
+  .chapter-scroll {
+    overflow-y: auto;
+  }
 }
 
 @media (min-width: 640px) {

@@ -718,6 +718,10 @@ function BookApp() {
     return res.books;
   }, []);
 
+  const activeBookBundleRef = useRef<BookReadBundle | null>(null);
+  activeBookBundleRef.current = activeBookBundle;
+  const bootedRef = useRef(false);
+
   const syncUrlParams = useCallback((bookId: string, chapterId?: string | null) => {
     const params = new URLSearchParams();
     params.set("book", bookId);
@@ -729,16 +733,23 @@ function BookApp() {
   }, []);
 
   const openBookAtChapter = useCallback(
-    async (bookId: string, chapterId?: string | null, opts: { forceReload?: boolean } = {}) => {
+    async (
+      bookId: string,
+      chapterId?: string | null,
+      opts: { forceReload?: boolean; scrollToChapter?: boolean } = {},
+    ) => {
       setErrorMessage(null);
       setNotice(null);
       drawerDialogRef.current?.close();
 
-      if (!opts.forceReload && activeBookBundle?.book.id === bookId) {
-        const targetId = chapterId ?? activeBookBundle.chapters[0]?.id ?? null;
+      const currentBundle = activeBookBundleRef.current;
+      if (!opts.forceReload && currentBundle?.book.id === bookId) {
+        const targetId = chapterId ?? currentBundle.chapters[0]?.id ?? null;
         if (targetId) {
           setActiveChapterId(targetId);
-          setScrollRequest((prev) => ({ chapterId: targetId, seq: prev.seq + 1 }));
+          if (opts.scrollToChapter !== false) {
+            setScrollRequest((prev) => ({ chapterId: targetId, seq: prev.seq + 1 }));
+          }
           syncUrlParams(bookId, targetId);
         }
         return;
@@ -751,12 +762,15 @@ function BookApp() {
         bundle.chapters[0]?.id ??
         null;
       setActiveChapterId(targetId);
-      if (targetId) {
+      const isNonFirstChapter = Boolean(
+        targetId && bundle.chapters[0] && targetId !== bundle.chapters[0].id,
+      );
+      if (targetId && (opts.scrollToChapter || isNonFirstChapter)) {
         setScrollRequest((prev) => ({ chapterId: targetId, seq: prev.seq + 1 }));
       }
       syncUrlParams(bookId, targetId);
     },
-    [activeBookBundle, syncUrlParams],
+    [syncUrlParams],
   );
 
   const openInitialChapter = useCallback(
@@ -768,7 +782,10 @@ function BookApp() {
       if (requestedChapter) {
         for (const b of bookList) {
           if (b.chapters.some((c) => c.id === requestedChapter)) {
-            await openBookAtChapter(b.id, requestedChapter, { forceReload: true });
+            await openBookAtChapter(b.id, requestedChapter, {
+              forceReload: true,
+              scrollToChapter: requestedChapter !== b.chapters[0]?.id,
+            });
             return;
           }
         }
@@ -776,13 +793,19 @@ function BookApp() {
       if (requestedBook) {
         const match = bookList.find((b) => b.id === requestedBook);
         if (match && match.chapters.length > 0) {
-          await openBookAtChapter(match.id, match.chapters[0].id, { forceReload: true });
+          await openBookAtChapter(match.id, match.chapters[0].id, {
+            forceReload: true,
+            scrollToChapter: false,
+          });
           return;
         }
       }
       for (const b of bookList) {
         if (b.chapters.length > 0) {
-          await openBookAtChapter(b.id, b.chapters[0].id, { forceReload: true });
+          await openBookAtChapter(b.id, b.chapters[0].id, {
+            forceReload: true,
+            scrollToChapter: false,
+          });
           return;
         }
       }
@@ -793,6 +816,8 @@ function BookApp() {
   );
 
   useEffect(() => {
+    if (bootedRef.current) return;
+    bootedRef.current = true;
     let cancelled = false;
     (async () => {
       try {

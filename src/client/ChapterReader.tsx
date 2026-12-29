@@ -97,6 +97,7 @@ export function ChapterReader({
   const chapterRefs = useRef<Map<string, HTMLElement>>(new Map());
   const activeSceneIdRef = useRef<string | null>(activeSceneId);
   const lastReportedChapterRef = useRef<string | null>(null);
+  const lastScrolledSeqRef = useRef<number>(0);
   const sceneEnterTimeRef = useRef<number>(Date.now());
   const userPausedRef = useRef<boolean>(false);
   const startingRef = useRef<boolean>(false);
@@ -110,6 +111,7 @@ export function ChapterReader({
     setSavedWpm(null);
     setReadingMode(false);
     userPausedRef.current = false;
+    lastScrolledSeqRef.current = 0;
     lastReportedChapterRef.current = chapters[0]?.id ?? null;
     sceneEnterTimeRef.current = Date.now();
     if (sceneDebounceRef.current !== null) {
@@ -127,21 +129,27 @@ export function ChapterReader({
     }
   }, [activeSceneId, flatScenes]);
 
-  // Scroll cleanly to a requested chapter when selected from the sidebar or deep-link
+  // Scroll cleanly ONLY when the user explicitly requests a chapter jump (sidebar click or non-first deep link)
   useEffect(() => {
     if (!focusChapterId || focusRequestSeq === 0) return;
-    const targetChapter = chapters.find((c) => c.id === focusChapterId);
+    if (focusRequestSeq <= lastScrolledSeqRef.current) return;
     const el = chapterRefs.current.get(focusChapterId);
-    if (el) {
-      el.scrollIntoView({ behavior: focusRequestSeq > 1 ? "smooth" : "auto", block: "start" });
-    }
+    if (!el) return;
+    lastScrolledSeqRef.current = focusRequestSeq;
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
+    const targetChapter = chapters.find((c) => c.id === focusChapterId);
     if (targetChapter?.scenes[0]) {
       setActiveSceneId(targetChapter.scenes[0].id);
     }
   }, [focusChapterId, focusRequestSeq, chapters]);
 
   useEffect(() => {
-    const engine = new CrossfadeAudioEngine((state) => setAudioState(state));
+    const engine = new CrossfadeAudioEngine((state) => {
+      setAudioState(state);
+      if (state === "idle") {
+        setReadingMode(false);
+      }
+    });
     engineRef.current = engine;
     return () => {
       engine.dispose();
@@ -187,7 +195,7 @@ export function ChapterReader({
     engine.preload(urls);
   }, [flatScenes]);
 
-  // Auto-start seamless reading playback on the reader's first interaction with the page
+  // Auto-start seamless reading playback on the reader's first valid activation gesture
   useEffect(() => {
     if (readingMode || userPausedRef.current || !hasAnyAudio) return;
 
@@ -201,21 +209,20 @@ export function ChapterReader({
       if (!engine) return;
       startingRef.current = true;
       sceneEnterTimeRef.current = Date.now();
-      setReadingMode(true);
       void engine.playOrTransition(activeAudioUrl, 4500).then((ok) => {
         startingRef.current = false;
-        if (!ok) {
-          setReadingMode(false);
+        if (ok) {
+          setReadingMode(true);
         }
       });
     };
 
-    window.addEventListener("pointerdown", handleFirstInteraction, { passive: true });
-    window.addEventListener("touchstart", handleFirstInteraction, { passive: true });
+    window.addEventListener("click", handleFirstInteraction, { passive: true });
+    window.addEventListener("touchend", handleFirstInteraction, { passive: true });
     window.addEventListener("keydown", handleFirstInteraction, { passive: true });
     return () => {
-      window.removeEventListener("pointerdown", handleFirstInteraction);
-      window.removeEventListener("touchstart", handleFirstInteraction);
+      window.removeEventListener("click", handleFirstInteraction);
+      window.removeEventListener("touchend", handleFirstInteraction);
       window.removeEventListener("keydown", handleFirstInteraction);
     };
   }, [readingMode, hasAnyAudio, activeAudioUrl]);
@@ -229,7 +236,12 @@ export function ChapterReader({
   // Infinite-scroll observer across every scene of every chapter in the book
   useEffect(() => {
     if (flatScenes.length === 0) return;
-    const root = scrollContainerRef.current;
+    const rootEl = scrollContainerRef.current;
+    const isDesktopPane =
+      typeof window !== "undefined" &&
+      window.matchMedia("(min-width: 1024px)").matches &&
+      rootEl &&
+      rootEl.scrollHeight > rootEl.clientHeight;
     const observer = new IntersectionObserver(
       (entries) => {
         let best: { id: string; ratio: number } | null = null;
@@ -262,8 +274,8 @@ export function ChapterReader({
         }
       },
       {
-        root: root && root.scrollHeight > root.clientHeight ? root : null,
-        rootMargin: "-20% 0px -45% 0px",
+        root: isDesktopPane ? rootEl : null,
+        rootMargin: "-18% 0px -48% 0px",
         threshold: [0.05, 0.2, 0.5, 0.8],
       },
     );
@@ -290,10 +302,9 @@ export function ChapterReader({
     } else {
       userPausedRef.current = false;
       sceneEnterTimeRef.current = Date.now();
-      setReadingMode(true);
       const ok = await engine.playOrTransition(activeAudioUrl, 4500);
-      if (!ok) {
-        setReadingMode(false);
+      if (ok) {
+        setReadingMode(true);
       }
     }
   };
@@ -358,12 +369,8 @@ export function ChapterReader({
                       <span aria-hidden="true"> · </span>
                     </>
                   )}
-                  <span>
-                    {activeScene.position}/{activeChapter.scenes.length}
-                  </span>
-                  <span aria-hidden="true"> · </span>
                   <span className={readingMode && activeScene.audioTake ? "status-live" : ""}>
-                    {audioModeBadge(activeScene.audioMode)}
+                    {activeScene.position}/{activeChapter.scenes.length}
                   </span>
                 </>
               )}

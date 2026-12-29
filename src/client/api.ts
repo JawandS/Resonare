@@ -3,6 +3,7 @@ import type {
   AudioMode,
   AuthStatus,
   Book,
+  BookCategory,
   BookReadBundle,
   BookSummary,
   Chapter,
@@ -85,6 +86,7 @@ export const api = {
     title: string;
     author?: string;
     synopsis?: string;
+    category?: BookCategory;
     readingWpm?: number;
   }) =>
     requestJson<{ book: Book }>("/api/books", {
@@ -94,7 +96,13 @@ export const api = {
 
   updateBook: (
     bookId: string,
-    payload: { title?: string; author?: string; synopsis?: string; readingWpm?: number },
+    payload: {
+      title?: string;
+      author?: string;
+      synopsis?: string;
+      category?: BookCategory;
+      readingWpm?: number;
+    },
   ) =>
     requestJson<{ book: Book }>(`/api/books/${encodeURIComponent(bookId)}`, {
       method: "PATCH",

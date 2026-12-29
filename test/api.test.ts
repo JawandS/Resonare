@@ -1162,6 +1162,16 @@ test("v2.0 Books -> Chapters -> Scenes automated pipeline, selective end-of-scen
   );
   assert.equal(imgServe.status, 200);
 
+  // Book category supports promoted vs test shelf organization
+  const catPatch = await resonare.app.request(`/api/books/${book.id}`, {
+    method: "PATCH",
+    headers: bearerHeaders,
+    body: JSON.stringify({ category: "test" }),
+  });
+  assert.equal(catPatch.status, 200);
+  const { book: testBook } = (await catPatch.json()) as { book: { category: string } };
+  assert.equal(testBook.category, "test");
+
   // Reset book context wipes artStyle, musicalPalette, characters, and storySummary while preserving chapters
   const resetRes = await resonare.app.request(`/api/books/${book.id}/reset-context`, {
     method: "POST",

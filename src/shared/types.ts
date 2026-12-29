@@ -366,6 +366,8 @@ export interface Chapter {
   updatedAt: string;
 }
 
+export type BookCategory = "promoted" | "test";
+
 export interface BookSummary {
   id: string;
   title: string;
@@ -373,6 +375,7 @@ export interface BookSummary {
   synopsis: string;
   artStyle: string;
   musicalPalette: string;
+  category: BookCategory;
   readingWpm: number;
   chapterCount: number;
   characterCount: number;
@@ -388,6 +391,7 @@ export interface Book {
   synopsis: string;
   artStyle: string;
   musicalPalette: string;
+  category: BookCategory;
   readingWpm: number;
   totalCostUsd: number;
   createdAt: string;

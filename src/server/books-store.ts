@@ -7,6 +7,7 @@ import {
   type AssetStatus,
   type AudioMode,
   type Book,
+  type BookCategory,
   type BookCharacter,
   type BookReadBundle,
   type BookSummary,
@@ -32,6 +33,7 @@ interface BookRow {
   synopsis: string;
   art_style: string;
   musical_palette: string;
+  category: string;
   reading_wpm: number;
   created_at: string;
   updated_at: string;
@@ -139,6 +141,7 @@ export interface CreateBookInput {
   synopsis?: string;
   artStyle?: string;
   musicalPalette?: string;
+  category?: BookCategory;
   readingWpm?: number;
 }
 
@@ -148,6 +151,7 @@ export interface UpdateBookInput {
   synopsis?: string;
   artStyle?: string;
   musicalPalette?: string;
+  category?: BookCategory;
   readingWpm?: number;
 }
 
@@ -224,6 +228,10 @@ function parseStringArray(raw: string | null | undefined): string[] {
   } catch {
     return [];
   }
+}
+
+function normalizeBookCategory(raw: unknown): BookCategory {
+  return raw === "test" ? "test" : "promoted";
 }
 
 function normalizeImageFocus(raw: unknown): ImageFocus {
@@ -339,6 +347,7 @@ export class BooksStore {
         synopsis TEXT NOT NULL DEFAULT '',
         art_style TEXT NOT NULL DEFAULT '',
         musical_palette TEXT NOT NULL DEFAULT '',
+        category TEXT NOT NULL DEFAULT 'promoted' CHECK (category IN ('promoted', 'test')),
         reading_wpm INTEGER NOT NULL DEFAULT ${DEFAULT_READING_WPM},
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
@@ -469,6 +478,11 @@ export class BooksStore {
     }
     if (!this.hasColumn("books", "musical_palette")) {
       this.db.exec(`ALTER TABLE books ADD COLUMN musical_palette TEXT NOT NULL DEFAULT ''`);
+    }
+    if (!this.hasColumn("books", "category")) {
+      this.db.exec(
+        `ALTER TABLE books ADD COLUMN category TEXT NOT NULL DEFAULT 'promoted' CHECK (category IN ('promoted', 'test'))`,
+      );
     }
     if (!this.hasColumn("chapters", "story_summary")) {
       this.db.exec(`ALTER TABLE chapters ADD COLUMN story_summary TEXT NOT NULL DEFAULT ''`);
@@ -732,6 +746,7 @@ export class BooksStore {
         synopsis: row.synopsis,
         artStyle: row.art_style ?? "",
         musicalPalette: row.musical_palette ?? "",
+        category: normalizeBookCategory(row.category),
         readingWpm: normalizeReadingWpm(row.reading_wpm),
         chapterCount: chapters.length,
         characterCount: characters.length,
@@ -757,6 +772,7 @@ export class BooksStore {
       synopsis: row.synopsis,
       artStyle: row.art_style ?? "",
       musicalPalette: row.musical_palette ?? "",
+      category: normalizeBookCategory(row.category),
       readingWpm: normalizeReadingWpm(row.reading_wpm),
       totalCostUsd,
       createdAt: row.created_at,
@@ -792,14 +808,15 @@ export class BooksStore {
     const synopsis = (input.synopsis ?? "").trim();
     const artStyle = (input.artStyle ?? "").trim();
     const musicalPalette = (input.musicalPalette ?? "").trim();
+    const category = normalizeBookCategory(input.category);
     const readingWpm = normalizeReadingWpm(input.readingWpm);
 
     this.db
       .prepare(`
-        INSERT INTO books (id, title, author, synopsis, art_style, musical_palette, reading_wpm, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO books (id, title, author, synopsis, art_style, musical_palette, category, reading_wpm, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
-      .run(id, title, author, synopsis, artStyle, musicalPalette, readingWpm, now, now);
+      .run(id, title, author, synopsis, artStyle, musicalPalette, category, readingWpm, now, now);
 
     return this.getBook(id)!;
   }
@@ -814,16 +831,18 @@ export class BooksStore {
     const artStyle = patch.artStyle !== undefined ? patch.artStyle.trim() : existing.artStyle;
     const musicalPalette =
       patch.musicalPalette !== undefined ? patch.musicalPalette.trim() : existing.musicalPalette;
+    const category =
+      patch.category !== undefined ? normalizeBookCategory(patch.category) : existing.category;
     const readingWpm =
       patch.readingWpm !== undefined ? normalizeReadingWpm(patch.readingWpm) : existing.readingWpm;
 
     this.db
       .prepare(`
         UPDATE books
-        SET title = ?, author = ?, synopsis = ?, art_style = ?, musical_palette = ?, reading_wpm = ?, updated_at = ?
+        SET title = ?, author = ?, synopsis = ?, art_style = ?, musical_palette = ?, category = ?, reading_wpm = ?, updated_at = ?
         WHERE id = ?
       `)
-      .run(title, author, synopsis, artStyle, musicalPalette, readingWpm, now, bookId);
+      .run(title, author, synopsis, artStyle, musicalPalette, category, readingWpm, now, bookId);
 
     return this.getBook(bookId);
   }

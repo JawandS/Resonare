@@ -820,6 +820,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       title?: string;
       author?: string;
       synopsis?: string;
+      category?: "promoted" | "test";
       readingWpm?: number;
     };
     const title = typeof body.title === "string" ? body.title.trim() : "";
@@ -830,6 +831,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       title,
       author: typeof body.author === "string" ? body.author : "",
       synopsis: typeof body.synopsis === "string" ? body.synopsis : "",
+      category: body.category === "test" ? "test" : "promoted",
       readingWpm: typeof body.readingWpm === "number" ? body.readingWpm : undefined,
     });
     return c.json({ book }, 201);
@@ -930,6 +932,8 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       author?: string;
       synopsis?: string;
       artStyle?: string;
+      musicalPalette?: string;
+      category?: "promoted" | "test";
       readingWpm?: number;
     };
     const book = books.updateBook(c.req.param("bookId"), body);

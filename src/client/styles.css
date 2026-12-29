@@ -1031,6 +1031,54 @@ input[type="range"] {
   flex-direction: column;
 }
 
+.book-shelf {
+  display: flex;
+  flex-direction: column;
+}
+
+.book-shelf-test {
+  border-block-start: 2px solid var(--rs-rule);
+}
+
+.book-shelf-label {
+  padding: 0.5rem 1rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--rs-muted);
+  border-block-end: 1px solid var(--rs-rule);
+  background: var(--rs-bg);
+}
+
+.book-shelf-summary {
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.book-shelf-summary::-webkit-details-marker {
+  display: none;
+}
+
+.book-shelf-summary::after {
+  content: "+";
+  font-size: 0.9rem;
+  line-height: 1;
+}
+
+.book-shelf-test[open] > .book-shelf-summary::after {
+  content: "−";
+}
+
+.book-cat-btn {
+  min-block-size: 32px;
+  padding: 0 0.5rem;
+  font-size: 0.75rem;
+}
+
 .book-group {
   border-block-end: 1px solid var(--rs-rule);
 }

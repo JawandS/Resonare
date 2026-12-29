@@ -13,6 +13,9 @@ Living backlog for asynchronous mobile-first iteration.
 | :--- | :--- | :--- | :--- |
 | `referenceStory` | `v2.0.0` | In Review | One-tap import for rewritten *Zenith Empire* Chapters 1 to 3 into a book with automatic production. |
 
+## Promoted to Core (`v2.8.0`)
+- **Library Shelves (`Promoted` vs `Test`):** Organized the Books sidebar and mobile drawer into `Promoted` and collapsible `Test` shelves, with one-tap Promote/Test toggling in Debug Mode and `category` support on `/api/books`.
+
 ## Promoted to Core (`v2.7.0`)
 - **Genre-Generalizable Direction & Diegetic Music Fidelity:** Removed hardcoded chamber/cello/oil-painting bias across `gemini-4-neon`, `lyria-4`, and `gemini-nano-banana-2.1` prompts; honored diegetic music described in prose and restored deliberate `silence` as a first-class option alongside `score` and genre-matched `ambience`.
 - **Per-Book Context Reset (`POST /api/books/:bookId/reset-context`):** Cleanly wipes a book's art style, musical palette, characters/states, and chapter summaries (with optional sequential `reproduce: true`) via API or Debug Notes modal.

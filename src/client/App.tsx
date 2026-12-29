@@ -14,6 +14,7 @@ import {
   formatDuration,
   formatUsd,
   type AuthStatus,
+  type BookCategory,
   type BookReadBundle,
   type BookSummary,
   type Chapter,
@@ -681,6 +682,7 @@ function BookApp() {
   // Modals state
   const [newBookTitle, setNewBookTitle] = useState("");
   const [newBookAuthor, setNewBookAuthor] = useState("");
+  const [newBookCategory, setNewBookCategory] = useState<BookCategory>("promoted");
   const [newBookWpm, setNewBookWpm] = useState(DEFAULT_READING_WPM);
   const [creatingBook, setCreatingBook] = useState(false);
 
@@ -830,7 +832,11 @@ function BookApp() {
       } catch {
         // Ignore
       }
-      for (const b of bookList) {
+      const orderedFallback = [
+        ...bookList.filter((b) => b.category !== "test"),
+        ...bookList.filter((b) => b.category === "test"),
+      ];
+      for (const b of orderedFallback) {
         if (b.chapters.length > 0) {
           await openBookAtChapter(b.id, b.chapters[0].id, {
             forceReload: true,
@@ -946,11 +952,13 @@ function BookApp() {
       const res = await api.createBook({
         title: newBookTitle.trim(),
         author: newBookAuthor.trim(),
+        category: newBookCategory,
         readingWpm: newBookWpm,
       });
       await refreshBooks();
       setNewBookTitle("");
       setNewBookAuthor("");
+      setNewBookCategory("promoted");
       setNewBookWpm(DEFAULT_READING_WPM);
       newBookDialogRef.current?.close();
       // Open add chapter modal right away for the newly created book
@@ -964,6 +972,19 @@ function BookApp() {
       setErrorMessage(err instanceof Error ? err.message : "Failed to create book.");
     } finally {
       setCreatingBook(false);
+    }
+  };
+
+  const handleToggleBookCategory = async (book: BookSummary) => {
+    const next: BookCategory = book.category === "test" ? "promoted" : "test";
+    try {
+      await api.updateBook(book.id, { category: next });
+      await refreshBooks();
+      if (activeBookBundle?.book.id === book.id) {
+        setActiveBookBundle(await api.getBookRead(book.id));
+      }
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to move book.");
     }
   };
 
@@ -1162,19 +1183,107 @@ function BookApp() {
 
   const canEdit = !auth.authRequired || auth.authenticated;
   const showAuthorTools = debugMode && canEdit;
+  const promotedBooks = books.filter((b) => b.category !== "test");
+  const testBooks = books.filter((b) => b.category === "test");
+
+  const renderBookGroup = (book: BookSummary) => (
+    <div key={book.id} className="book-group">
+      <div className="book-group-head">
+        <div className="book-group-title-wrap">
+          <span className="book-group-title">{book.title}</span>
+          {debugMode && (
+            <span className="book-group-meta tabular">
+              {book.readingWpm} WPM
+              {canEdit && book.totalCostUsd > 0 ? ` · ${formatUsd(book.totalCostUsd)}` : ""}
+            </span>
+          )}
+        </div>
+        {showAuthorTools && (
+          <div className="book-group-actions">
+            <button
+              type="button"
+              className="btn-quiet book-cat-btn"
+              title={book.category === "test" ? "Move to Promoted" : "Move to Test"}
+              onClick={() => void handleToggleBookCategory(book)}
+            >
+              {book.category === "test" ? "Promote" : "Test"}
+            </button>
+            <button
+              type="button"
+              className="icon-btn icon-btn-sm"
+              aria-label={`Add chapter or scene to ${book.title}`}
+              title="Add chapter or scene"
+              onClick={() => openAddChapterModal(book.id)}
+            >
+              <IconPlus />
+            </button>
+            <button
+              type="button"
+              className="icon-btn icon-btn-sm icon-btn-danger"
+              aria-label={`Delete book ${book.title}`}
+              title="Delete book"
+              onClick={() => void handleDeleteBook(book)}
+            >
+              <IconTrash />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {book.chapters.length === 0 ? (
+        <p className="book-empty-chapters">No chapters yet.</p>
+      ) : (
+        <ul className="scene-list">
+          {book.chapters.map((ch) => (
+            <li key={ch.id}>
+              <button
+                type="button"
+                className="scene-item-btn"
+                aria-current={activeChapterId === ch.id ? "true" : undefined}
+                onClick={() => void openBookAtChapter(book.id, ch.id)}
+              >
+                <span className="scene-item-name">{ch.title}</span>
+                {debugMode && (
+                  <span className="scene-item-meta tabular">
+                    {ch.status === "analyzing" || ch.status === "producing" ? (
+                      <span className="status-live">{ch.progressLabel || "Producing..."}</span>
+                    ) : ch.status === "failed" ? (
+                      <span className="status-error">Needs resume</span>
+                    ) : (
+                      <>
+                        <span>{ch.sceneCount} scenes</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{ch.readyAudioCount} audio</span>
+                        {ch.readyImageCount > 0 && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span>{ch.readyImageCount} img</span>
+                          </>
+                        )}
+                      </>
+                    )}
+                  </span>
+                )}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 
   const booksNavList = (
     <>
       <div className="library-head">
-        <span className="library-title">Books ({books.length})</span>
+        <span className="library-title">Library ({books.length})</span>
         {showAuthorTools && (
           <div className="takes-actions">
             {flags.referenceStory && (
               <button
                 type="button"
                 className="icon-btn"
-                aria-label="Import Zenith Empire chapter"
-                title="Reference chapters (Zenith Empire)"
+                aria-label="Import reference chapter"
+                title="Reference chapters"
                 onClick={() => void openSamplesModal()}
               >
                 <IconBook />
@@ -1202,85 +1311,23 @@ function BookApp() {
         </p>
       ) : (
         <div className="books-tree">
-          {books.map((book) => (
-            <div key={book.id} className="book-group">
-              <div className="book-group-head">
-                <div className="book-group-title-wrap">
-                  <span className="book-group-title">{book.title}</span>
-                  {debugMode && (
-                    <span className="book-group-meta tabular">
-                      {book.readingWpm} WPM
-                      {canEdit && book.totalCostUsd > 0 ? ` · ${formatUsd(book.totalCostUsd)}` : ""}
-                    </span>
-                  )}
-                </div>
-                {showAuthorTools && (
-                  <div className="book-group-actions">
-                    <button
-                      type="button"
-                      className="icon-btn icon-btn-sm"
-                      aria-label={`Add chapter or scene to ${book.title}`}
-                      title="Add chapter or scene"
-                      onClick={() => openAddChapterModal(book.id)}
-                    >
-                      <IconPlus />
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn icon-btn-sm icon-btn-danger"
-                      aria-label={`Delete book ${book.title}`}
-                      title="Delete book"
-                      onClick={() => void handleDeleteBook(book)}
-                    >
-                      <IconTrash />
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {book.chapters.length === 0 ? (
-                <p className="book-empty-chapters">No chapters yet.</p>
-              ) : (
-                <ul className="scene-list">
-                  {book.chapters.map((ch) => (
-                    <li key={ch.id}>
-                      <button
-                        type="button"
-                        className="scene-item-btn"
-                        aria-current={activeChapterId === ch.id ? "true" : undefined}
-                        onClick={() => void openBookAtChapter(book.id, ch.id)}
-                      >
-                        <span className="scene-item-name">{ch.title}</span>
-                        {debugMode && (
-                          <span className="scene-item-meta tabular">
-                            {ch.status === "analyzing" || ch.status === "producing" ? (
-                              <span className="status-live">
-                                {ch.progressLabel || "Producing..."}
-                              </span>
-                            ) : ch.status === "failed" ? (
-                              <span className="status-error">Needs resume</span>
-                            ) : (
-                              <>
-                                <span>{ch.sceneCount} scenes</span>
-                                <span aria-hidden="true">·</span>
-                                <span>{ch.readyAudioCount} audio</span>
-                                {ch.readyImageCount > 0 && (
-                                  <>
-                                    <span aria-hidden="true">·</span>
-                                    <span>{ch.readyImageCount} img</span>
-                                  </>
-                                )}
-                              </>
-                            )}
-                          </span>
-                        )}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          ))}
+          {promotedBooks.length > 0 && (
+            <section className="book-shelf" aria-label="Promoted books">
+              <div className="book-shelf-label tabular">Promoted ({promotedBooks.length})</div>
+              {promotedBooks.map(renderBookGroup)}
+            </section>
+          )}
+          {testBooks.length > 0 && (
+            <details
+              className="book-shelf book-shelf-test"
+              open={debugMode || promotedBooks.length === 0 || testBooks.some((b) => b.id === activeBookBundle?.book.id)}
+            >
+              <summary className="book-shelf-label book-shelf-summary tabular">
+                Test ({testBooks.length})
+              </summary>
+              {testBooks.map(renderBookGroup)}
+            </details>
+          )}
         </div>
       )}
     </>
@@ -1597,6 +1644,30 @@ function BookApp() {
               value={newBookAuthor}
               onChange={(e) => setNewBookAuthor(e.target.value)}
             />
+          </div>
+          <div className="radio-row" role="radiogroup" aria-label="Library shelf">
+            <label className="radio-option">
+              <input
+                type="radio"
+                name="bookCategory"
+                value="promoted"
+                className="visually-hidden"
+                checked={newBookCategory === "promoted"}
+                onChange={() => setNewBookCategory("promoted")}
+              />
+              <span>Promoted</span>
+            </label>
+            <label className="radio-option">
+              <input
+                type="radio"
+                name="bookCategory"
+                value="test"
+                className="visually-hidden"
+                checked={newBookCategory === "test"}
+                onChange={() => setNewBookCategory("test")}
+              />
+              <span>Test</span>
+            </label>
           </div>
           <div className="field">
             <div className="bound-label tabular">

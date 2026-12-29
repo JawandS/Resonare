@@ -666,6 +666,7 @@ function getInitialDebugMode(): boolean {
 function BookApp() {
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [debugMode, setDebugMode] = useState<boolean>(getInitialDebugMode);
+  const [chromeVisible, setChromeVisible] = useState<boolean>(true);
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [flags, setFlags] = useState<FeatureFlags>(DEFAULT_FEATURE_FLAGS);
   const [books, setBooks] = useState<BookSummary[]>([]);
@@ -1269,7 +1270,7 @@ function BookApp() {
 
   return (
     <>
-      <header className="masthead">
+      <header className={`masthead${chromeVisible || debugMode ? "" : " masthead-hidden"}`}>
         <div className="masthead-left">
           <button
             type="button"
@@ -1380,6 +1381,7 @@ function BookApp() {
               focusRequestSeq={scrollRequest.seq}
               debugMode={debugMode}
               canEdit={canEdit}
+              onControlsVisibleChange={setChromeVisible}
               onActiveChapterChange={(chId) => {
                 setActiveChapterId(chId);
                 syncUrlParams(activeBookBundle.book.id, chId);

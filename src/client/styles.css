@@ -115,8 +115,11 @@ select {
   white-space: nowrap;
 }
 
-/* Top masthead */
+/* Top masthead (auto-hides on scroll-down on mobile, slides back in on scroll-up) */
 .masthead {
+  position: sticky;
+  top: 0;
+  z-index: 25;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -125,6 +128,17 @@ select {
   border-block-end: 2px solid var(--rs-rule-strong);
   background: var(--rs-bg);
   flex-shrink: 0;
+  transition: transform 200ms ease;
+}
+
+.masthead-hidden {
+  transform: translateY(-105%);
+}
+
+@media (min-width: 1024px) {
+  .masthead-hidden {
+    transform: none;
+  }
 }
 
 .masthead-left {

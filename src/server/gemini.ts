@@ -544,7 +544,7 @@ function buildAudioPromptFromSpec(spec: {
       "Compose an ultra-minimal, crystal-clear atmospheric instrumental underscore designed to sit quietly beneath reading prose (modern European chamber minimalism with transparent acoustic space).",
       lengthDirective,
       "Strictly instrumental only: no vocals, no lyrics, no drums, no percussion, no heavy bass rumble, and no dramatic swells.",
-      "PRODUCTION CLARITY (CRITICAL): Use clean, natural, bright, open acoustic studio acoustics — soft sustained cello harmonics, whisper-quiet sparse felt piano notes with generous silence between phrases, and delicate airy strings. Strictly avoid muffled underwater low-pass filtering, murky sub-bass drones, swirling phaser artifacts, or distorted synthetic noise trying to mimic raw sound effects.",
+      "PRODUCTION CLARITY (CRITICAL): Use clean, natural, bright, open acoustic studio acoustics — soft sustained cello harmonics, whisper-quiet sparse felt piano notes, and delicate airy strings. Maintain continuous gentle audible presence from the very first second through the end so there are NEVER extended silent gaps or long dead-air fade-outs. Strictly avoid muffled underwater low-pass filtering, murky sub-bass drones, swirling phaser artifacts, or distorted synthetic noise trying to mimic raw sound effects.",
       `Atmospheric mood: ${mood}`,
       `Scene atmosphere inspiration: ${cue}`,
       "Keep energy ceiling at 1/5: transparent, spacious, unhurried, and deeply pleasant for focused reading.",
@@ -578,7 +578,7 @@ function buildAudioPromptFromSpec(spec: {
     "Compose a subtle, understated custom reading underscore paced to match the author's intended tone and emotional stakes.",
     lengthDirective,
     vocalDirective,
-    "READING SUBTLETY (CRITICAL): Mix softly and intimately so the music supports focused reading without overpowering the prose. Keep overall intensity restrained (1.5/5 to 3/5 ceiling, even during tense or urgent scenes): favor warm chamber strings, solo cello, muted viola, soft felt piano, subtle acoustic textures, and restrained dark pulses with open space. Avoid booming trailer brass, hammering war drums, loud cymbal crashes, or dense wall-of-sound climaxes. Begin gently and end cleanly so adjacent scenes crossfade smoothly.",
+    "READING SUBTLETY & CONTINUITY (CRITICAL): Mix softly and intimately so the music supports focused reading without overpowering the prose. Keep overall intensity restrained (1.5/5 to 3/5 ceiling, even during tense or urgent scenes): favor warm chamber strings, solo cello, muted viola, soft felt piano, subtle acoustic textures, and restrained dark pulses with open space. Maintain continuous audible presence from 0:00 through the end with zero long silent pauses or extended dead-air fade-outs so looped playback stays uninterrupted. Avoid booming trailer brass, hammering war drums, loud cymbal crashes, or dense wall-of-sound climaxes.",
   ];
   if (spec.musicalPalette?.trim()) {
     lines.push(

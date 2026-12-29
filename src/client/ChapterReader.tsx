@@ -19,6 +19,7 @@ interface ChapterReaderProps {
   focusRequestSeq: number;
   debugMode: boolean;
   canEdit: boolean;
+  onControlsVisibleChange?: (visible: boolean) => void;
   onActiveChapterChange?: (chapterId: string) => void;
   onSaveWpm: (wpm: number) => Promise<void>;
   onOpenAddScene: (chapterId: string) => void;
@@ -99,6 +100,7 @@ export function ChapterReader({
   focusRequestSeq,
   debugMode,
   canEdit,
+  onControlsVisibleChange,
   onActiveChapterChange,
   onSaveWpm,
   onOpenAddScene,
@@ -148,6 +150,7 @@ export function ChapterReader({
   const sceneEnterTimeRef = useRef<number>(Date.now());
   const sceneDebounceRef = useRef<number | null>(null);
   const lastScrollYRef = useRef<number>(0);
+  const tapStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
 
   activeSceneIdRef.current = activeSceneId;
   readingModeRef.current = readingMode;
@@ -276,14 +279,18 @@ export function ChapterReader({
       const delta = current - lastScrollYRef.current;
       if (current < 64) {
         setControlsVisible(true);
+        onControlsVisibleChange?.(true);
       } else if (delta > 16) {
         setControlsVisible(false);
+        onControlsVisibleChange?.(false);
       } else if (delta < -12) {
         setControlsVisible(true);
+        onControlsVisibleChange?.(true);
       }
       lastScrollYRef.current = current;
     };
 
+    onControlsVisibleChange?.(true);
     const scrollEl = scrollContainerRef.current;
     window.addEventListener("scroll", handleScroll, { passive: true });
     scrollEl?.addEventListener("scroll", handleScroll, { passive: true });
@@ -291,7 +298,7 @@ export function ChapterReader({
       window.removeEventListener("scroll", handleScroll);
       scrollEl?.removeEventListener("scroll", handleScroll);
     };
-  }, [book.id]);
+  }, [book.id, onControlsVisibleChange]);
 
   // Initialize Web Audio engine; start playback automatically as soon as AudioContext unlocks
   useEffect(() => {
@@ -423,23 +430,63 @@ export function ChapterReader({
     engine.preload(urls);
   }, [flatScenes]);
 
-  // Auto-start audio immediately on ANY user interaction unless explicitly paused (resets on refresh)
+  // Tapping the reading page toggles Play/Pause; scrolling never stops audio (and auto-starts when permitted)
   useEffect(() => {
-    if (readingMode || !hasAnyAudio) return;
+    if (!hasAnyAudio) return;
 
-    const handleInteraction = (ev: Event) => {
-      if (userPausedRef.current || readingModeRef.current || !hasAnyAudioRef.current) return;
-      const target = ev.target;
-      if (
-        target instanceof Element &&
-        target.closest(".reader-floating-dock, header, dialog, button, a, input, textarea, select")
-      ) {
+    const isInteractiveControl = (target: EventTarget | null): boolean =>
+      target instanceof Element &&
+      Boolean(
+        target.closest(
+          ".reader-floating-dock, header, dialog, button, a, input, textarea, select",
+        ),
+      );
+
+    const handlePointerDown = (ev: PointerEvent) => {
+      if (ev.button !== 0 || isInteractiveControl(ev.target)) {
+        tapStartRef.current = null;
         return;
       }
+      tapStartRef.current = { x: ev.clientX, y: ev.clientY, time: Date.now() };
+    };
+
+    const handlePointerUp = (ev: PointerEvent) => {
+      const start = tapStartRef.current;
+      tapStartRef.current = null;
+      if (!start || isInteractiveControl(ev.target)) return;
+
+      const dist = Math.hypot(ev.clientX - start.x, ev.clientY - start.y);
+      const elapsed = Date.now() - start.time;
+      const selectedText = window.getSelection?.()?.toString().trim() ?? "";
+
+      // Clean tap (not a scroll drag or text selection) -> toggle Play/Pause
+      if (dist < 10 && elapsed < 400 && !selectedText) {
+        const engine = engineRef.current;
+        if (!engine) return;
+        if (readingModeRef.current) {
+          userPausedRef.current = true;
+          engine.pause();
+          setReadingMode(false);
+        } else {
+          userPausedRef.current = false;
+          engine.tryUnlock();
+          sceneEnterTimeRef.current = Date.now();
+          void engine.playOrTransition(activeAudioUrlRef.current, 4500).then((ok) => {
+            if (ok && !userPausedRef.current) {
+              setReadingMode(true);
+            }
+          });
+        }
+      }
+    };
+
+    // Scroll / wheel / keydown only auto-start if not explicitly paused; never stop audio
+    const handlePassiveStart = (ev: Event) => {
+      if (userPausedRef.current || readingModeRef.current || !hasAnyAudioRef.current) return;
+      if (isInteractiveControl(ev.target)) return;
       const engine = engineRef.current;
       if (!engine) return;
-      const unlocked = engine.tryUnlock();
-      if (unlocked) {
+      if (engine.tryUnlock()) {
         sceneEnterTimeRef.current = Date.now();
         void engine.playOrTransition(activeAudioUrlRef.current, 4500).then((ok) => {
           if (ok && !userPausedRef.current) {
@@ -449,28 +496,22 @@ export function ChapterReader({
       }
     };
 
-    const events: Array<keyof WindowEventMap> = [
-      "pointerdown",
-      "pointerup",
-      "touchstart",
-      "touchend",
-      "click",
-      "keydown",
-      "wheel",
-      "scroll",
-    ];
-    for (const evt of events) {
-      window.addEventListener(evt, handleInteraction, { passive: true, capture: true });
-    }
+    window.addEventListener("pointerdown", handlePointerDown, { passive: true });
+    window.addEventListener("pointerup", handlePointerUp, { passive: true });
+    window.addEventListener("keydown", handlePassiveStart, { passive: true });
+    window.addEventListener("wheel", handlePassiveStart, { passive: true });
+    window.addEventListener("scroll", handlePassiveStart, { passive: true });
     const scrollEl = scrollContainerRef.current;
-    scrollEl?.addEventListener("scroll", handleInteraction, { passive: true });
+    scrollEl?.addEventListener("scroll", handlePassiveStart, { passive: true });
     return () => {
-      for (const evt of events) {
-        window.removeEventListener(evt, handleInteraction, { capture: true });
-      }
-      scrollEl?.removeEventListener("scroll", handleInteraction);
+      window.removeEventListener("pointerdown", handlePointerDown);
+      window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("keydown", handlePassiveStart);
+      window.removeEventListener("wheel", handlePassiveStart);
+      window.removeEventListener("scroll", handlePassiveStart);
+      scrollEl?.removeEventListener("scroll", handlePassiveStart);
     };
-  }, [readingMode, hasAnyAudio]);
+  }, [hasAnyAudio]);
 
   // Adaptive Web Audio crossfade scaled to the shorter of the outgoing and incoming scenes
   useEffect(() => {

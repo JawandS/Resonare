@@ -13,6 +13,9 @@ Living backlog for asynchronous mobile-first iteration.
 | :--- | :--- | :--- | :--- |
 | `referenceStory` | `v2.0.0` | In Review | One-tap import for rewritten *Zenith Empire* Chapters 1 to 3 into a book with automatic production. |
 
+## Promoted to Core (`v2.6.0`)
+- **Scroll-Up Top Menu + Tap-to-Toggle Audio + Silence Trimming:** Top masthead hides while scrolling down on mobile and slides back in on scroll-up; tapping prose toggles Play/Pause while scrolling never stops audio; `CrossfadeAudioEngine` trims leading/trailing dead air (`< -42 dBFS`) and `lyria-4` prompts enforce continuous audible presence.
+
 ## Promoted to Core (`v2.5.0`)
 - **Self-Sufficient Book Context & Tonal Continuity:** Persistent `musicalPalette`, per-chapter `storySummary` and `endingTone`, and prior-chapter/prior-scene tonal handoffs automatically guide `gemini-4-neon` and `lyria-4` across chapters so opening scenes inherit the lingering weight of preceding events while every scene keeps a distinct cue.
 - **Seamless Track Looping & Scene-Length-Adaptive Transitions:** Equal-power self-crossfade eliminates loop seams, and crossfade/debounce speeds scale automatically (`1.2s` to `4.5s`) from the shorter of the outgoing and incoming scenes.

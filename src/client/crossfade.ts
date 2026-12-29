@@ -3,12 +3,60 @@ export type CrossfadeState = "idle" | "playing" | "blending" | "silence";
 interface ActiveVoice {
   src: string;
   buffer: AudioBuffer;
+  audibleStart: number;
+  audibleEnd: number;
   source: AudioBufferSourceNode;
   filter: BiquadFilterNode;
   gain: GainNode;
 }
 
 const CURVE_STEPS = 64;
+
+/**
+ * Scans a decoded AudioBuffer's channel data to trim leading and trailing dead air
+ * (< ~-42 dBFS) so tracks start promptly and seamless loops never hit silent valleys.
+ */
+function detectAudibleBounds(buffer: AudioBuffer): { start: number; end: number } {
+  const sr = buffer.sampleRate;
+  const len = buffer.length;
+  if (len === 0 || sr <= 0) return { start: 0, end: 0 };
+
+  const threshold = 0.008; // ~-42 dBFS
+  const step = Math.max(1, Math.floor(sr / 200)); // 5ms scan buckets
+  const channels = buffer.numberOfChannels;
+  const data: Float32Array[] = [];
+  for (let c = 0; c < channels; c++) data.push(buffer.getChannelData(c));
+
+  const isAudible = (idx: number): boolean => {
+    for (let c = 0; c < channels; c++) {
+      if (Math.abs(data[c][idx]) >= threshold) return true;
+    }
+    return false;
+  };
+
+  let firstSample = 0;
+  for (let i = 0; i < len; i += step) {
+    if (isAudible(i)) {
+      firstSample = Math.max(0, i - Math.floor(sr * 0.15));
+      break;
+    }
+  }
+
+  let lastSample = len;
+  for (let i = len - 1; i >= firstSample; i -= step) {
+    if (isAudible(i)) {
+      lastSample = Math.min(len, i + Math.floor(sr * 0.25));
+      break;
+    }
+  }
+
+  const start = firstSample / sr;
+  const end = lastSample / sr;
+  if (end - start < 4) {
+    return { start: 0, end: buffer.duration };
+  }
+  return { start, end };
+}
 
 /**
  * Generates a tiny valid 1-second 8kHz mono silent PCM WAV data URI.
@@ -81,9 +129,12 @@ export class CrossfadeAudioEngine {
   private opSeq = 0;
   private fadeTimerId: number | null = null;
   private loopTimerId: number | null = null;
-  private bufferCache = new Map<string, AudioBuffer>();
+  private bufferCache = new Map<string, { buffer: AudioBuffer; start: number; end: number }>();
   private rawCache = new Map<string, Promise<ArrayBuffer>>();
-  private decodeInflight = new Map<string, Promise<AudioBuffer>>();
+  private decodeInflight = new Map<
+    string,
+    Promise<{ buffer: AudioBuffer; start: number; end: number }>
+  >();
   private isPlaying = false;
   private isMuted = false;
   private onStateChange?: (state: CrossfadeState) => void;
@@ -230,7 +281,10 @@ export class CrossfadeAudioEngine {
     return promise;
   }
 
-  private async loadBuffer(ctx: AudioContext, url: string): Promise<AudioBuffer> {
+  private async loadBuffer(
+    ctx: AudioContext,
+    url: string,
+  ): Promise<{ buffer: AudioBuffer; start: number; end: number }> {
     const cached = this.bufferCache.get(url);
     if (cached) return cached;
 
@@ -240,8 +294,10 @@ export class CrossfadeAudioEngine {
     const promise = (async () => {
       const raw = await this.fetchRaw(url);
       const decoded = await ctx.decodeAudioData(raw.slice(0));
-      this.bufferCache.set(url, decoded);
-      return decoded;
+      const bounds = detectAudibleBounds(decoded);
+      const entry = { buffer: decoded, start: bounds.start, end: bounds.end };
+      this.bufferCache.set(url, entry);
+      return entry;
     })().finally(() => {
       this.decodeInflight.delete(url);
     });
@@ -265,15 +321,15 @@ export class CrossfadeAudioEngine {
   }
 
   /**
-   * Schedules a smooth equal-power self-crossfade before the current buffer ends
-   * so looped playback never has an audible hard-cut seam.
+   * Schedules a smooth equal-power self-crossfade before the audible tail ends
+   * (skipping trailing dead air) so looped playback never dips into silence.
    */
   private scheduleSeamlessLoop(voice: ActiveVoice): void {
     this.clearLoopTimer();
-    const duration = voice.buffer.duration;
-    if (!Number.isFinite(duration) || duration <= 2) return;
-    const overlapSec = Math.min(3.5, Math.max(1.2, duration * 0.12));
-    const triggerDelayMs = Math.max(250, Math.round((duration - overlapSec) * 1000));
+    const playableDur = voice.audibleEnd - voice.audibleStart;
+    if (!Number.isFinite(playableDur) || playableDur <= 3) return;
+    const overlapSec = Math.min(3.5, Math.max(1.2, playableDur * 0.12));
+    const triggerDelayMs = Math.max(250, Math.round((playableDur - overlapSec) * 1000));
 
     this.loopTimerId = window.setTimeout(() => {
       this.loopTimerId = null;
@@ -306,11 +362,13 @@ export class CrossfadeAudioEngine {
 
       nextGain.gain.setValueAtTime(0.0001, now);
       nextGain.gain.setValueCurveAtTime(inCurve, now, overlapSec);
-      nextSource.start(now);
+      nextSource.start(now, voice.audibleStart);
 
       const nextVoice: ActiveVoice = {
         src: voice.src,
         buffer: voice.buffer,
+        audibleStart: voice.audibleStart,
+        audibleEnd: voice.audibleEnd,
         source: nextSource,
         filter: nextFilter,
         gain: nextGain,
@@ -410,9 +468,9 @@ export class CrossfadeAudioEngine {
     this.targetSrc = nextSrc;
     this.claimMediaFocus();
 
-    let buffer: AudioBuffer;
+    let loaded: { buffer: AudioBuffer; start: number; end: number };
     try {
-      buffer = await this.loadBuffer(ctx, nextSrc);
+      loaded = await this.loadBuffer(ctx, nextSrc);
     } catch {
       if (this.opSeq === op) {
         this.isPlaying = false;
@@ -427,7 +485,7 @@ export class CrossfadeAudioEngine {
     }
 
     const source = ctx.createBufferSource();
-    source.buffer = buffer;
+    source.buffer = loaded.buffer;
     source.loop = false;
 
     const filter = ctx.createBiquadFilter();
@@ -440,14 +498,22 @@ export class CrossfadeAudioEngine {
     gain.connect(this.masterGain);
 
     const prevVoice = this.currentVoice;
-    const nextVoice: ActiveVoice = { src: nextSrc, buffer, source, filter, gain };
+    const nextVoice: ActiveVoice = {
+      src: nextSrc,
+      buffer: loaded.buffer,
+      audibleStart: loaded.start,
+      audibleEnd: loaded.end,
+      source,
+      filter,
+      gain,
+    };
     const now = ctx.currentTime;
 
     if (!prevVoice) {
       filter.frequency.setValueAtTime(18000, now);
       gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(1, now + 0.9);
-      source.start(now);
+      gain.gain.linearRampToValueAtTime(1, now + 0.65);
+      source.start(now, loaded.start);
       this.currentVoice = nextVoice;
       this.scheduleSeamlessLoop(nextVoice);
       this.onStateChange?.("playing");
@@ -473,7 +539,7 @@ export class CrossfadeAudioEngine {
     filter.frequency.exponentialRampToValueAtTime(18000, now + fadeSec * 0.9);
     gain.gain.setValueAtTime(0.0001, now);
     gain.gain.setValueCurveAtTime(inCurve, now, fadeSec);
-    source.start(now);
+    source.start(now, loaded.start);
 
     this.outgoingVoices.add(prevVoice);
     this.currentVoice = nextVoice;

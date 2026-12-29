@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
+  computeAdaptiveCrossfadeMs,
   computeLiveWpm,
   formatDuration,
   formatUsd,
@@ -137,6 +138,7 @@ export function ChapterReader({
 
   const activeSceneIdRef = useRef<string | null>(activeSceneId);
   const activeAudioUrlRef = useRef<string | null>(null);
+  const prevSceneWordCountRef = useRef<number | null>(null);
   const readingModeRef = useRef<boolean>(readingMode);
   const hasAnyAudioRef = useRef<boolean>(false);
   const userPausedRef = useRef<boolean>(false);
@@ -470,11 +472,17 @@ export function ChapterReader({
     };
   }, [readingMode, hasAnyAudio]);
 
-  // Smooth Web Audio equal-power + filter crossfade whenever crossing scenes or chapters
+  // Adaptive Web Audio crossfade scaled to the shorter of the outgoing and incoming scenes
   useEffect(() => {
     if (!readingMode || !engineRef.current) return;
-    void engineRef.current.playOrTransition(activeAudioUrl, 4500);
-  }, [readingMode, activeAudioUrl]);
+    const { fadeMs } = computeAdaptiveCrossfadeMs({
+      prevWordCount: prevSceneWordCountRef.current,
+      nextWordCount: activeScene?.wordCount ?? null,
+      readingWpm: book.readingWpm,
+    });
+    prevSceneWordCountRef.current = activeScene?.wordCount ?? null;
+    void engineRef.current.playOrTransition(activeAudioUrl, fadeMs);
+  }, [readingMode, activeAudioUrl, activeScene?.wordCount, book.readingWpm]);
 
   // Infinite-scroll observer across every scene of every chapter in the book
   useEffect(() => {
@@ -497,23 +505,30 @@ export function ChapterReader({
         }
         if (best && best.id !== activeSceneIdRef.current) {
           const nextId = best.id;
+          const prevEntry = flatScenes.find((f) => f.scene.id === activeSceneIdRef.current);
+          const nextEntry = flatScenes.find((f) => f.scene.id === nextId);
+          const { debounceMs } = computeAdaptiveCrossfadeMs({
+            prevWordCount: prevEntry?.scene.wordCount ?? null,
+            nextWordCount: nextEntry?.scene.wordCount ?? null,
+            readingWpm: book.readingWpm,
+          });
           if (sceneDebounceRef.current !== null) {
             window.clearTimeout(sceneDebounceRef.current);
           }
           sceneDebounceRef.current = window.setTimeout(() => {
             sceneDebounceRef.current = null;
             if (nextId === activeSceneIdRef.current) return;
-            const prevEntry = flatScenes.find((f) => f.scene.id === activeSceneIdRef.current);
+            const currentPrev = flatScenes.find((f) => f.scene.id === activeSceneIdRef.current);
             const now = Date.now();
-            if (readingMode && prevEntry) {
+            if (readingMode && currentPrev) {
               setSamples((prev) => [
                 ...prev.slice(-11),
-                { words: prevEntry.scene.wordCount, durationMs: now - sceneEnterTimeRef.current },
+                { words: currentPrev.scene.wordCount, durationMs: now - sceneEnterTimeRef.current },
               ]);
             }
             sceneEnterTimeRef.current = now;
             setActiveSceneId(nextId);
-          }, 300);
+          }, debounceMs);
         }
       },
       {
@@ -533,7 +548,7 @@ export function ChapterReader({
         sceneDebounceRef.current = null;
       }
     };
-  }, [flatScenes, readingMode]);
+  }, [flatScenes, readingMode, book.readingWpm]);
 
   const toggleReadingMode = async () => {
     const engine = engineRef.current;
@@ -830,6 +845,14 @@ export function ChapterReader({
                 <strong>Book Art Style</strong>
               </div>
               <p className="director-note-copy">{book.artStyle}</p>
+            </div>
+          )}
+          {book.musicalPalette && (
+            <div className="director-note-row">
+              <div className="director-note-head">
+                <strong>Book Sonic Palette</strong>
+              </div>
+              <p className="director-note-copy">{book.musicalPalette}</p>
             </div>
           )}
           {book.characters.length > 0 && (

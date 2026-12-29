@@ -1426,7 +1426,7 @@ function BookApp() {
                         className="btn"
                         onClick={() => void openSamplesModal()}
                       >
-                        Load Zenith Empire
+                        Load Reference Story
                       </button>
                     )}
                   </>
@@ -1736,7 +1736,7 @@ function BookApp() {
       >
         <div className="dialog-body">
           <div className="section-header">
-            <h1 id="samples-dialog-title">Zenith Empire</h1>
+            <h1 id="samples-dialog-title">Reference Stories</h1>
             <button
               type="button"
               className="icon-btn"

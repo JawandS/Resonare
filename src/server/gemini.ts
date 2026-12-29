@@ -51,12 +51,25 @@ export interface AnalyzeSceneResult {
   costUsd: number;
 }
 
+export interface PriorChapterContext {
+  chapterPosition: number;
+  title: string;
+  storySummary: string;
+  endingTone: string;
+  lastSceneTitle?: string;
+  lastSceneAudioMode?: AudioMode;
+  lastSceneMood?: string;
+  lastSceneInstrumentation?: string;
+}
+
 export interface ChunkSceneParams {
   sceneText: string;
   kind?: ChapterKind;
   direction?: string;
   existingArtStyle?: string;
+  existingMusicalPalette?: string;
   existingCharacters?: BookCharacter[];
+  priorChapters?: PriorChapterContext[];
   minSeconds: number;
   maxSeconds: number;
   readingWpm: number;
@@ -88,6 +101,9 @@ export interface SceneChunkDraft {
 
 export interface ChunkSceneResult {
   artStyle: string;
+  musicalPalette: string;
+  chapterSummary: string;
+  endingTone: string;
   newCharacters: CharacterProfileDraft[];
   segments: SceneChunkDraft[];
   interactionId: string | null;
@@ -239,6 +255,21 @@ const SCENE_CHUNKS_SCHEMA = {
       description:
         "Unified visual art direction bible for the entire book (painting medium, brushwork, lighting palette, lens/framing style, atmospheric texture) so every illustration across all chapters looks painted by the exact same artist. Reuse existingArtStyle verbatim if provided.",
     },
+    musicalPalette: {
+      type: "string",
+      description:
+        "Unified book-wide sonic identity (core chamber instrumentation family, harmonic color, acoustic room character, emotional restraint ceiling) so every chapter sounds scored by the exact same film composer while each scene gets its own distinct cue. Reuse existingMusicalPalette verbatim if provided.",
+    },
+    chapterSummary: {
+      type: "string",
+      description:
+        "Concise 2 to 3 sentence narrative summary of the key plot events, losses, revelations, and character shifts in THIS chapter so future chapters inherit exact emotional and story continuity.",
+    },
+    endingTone: {
+      type: "string",
+      description:
+        "One crisp sentence capturing the exact emotional state, lingering weight, and atmosphere at the end of THIS chapter so the opening scene of the next chapter carries that emotional gravity forward.",
+    },
     newCharacters: {
       type: "array",
       description:
@@ -350,7 +381,7 @@ const SCENE_CHUNKS_SCHEMA = {
       },
     },
   },
-  required: ["artStyle", "newCharacters", "segments"],
+  required: ["artStyle", "musicalPalette", "chapterSummary", "endingTone", "newCharacters", "segments"],
 };
 
 function buildAnalysisPrompt(params: AnalyzeSceneParams): string {
@@ -416,6 +447,24 @@ function buildChunkPrompt(params: ChunkSceneParams): string {
     ? `EXISTING BOOK ART STYLE (keep verbatim in artStyle): ${params.existingArtStyle.trim()}`
     : "BOOK ART STYLE: Define a rich, cohesive painted editorial illustration style (specific brushwork, color temperature, atmospheric lighting, grounded realism) that fits this entire book.";
 
+  const musicalPaletteBlock = params.existingMusicalPalette?.trim()
+    ? `EXISTING BOOK MUSICAL PALETTE (keep verbatim in musicalPalette and stay within this acoustic world across every scene while composing a distinct cue per scene): ${params.existingMusicalPalette.trim()}`
+    : "BOOK MUSICAL PALETTE: Define a cohesive, restrained book-wide acoustic score palette (core chamber ensemble, tonal color, intimate studio room acoustics, subtlety ceiling) so every scene across all chapters feels scored by one composer while still giving every scene distinct music.";
+
+  const priorChaptersBlock =
+    params.priorChapters && params.priorChapters.length > 0
+      ? [
+          "PRIOR STORY & TONAL CONTINUITY (CRITICAL: inherit the emotional aftermath of what just happened!):",
+          ...params.priorChapters.map((pc) => {
+            const lastScenePart = pc.lastSceneTitle
+              ? ` | Final scene ended on "${pc.lastSceneTitle}" (${pc.lastSceneAudioMode ?? "score"}: ${pc.lastSceneMood || "n/a"}; ${pc.lastSceneInstrumentation || "chamber"})`
+              : "";
+            return `- Ch.${pc.chapterPosition} "${pc.title}": ${pc.storySummary} | Ending emotional state: ${pc.endingTone}${lastScenePart}`;
+          }),
+          "CONTINUITY RULE: Scene 1 of THIS chapter MUST carry the lingering emotional weight of the previous chapter's ending (for example, waking the morning after a devastating tragedy MUST sound genuinely somber, heavy, hollow, and grieving — never neutral, breezy, or serene) while evolving cleanly as the new chapter unfolds. Every scene must still have its own distinct musical cue and harmonic contour.",
+        ].join("\n")
+      : "";
+
   const characterBlock =
     params.existingCharacters && params.existingCharacters.length > 0
       ? [
@@ -437,6 +486,8 @@ function buildChunkPrompt(params: ChunkSceneParams): string {
       ? "Keep the text as 1 cohesive scene (segments array of length 1) preserving the entire text verbatim."
       : "Split the chapter into 1 to 6 sequential scenes covering the ENTIRE text verbatim in exact reading order (every paragraph appears once). ALWAYS split on explicit '* * *' scene breaks AND whenever there is a major tonal or emotional pivot (for example: NEVER merge warm domestic warmth with a sudden tense arrival or creeping dread in one scene — split them so each scene's music nails the exact emotional voltage).",
     artStyleBlock,
+    musicalPaletteBlock,
+    ...(priorChaptersBlock ? [priorChaptersBlock] : []),
     characterBlock,
     "Rules for each scene:",
     "- AUDIO MODE ('score' | 'ambience' | 'silence') & SUBTLETY: Prioritize continuous, restrained, subtle listening flow that supports reading instead of overpowering it. Avoid abrupt dead 'silence' between scored scenes. Use 'ambience' (1/5 energy: crystal-clear, airy chamber minimalism — sustained soft cello harmonic, sparse felt piano) for quiet/observational/aftermath passages. Use 'score' when warmth, creeping tension, or crisis calls for musical motion, keeping intensity SUBTLE AND INTIMATE (1.5/5 to 3/5 ceiling even during intense action — taut chamber strings, muted low pulse, haunting restraint rather than loud blockbuster brass, war drums, or overwhelming orchestral climaxes).",
@@ -463,6 +514,8 @@ function buildAudioPromptFromSpec(spec: {
   vocalMode: VocalMode;
   audioMode: AudioMode;
   musicalBrief: MusicalBrief | null;
+  musicalPalette?: string;
+  previousSceneNote?: string;
 }): string {
   const minLabel = formatDuration(spec.minSeconds);
   const maxLabel = formatDuration(spec.maxSeconds);
@@ -496,6 +549,14 @@ function buildAudioPromptFromSpec(spec: {
       `Scene atmosphere inspiration: ${cue}`,
       "Keep energy ceiling at 1/5: transparent, spacious, unhurried, and deeply pleasant for focused reading.",
     ];
+    if (spec.musicalPalette?.trim()) {
+      lines.push(`Book sonic palette (stay inside this acoustic world): ${spec.musicalPalette.trim()}`);
+    }
+    if (spec.previousSceneNote?.trim()) {
+      lines.push(
+        `Continuity from preceding scene (compose a distinct cue that flows naturally from this emotional/sonic state): ${spec.previousSceneNote.trim()}`,
+      );
+    }
     if (spec.direction.trim()) {
       lines.push(`User direction: ${spec.direction.trim()}`);
     }
@@ -519,6 +580,16 @@ function buildAudioPromptFromSpec(spec: {
     vocalDirective,
     "READING SUBTLETY (CRITICAL): Mix softly and intimately so the music supports focused reading without overpowering the prose. Keep overall intensity restrained (1.5/5 to 3/5 ceiling, even during tense or urgent scenes): favor warm chamber strings, solo cello, muted viola, soft felt piano, subtle acoustic textures, and restrained dark pulses with open space. Avoid booming trailer brass, hammering war drums, loud cymbal crashes, or dense wall-of-sound climaxes. Begin gently and end cleanly so adjacent scenes crossfade smoothly.",
   ];
+  if (spec.musicalPalette?.trim()) {
+    lines.push(
+      `Book sonic palette (keep consistent ensemble color across the book while writing a distinct new cue): ${spec.musicalPalette.trim()}`,
+    );
+  }
+  if (spec.previousSceneNote?.trim()) {
+    lines.push(
+      `Continuity from preceding scene (inherit lingering emotional weight where appropriate, while shifting clearly into this scene's distinct musical identity): ${spec.previousSceneNote.trim()}`,
+    );
+  }
 
   if (spec.direction.trim()) {
     lines.push(`User musical direction: ${spec.direction.trim()}`);
@@ -624,7 +695,11 @@ export function buildSegmentImagePrompt(scene: Scene, segment: SceneSegment): st
   return lines.join("\n");
 }
 
-export function buildChapterSceneMusicPrompt(chapter: Chapter, scene: ChapterScene): string {
+export function buildChapterSceneMusicPrompt(
+  chapter: Chapter,
+  scene: ChapterScene,
+  opts: { previousSceneNote?: string } = {},
+): string {
   return buildAudioPromptFromSpec({
     sceneText: scene.excerpt,
     direction: chapter.direction,
@@ -634,6 +709,8 @@ export function buildChapterSceneMusicPrompt(chapter: Chapter, scene: ChapterSce
     vocalMode: "instrumental",
     audioMode: scene.audioMode,
     musicalBrief: scene.musicalBrief,
+    musicalPalette: chapter.musicalPalette,
+    previousSceneNote: opts.previousSceneNote,
   });
 }
 
@@ -947,6 +1024,9 @@ export class LiveGeminiProvider implements GeminiProvider {
 
       const parsed = JSON.parse(text) as {
         artStyle?: string;
+        musicalPalette?: string;
+        chapterSummary?: string;
+        endingTone?: string;
         newCharacters?: Array<{
           name?: string;
           aliases?: string[];
@@ -971,6 +1051,11 @@ export class LiveGeminiProvider implements GeminiProvider {
       };
 
       const artStyle = String(parsed.artStyle ?? params.existingArtStyle ?? "").trim();
+      const musicalPalette = String(
+        parsed.musicalPalette ?? params.existingMusicalPalette ?? "",
+      ).trim();
+      const chapterSummary = String(parsed.chapterSummary ?? "").trim();
+      const endingTone = String(parsed.endingTone ?? "").trim();
       const newCharacters: CharacterProfileDraft[] = Array.isArray(parsed.newCharacters)
         ? parsed.newCharacters
             .map((ch) => ({
@@ -1066,6 +1151,9 @@ export class LiveGeminiProvider implements GeminiProvider {
 
       return {
         artStyle,
+        musicalPalette,
+        chapterSummary,
+        endingTone,
         newCharacters,
         segments,
         interactionId: interaction.id ?? null,

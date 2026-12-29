@@ -99,6 +99,12 @@ class MockGeminiProvider implements GeminiProvider {
       artStyle:
         params.existingArtStyle ||
         "Painterly atmospheric realism in warm oil-and-gouache brushwork, natural alpine light, grounded proportions.",
+      musicalPalette:
+        params.existingMusicalPalette ||
+        "Intimate European chamber strings, muted solo cello, sparse felt piano, dry natural room acoustics (max 3/5 intensity).",
+      chapterSummary:
+        "Cassian works the mountain timberline before Corporal Rygar arrives with news of dry ward-stones.",
+      endingTone: "Somber, hollow unease as twilight settles over the silent square.",
       newCharacters: [
         {
           name: "Cassian Graves",
@@ -955,25 +961,25 @@ test("phase 2 flags, audioMode decision (score/ambience/silence), and thematic c
   assert.equal(existsSync(beatAudioPath), false);
   assert.equal(existsSync(beatImgPath), false);
 
-  // 5. Reference story chapters (MysticScribe Zenith Empire) import and flag gating
+  // 5. Reference story chapters (Cold Relay + Zenith Empire) import and flag gating
   const refListRes = await resonare.app.request("/api/reference-stories");
   assert.equal(refListRes.status, 200);
   const { chapters } = (await refListRes.json()) as {
     chapters: Array<{ slug: string; title: string; wordCount: number }>;
   };
   assert.equal(chapters.length, 3);
-  assert.equal(chapters[0].slug, "zenith-ch-1");
+  assert.equal(chapters[0].slug, "cold-relay-ch-1");
   assert.ok(chapters[0].wordCount > 1000);
 
-  const importRes = await resonare.app.request("/api/reference-stories/zenith-ch-1/import", {
+  const importRes = await resonare.app.request("/api/reference-stories/cold-relay-ch-1/import", {
     method: "POST",
   });
   assert.equal(importRes.status, 201);
   const { scene: imported } = (await importRes.json()) as {
     scene: { id: string; title: string; sceneText: string };
   };
-  assert.match(imported.title, /Zenith Empire/);
-  assert.match(imported.sceneText, /Cassian/);
+  assert.match(imported.title, /Cold Relay: Chapter 1: Dead Cable/);
+  assert.match(imported.sceneText, /Nora/);
 
   await resonare.app.request("/api/flags", {
     method: "PATCH",

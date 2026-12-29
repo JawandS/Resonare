@@ -346,6 +346,7 @@ export interface Chapter {
   bookId: string;
   bookTitle: string;
   artStyle: string;
+  musicalPalette: string;
   characters: BookCharacter[];
   readingWpm: number;
   position: number;
@@ -353,6 +354,8 @@ export interface Chapter {
   kind: ChapterKind;
   rawText: string;
   direction: string;
+  storySummary: string;
+  endingTone: string;
   status: ChapterStatus;
   progressLabel: string;
   lastError: string | null;
@@ -369,6 +372,7 @@ export interface BookSummary {
   author: string;
   synopsis: string;
   artStyle: string;
+  musicalPalette: string;
   readingWpm: number;
   chapterCount: number;
   characterCount: number;
@@ -383,6 +387,7 @@ export interface Book {
   author: string;
   synopsis: string;
   artStyle: string;
+  musicalPalette: string;
   readingWpm: number;
   totalCostUsd: number;
   createdAt: string;
@@ -703,4 +708,30 @@ export function computeLiveWpm(samples: ReadingSample[]): number | null {
 
   const avg = Math.round(totalWords / totalMinutes);
   return Math.min(MAX_READING_WPM, Math.max(MIN_READING_WPM, avg));
+}
+
+/**
+ * Scales scene-to-scene crossfade duration (1200ms..4500ms) and settle debounce
+ * based on the shorter of the outgoing and incoming scene reading lengths.
+ */
+export function computeAdaptiveCrossfadeMs(params: {
+  prevWordCount: number | null;
+  nextWordCount: number | null;
+  readingWpm: number;
+}): { fadeMs: number; debounceMs: number } {
+  const wpm = normalizeReadingWpm(params.readingWpm);
+  const durations: number[] = [];
+  if (typeof params.prevWordCount === "number" && params.prevWordCount > 0) {
+    durations.push((params.prevWordCount / wpm) * 60);
+  }
+  if (typeof params.nextWordCount === "number" && params.nextWordCount > 0) {
+    durations.push((params.nextWordCount / wpm) * 60);
+  }
+  if (durations.length === 0) {
+    return { fadeMs: 3200, debounceMs: 240 };
+  }
+  const minSec = Math.min(...durations);
+  const fadeMs = Math.round(Math.max(1200, Math.min(4500, minSec * 100)));
+  const debounceMs = Math.round(Math.max(110, Math.min(300, minSec * 6)));
+  return { fadeMs, debounceMs };
 }

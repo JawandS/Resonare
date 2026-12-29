@@ -1,10 +1,180 @@
+import { countWords } from "../shared/types.ts";
+
 export interface ReferenceStoryChapter {
   slug: string;
   series: string;
+  synopsis: string;
   title: string;
   wordCount: number;
   sceneText: string;
 }
+
+const COLD_RELAY_SYNOPSIS =
+  "Forty miles off northern Svalbard, three overwintering technicians on a subsea fiber relay rig intercept an impossible acoustic signal from the seafloor—hours before an unlit vessel drifts out of the pack ice.";
+
+const COLD_RELAY_CH_1 = `At six in the morning the North Atlantic looked like poured concrete.
+
+Nora leaned her forearm against the wet railing of the upper hydrophone deck, letting her breath fog the collar of her fleece. Forty miles off northern Svalbard, winter light never really arrived; it just thinned the dark from black to damp pewter for three hours around noon. Below the steel grating, thirty feet down, slush ice knocked softly against the concrete pilings in a slow, dull rhythm.
+
+She uncapped the thermos wedged under her elbow, took a sip of burnt tea, and checked the frost-caked anemometer spinning above the satellite radome. Twelve knots out of the northeast. Clear enough to see the red blinking strobe on the outer marker buoy half a mile off the stern, and nothing past it except flat water and low cloud.
+
+Inside her left glove, the old scar across her knuckle throbbed the way it always did when the barometer dropped. She screwed the thermos cap back on, lifted the heavy storm latch with her shoulder, and stepped back into the warm diesel smell of the corridor.
+
+* * *
+
+The galley was six paces wide and smelled of fried mackerel and damp wool.
+
+Tomas stood at the two-burner induction plate in his faded olive watch cap, nudging a fillet with a bent steel spatula while the kettle rattled beside it. At the bolted table, Elena Markovic had her laptop propped open beside a scratched aluminum field case, her wire-rimmed glasses sliding halfway down her nose as she scrolled through bathymetry charts.
+
+"You're burning the skin," Elena said without looking up.
+
+"You want crisp skin or boiled fish?" Tomas asked. He slid a plate across the counter as Nora pulled off her outer coat and hung it on the radiator hooks. "How's the deck?"
+
+"Quiet," Nora said, sliding onto the bench opposite Elena. "Outer buoy's drifting ten meters east of pin again. Tide's pulling hard."
+
+"That buoy's been ten meters east since November." Tomas set a chipped mug in front of her and poured the last inch of real coffee from the French press, carefully dividing the dregs between Nora and himself while Elena's mug sat empty.
+
+Elena glanced over the rim of her glasses. "I notice Oslo paid for that tin."
+
+"Oslo paid for three tins," Tomas said, sitting down with his plate. "Two of them were instant, and you drank half the good one on the helicopter out here."
+
+Nora hid a grin behind her mug. Three months into a six-month winter rotation on Barrow Station, arguing over coffee was practically a sport. Outside the small triple-glazed porthole behind Tomas's shoulder, a gull drifted sideways on the wind and vanished into the mist.
+
+Halfway through her fish, Nora noticed the paper chart strip tucked under Elena's elbow. It wasn't a bathymetry print. It was a raw narrowband acoustic sweep from the deep shelf array—the one wired to the trans-Arctic fiber repeater three kilometers down.
+
+Elena caught her eye and slid the strip quietly back inside her folder without a word.
+
+* * *
+
+By eleven, the station hummed in its usual midday rut: the heat exchanger cycling every twelve minutes, the server racks murmuring behind the glass partition of the relay room.
+
+Nora sat with her boots propped on the lower console rail, running routine attenuation checks across the four subsea trunks linking Tromsø to Reykjavik. Lines 1, 2, and 4 held steady—clean glass, predictable thermal drift.
+
+At 11:14, Line 3 dropped flat.
+
+Not a gradual splice failure. Not the jagged tear of a trawler anchor dragging across armored steel. Traffic simply hit zero across all twelve fiber pairs at once, held dead silent for eleven seconds, and snapped straight back to nominal load.
+
+Nora dropped her boots to the deck and leaned in. No seismic alert from Tromsø. No pressure drop in the repeater housing. She pulled up the diagnostic log, half-expecting a firmware fault in the relay rack, then stopped. The optical time-domain trace showed a clean impedance spike at kilometer forty-two—right on the seafloor housing—followed by a two-decibel insertion loss that hadn't been there five minutes ago.
+
+Something had touched the cable.
+
+She reached for the patched headphones hanging beside the monitor, routed the passive seafloor hydrophone onto channel two, and turned the gain up slowly until the hiss of deep current filled her ears.
+
+For twenty seconds there was only the cold, distant wash of water over silt.
+
+Then came a crisp, dull metallic knock.
+
+Three beats of silence. A second knock. Three more beats. A third.
+
+Too even for rockfall. Too sharp and hollow for ice groan. Three thousand meters down, in pitch dark and three hundred atmospheres of pressure, something hard had struck the titanium housing of the repeater—and then the low hum of a shrouded electric thruster faded out into the current.
+
+Nora reached for the intercom switch on the console. "Tomas. Come down to the relay room."
+
+* * *
+
+Seven minutes later, the satellite uplink died.
+
+It didn't stutter through heavy cloud the way it did during storms. The carrier LED on the rack wall simply flipped from green to flat amber, and the continuous telemetry scroll from Tromsø froze mid-line.
+
+Tomas leaned over Nora's shoulder, still holding a wrench from the pump bay. "Antenna icing?"
+
+"Radome heater's pulling full current," Nora said, tapping the manual diagnostic panel. "Dish is clear. We're being jammed on Ka-band."
+
+Behind them, the heavy steel door clicked open. Elena stood in the frame with her parka already zipped to her throat, no laptop in her hands. Her eyes went straight to the amber carrier light, then to the optical trace still frozen on Nora's center screen.
+
+"Line three?" Elena asked softly.
+
+"Eleven seconds of dead glass," Nora said, turning in her chair. "And a thruster signature at three thousand meters."
+
+Before Elena could answer, the overhead work lights flickered once as the station switched off shore-link sync onto local quartz clock. Through the narrow salt-streaked window at the far end of the corridor, the outer red marker buoy blinked twice—and went out.
+
+Tomas walked to the glass and cupped his hands around his eyes. Nora came up beside him.
+
+Half a mile out in the low grey fog, moving slower than the drift ice, the dark silhouette of a sixty-meter hull slid past the broken buoy without a single running light lit. No diesel exhaust. No wake white enough to hear over the slush. Just black steel edging quietly toward the lower service dock.
+
+"Who the hell is that?" Tomas muttered.
+
+Neither of them answered. When Nora glanced back toward the doorway, Elena was already gone.`;
+
+const COLD_RELAY_CH_2 = `By dawn the dark hull was gone, leaving only a thin rainbow slick of hydraulic fluid trapped between the slush cakes along the lower dock.
+
+The galley felt colder than the deck outside. Two ceramic mugs sat untouched beside the sink where they had been left the afternoon before, a skin of grey oil settled across the cold coffee. Nobody had turned on the overhead fluorescents; only the pale blue emergency strip above the hatch threw light across the scuffed linoleum.
+
+Nora sat at the bolted table with her bruised knuckles wrapped around a glass of tap water she wasn't drinking. Her coveralls were soaked to the knees from climbing down to the service catwalk in the sleet. The padlock on the lower equipment hatch hadn't been pried—it had been parted cleanly with a silent thermal cutter, the brass shackle still warm when Tomas picked it up off the grating.
+
+Tomas came through the doorway, shaking sleet off his wool watch cap, and dropped a ring of rusted keys onto the steel table. "Flare locker's empty. Emergency EPIRB beacon's gone from the bridge rack, too."
+
+"And the zodiac?" Nora asked, her voice scraped thin.
+
+"Fuel line sliced clean through." He pulled out a chair and sat down heavily, rubbing a palm across his jaw. "Whoever came up that ladder knew exactly where the breaker box and the beacon lived. Didn't touch a single toolbox."
+
+Nora looked down the short corridor toward the wet lab. The door stood ajar. Inside, the scratched aluminum field case that never left Elena's side was gone from the bench.
+
+* * *
+
+They found Elena in the wet room ten minutes later, standing beside the sampling sink with a dry towel folded over one forearm, waiting for the water to run hot.
+
+She didn't jump when the steel door swung wide. She just turned the tap off and looked from Tomas's sleet-soaked shoulders to Nora's face.
+
+"Your field case is gone," Tomas said flatly.
+
+"I know," Elena said. "I handed it to them on the lower catwalk at two in the morning."
+
+The hum of the heat exchanger filled the narrow room. Nora didn't move from the doorway. She looked down at Elena's heavy rubber deck boots sitting neatly beside the grating—dry, clean, not a speck of salt slush on the treads.
+
+"You didn't go down the catwalk," Nora said quietly. "You lowered it from the winch hatch."
+
+Elena held her gaze for a steady beat, then reached into her slate parka and set a laminated Ministry transit pass—not an oceanography institute card—face-up on the stainless counter between them.
+
+"Line three doesn't just carry bank traffic between Tromsø and Reykjavik," Elena said, her voice completely level. "There's a dark fiber pair spliced into the seabed repeater at kilometer forty-two. Passive acoustic array watching the Barents shelf."
+
+Tomas's jaw tightened. "And you let a ghost ship splice a tap onto my rig?"
+
+"They didn't tap it, Tomas. They swapped the decryption module before Oslo's inspection vessel gets here Thursday." Elena slid the pass an inch across the steel. "Look at the signature Nora pulled off channel two. That wasn't an inspection submersible. Whoever hit the repeater at eleven this morning wasn't ours. They cut the satellite link so we couldn't report the splice, and the ship that docked at two came out of Tromsø under radio silence to pull my logs before the first crew came back for them."
+
+Nora stared at the pass, then back up at Elena's tired eyes. "If they're yours, why did they slice our zodiac fuel line and take the beacon?"
+
+Elena's fingers tightened slightly around the folded towel. For the first time since November, she looked shaken. "Because they didn't tell me they were taking the beacon."
+
+* * *
+
+The cable well smelled of cold rust, brine, and wet rubber.
+
+Nora led the way down the slick iron rungs into the cylindrical ballast shaft built inside the rig's main leg, her headlamp cutting a narrow pale cone through the damp air. Forty feet below the surface, the Atlantic pressed directly against the thick steel hull; every slow swell made the bolts groan softly in the dark.
+
+Tomas followed three rungs above her, a waterproof splicer case slung across his back, breathing steadily through his teeth.
+
+"If they only wanted Elena's logs," Tomas called down, his voice hollow in the steel tube, "there's no reason to trap three civilians out here with no comms."
+
+"Unless the first crew left something attached to the repeater," Nora said, stepping onto the narrow catwalk at the bottom of the well. Water dripped steadily off the overhead conduits onto her hood. "If I bridge the spare copper pair onto the auxiliary maintenance line, I can ping the seafloor housing directly without going through the upstairs racks."
+
+She knelt beside the heavy watertight junction box, cracking the four brass wingnuts loose with her wrench. Inside, the color-coded bundle of subsea leads gleamed cleanly under her headlamp.
+
+Behind her, Tomas shifted his weight toward the thick circular observation port set into the submerged concrete leg—an old inspection window meant for checking marine growth on the intake grates.
+
+"Nora," he said softly.
+
+She glanced back without dropping her wrench. "Yeah?"
+
+"Kill your lamp."
+
+She clicked the switch on her forehead. The shaft dropped into near-black, lit only by the faint green LED inside the open junction box.
+
+Outside the thick curved glass, ten meters out in the dark green water, a pale narrow beam of white light swept slowly across the concrete pilings, paused directly over the intake grate, and slid silently out of sight into the black.
+
+* * *
+
+For a full minute neither of them moved.
+
+The beam did not come back. Only tiny pale flakes of marine snow drifted slowly past the thick glass in the faint wash from the rig's hull above.
+
+Nora let out the breath she had been holding and reached blindly back into the open junction box, her cold fingers closing around the copper patch clips. Before she even touched the terminals, a sharp mechanical click echoed inside the tiny manual chart box bolted beside the hatch.
+
+A pale strip of thermal paper began to feed out into the dark, line by quiet line.
+
+Tomas clicked his pocket flashlight on low, shielding the lens with three fingers, and bent beside her over the narrow tape.
+
+Line 3 hadn't just come back online. The repeater diagnostic had printed a single clean ping echo—not from kilometer forty-two out on the seabed, but from six meters directly underneath their boots, clamped to the outside of the rig's own hull.`;
 
 const CHAPTER_1_TEXT = `Morning fog filled the valley below the logging yard, white and level as a frozen lake, hiding every roof in the village except the smoke rising from the smithy chimney. Up on the ridge the air stayed thin and cold, sharp with fresh pine resin and wet bark.
 
@@ -116,220 +286,30 @@ Rygar eased his shoulders back against the trunk and shut his eyes. High overhea
 
 Cassian sat back on his heels, watching the dull orange glow shift between the distant pines, and gave one stiff nod.`;
 
-const CHAPTER_2_TEXT = `Morning arrived grey and wet, with low cloud snagging on the cedar tops.
-
-Cassian jerked awake from a thin, dreamless doze, every joint stiff from sleeping on bare roots. His palms stung where the blisters had dried overnight. Ten feet away, Rygar sat cross-legged on a flat stone with his eyes closed and his hands resting on his knees. After a minute the Ranger gave up, exhaled sharply through his nose, and pushed himself upright. Beneath the makeshift cloak bandage, a dark stain had spread wide across his wool tunic, edged with a faint, sickly purple.
-
-"Pack the waterskin," Rygar said, his voice scraped thin from smoke. "We move while the fog holds."
-
-They left the hollow without speaking. The woods south of the ridge were unnaturally quiet—no jays calling, no squirrels rattling dead bark, only wet moss under their boots and the dry rustle of Rygar's coat.
-
-* * *
-
-By midday the trail dropped into a narrow gully where snowmelt ran clear over dark slate. Rygar stopped every quarter-mile now, leaning a forearm against wet birch bark until the tremor passed out of his legs. Twice Cassian reached out to take his weight. Once Rygar let him. The second time the Ranger shook him off with a curt look and kept walking.
-
-At the creek Cassian knelt on the gravel, cupped icy water, and scrubbed the soot from his cheeks and eyes. The cold cut cleanly through the dull numbness behind his forehead.
-
-He stayed crouched by the bank, watching the silt clear over the stones. "Why didn't the ridge stones ring?"
-
-Behind him, Rygar eased himself onto a mossy boulder. "Because there was no jade left in the sockets."
-
-Cassian turned his head. "Elder Karra paid the autumn tax early. We hauled forty cords of wind-oak down the pass for that shipment."
-
-"I know what your village hauled," Rygar said, staring across the gully.
-
-Heat climbed into Cassian's throat, sharp and sudden after hours of quiet shock. He stood up, creek water dripping off his knuckles. "Then where was it? You're the Ranger assigned to this ridge. You walked into our square yesterday knowing those stones were dead."
-
-"Watch your mouth, boy." Rygar's voice stayed low, though his fingers curled white against his knee. "I filed three dispatches to the district office. Overseer Rane held the jade back at Windmoore. Sold the high-grade stones to private merchant guilds and wrote your ridge off as low-risk."
-
-Cassian took a step closer, chest heaving. "And you let him?"
-
-Rygar rose slowly, one hand still pressed hard to his side, his face grey with pain and old anger. "And what would you have had me do, woodcutter? Walk into Rane's manor and draw steel on a Foundation-realm overseer? He sits two full realms above a border corporal. He could crush my windpipe from across a courtyard without rising from his chair."
-
-The heat drained out of Cassian's shoulders all at once, leaving behind something colder and heavier. He looked down at his muddy boots. "You pulled me out of the yard," he muttered. "I shouldn't have said that."
-
-Rygar held his gaze for a beat, then turned back toward the southern slope. "Save your apologies and your rage. We still have forty miles of timber between us and the city walls, and whatever crossed that seam did not stop at one village."
-
-* * *
-
-They stopped well after dark in a dry hollow under an overhang of shale, lighting a small smokeless fire of dead alder twigs to roast a hare Cassian had snared near the creek.
-
-When the meat was done, Cassian untied the cloak wrap to clean the gash beneath Rygar's ribs. He went still when the cloth came away. The edges of the wound were swollen tight, and thin black veins branched outward beneath the pale skin like ink soaking into wet parchment, pulsing faintly with the Ranger's heartbeat.
-
-"Demonic taint," Rygar said calmly, watching Cassian's face. "Burns out the spirit channels if a healer doesn't purge it in time. Rinse it with boiled water and wrap it fresh. Keep your cuts clear of the blood."
-
-Cassian poured warm water from the tin cup with careful, stiff hands while Rygar bit down on his knuckle without making a sound. Neither spoke until the clean strip of linen was tied off.
-
-"Your sister," Rygar said quietly as he pulled his coat back over his shoulder. "The one waving your book by the fire. Was there anyone else down in Windmoore? An uncle, a cousin?"
-
-Cassian shook his head, staring at the coals. "Everyone lived on the ridge."
-
-Rygar let out a slow breath and leaned his head against the shale. "When I entered the Royal Wind Military Academy at seventeen, I carried the same weight in my pack. A border raid on the river flats. Twelve years later, it hasn't gotten any lighter."
-
-Cassian glanced up. He had never heard a Ranger talk about where they came from. "The Academy trains border patrols?"
-
-"It trains soldiers to stay upright when their ribs are broken and their friends are dead," Rygar said, turning a twig between his thumb and finger. "Anyone can swing a sword on a sunny drill yard. Discipline is what's left after the panic burns through you."
-
-Cassian stared at the small orange flames, thinking of his knees buckling in the mud while his father faced three hounds alone. "What if nothing is left?"
-
-"Then you build something," Rygar answered simply. "Brick by brick. Starting tonight."
-
-* * *
-
-An hour later, a dead pine bough cracked cleanly fifty yards up the slope.
-
-Rygar's good hand clamped onto Cassian's shoulder, pinning him flat beside the dying coals. "Not a breath," he whispered into the dark.
-
-Cassian's fingers closed around the fire-hardened ash branch he had whittled at dusk. The hollow went dead quiet. Above the shale lip, the spruce needles barely moved.
-
-Then, low between two dark trunks across the gully, a pair of dull red points flickered open, held steady for three long seconds, and blinked out.
-
-Beside him, Rygar's fingers twitched against his hilt, drawing only a thin, ragged shiver of air before his breathing hitched in pain. The shadow beyond the trees did not advance. Slowly, the night breeze returned through the gully.
-
-Rygar let go of Cassian's shoulder, his eyes still fixed on the timberline. "Listen carefully," he murmured. "You're fifteen. Have you ever drawn Qi?"
-
-Cassian swallowed, cheeks warming even in the dark. "No. Elder Karra talked about sensing the air when we were younger, but there was always the quota. My father needed two hands on the saw."
-
-"I know." Rygar adjusted his grip on the bandage. "A Base Mortal cannot walk into Windmoore with nothing and survive what's coming. Certainly not if you plan on ever standing in the same room as a man like Rane."
-
-He exhaled slowly, steadying his voice. "The first gate is Qi Awakening. Stop treating the wind like weather pushing against your skin. Draw your breath down behind your ribs and feel the current moving inside the air itself. Once you catch that thread, you begin Body Cleansing—burning out the heaviness in your marrow—and then Body Refinement until your frame can hold power without tearing apart. That is the road to Mystic Initiate."
-
-"And past Initiate?" Cassian asked softly.
-
-Rygar gave a dry, tired huff that was almost a laugh. "Survive tomorrow first, lad. Then ask me about realms." He nodded toward the spare blanket. "Get four hours. If we push hard at dawn, we'll see the smoke of Windmoore before sunset."
-
-Cassian pulled the wool to his chin and lay staring at the narrow strip of stars above the shale. For the first time in two days, his mind was not replaying the collapse of the roof. He drew a slow breath, trying to feel the cold thread hidden inside the night air, until exhaustion finally pulled him under.
-
-Across the grey ash of the fire, Rygar did not lie down.
-
-He pressed his palm over the soaking black cloth at his ribs and stared up the slope. Beyond the spruce trunks, two faint red coals opened again in the dark, closer than before, joined a heartbeat later by two more.
-
-Rygar drew his sword an inch from the scabbard to loosen the frost, rested his hand on the pommel, and waited for the boy to finish his rest.`;
-
-const CHAPTER_3_TEXT = `The embers had gone completely grey when the fourth pair of eyes appeared along the ridge.
-
-Rygar sat motionless against the shale, feeling the hot throb of tainted blood soaking through his shirt. His left arm had gone numb from elbow to wrist twenty minutes ago. Even drawing enough Qi to steady his stance felt like pulling wire through a fresh cut.
-
-Beside him, Cassian stirred as a cold draft slid down the gully. His blanket slipped off one shoulder. He blinked once into the gloom, saw the naked blade resting across Rygar's knees, and came wide awake without making a sound.
-
-"How many?" Cassian whispered.
-
-"Four," Rygar said without shifting his gaze from the spruce line. "They've been tracking the taint since the creek. Listen to me. When the lead beast commits, you take the downhill draw toward the trade road and you do not stop running."
-
-Cassian's hand tightened around his sharpened ash pole. "You can barely lift your left arm. I can watch your back."
-
-"You'll die in three seconds and get me killed trying to cover you." Rygar turned his head just far enough for Cassian to see the cold certainty in his eyes. "Look at how they circle. Two wide on the flank, one testing the center. Wait for the lunge, break left down the wash, and keep the morning star over your left shoulder."
-
-He reached inside his coat with his stained fingers, pulled the worn iron Ranger badge free of its leather cord, and pressed it hard into Cassian's palm. The metal was warm from his chest.
-
-"Give this to the gate sentinels at Windmoore. Tell them the ridge ward failed and the jade never arrived. Tell the Church." His rough fingers closed over Cassian's knuckles for a single heartbeat. "Survive, Cassian. That is my last order."
-
-Cassian looked at the iron disk, then up at the Ranger's bloodless face. His throat closed tight. "Yes, Corporal."
-
-* * *
-
-The center hound dropped its shoulders and lunged across the dead coals.
-
-Rygar met it two strides out of the hollow. Even crippled, his sword work was terrifyingly clean: a single rising cut that split the hound's muzzle and hurled a bright crescent of compressed air through the pine needles, staggering the two flanking beasts back into the brush. Steel struck bone with a wet, ringing shock.
-
-"Go!" Rygar roared as the fourth hound slammed into his blind side.
-
-Cassian's boots dug into the gravel. Every instinct screamed at him to swing his ash pole and step beside the man who had pulled him out of the fire. The warm iron badge bit into his palm.
-
-He turned and vaulted the shale lip into the downhill wash.
-
-Thorns tore across his forearms as he plunged through scrub juniper, lungs burning in the freezing air. Behind him came the sharp crack of wind-steel, a snarl cut off mid-throat, and then a long, ragged cry that ended far too soon.
-
-Cassian kept his eyes on the slope ahead, tears freezing on his cheekbones.
-
-Forty yards above a narrow rock cleft, something heavy crashed through the hazel thickets to his left. He glanced back and saw a single hound bounding down the deer track, one ear shredded, dark blood matting its chest. It cleared a fallen log in one stride and closed half the distance between them.
-
-Cassian's foot slid on wet shale. He caught himself on a birch trunk, chest heaving, staring across an eight-foot drop where spring runoff had carved a jagged fissure across the path. Too wide to jump. No time to climb around.
-
-The hound gathered its haunches ten paces away.
-
-Stop treating the wind like weather.
-
-Cassian dragged air deep down behind his ribs, past the panic, past the ache in his throat. For half a heartbeat the sound of the forest dropped away. In the cold space inside his lungs, something bright and sharp snapped awake, flooding down his calves like ice water.
-
-The hound sprang.
-
-Cassian kicked off the wet slate as the current caught beneath his heels. The wind did not carry him gently: it hurled him forward with a dizzying rush that nearly tore the breath from his teeth. He cleared the fissure by two feet, hit the far bank hard on one shoulder, and rolled through wet bracken while claws scraped furiously against the rock lip behind him and slipped down into the ravine.
-
-He scrambled upright, gasping, hands shaking from the sudden electric hum still tingling in his fingertips. In a rainwater puddle beside his boot, his reflection stared back pale and mud-streaked. Near his left temple, a single lock of his dark hair had turned stark silver.
-
-He did not stop to touch it. He clenched the iron badge and ran south.
-
-* * *
-
-The trees broke an hour after sunrise.
-
-Below the final ridge lay a broad cobbled trade road winding through terraced fields toward the limestone curtain walls of Windmoore. Even from half a mile out, the city looked vast: weathered watchtowers ringed with pale glowing ward-glyphs, smoke rising from smithies and bakeries, and three high mooring masts jutting above the citadel where an Imperial courier skiff tugged gently at its anchor lines.
-
-Cassian stumbled onto the cobbles, legs stiff as wet timber. Every step jarred up through his hips. By the time he reached the shadow of the north gatehouse, two sentinels in blue-tasseled brigandine had stepped forward with halberds lowered across the arch.
-
-"Halt there, lad. State your village and business."
-
-Cassian stopped three paces from the steel tips and lifted his right fist, opening his bruised fingers to show the scarred iron badge.
-
-"Corporal Rygar Stormwake," he croaked, voice cracking on the name. "Upper ridge. The jade never came. The ward broke."
-
-The taller sentinel stepped close, took one look at the Ranger sigil and the dark dried blood across Cassian's sleeves, and spun toward the gatehouse window. "Open the wicket! Fetch a sanctum litter now!"
-
-Cassian tried to take one more step toward the open arch. The cobbles tilted smoothly sideways, the sunlight narrowed to a thin white ring, and the road came up to meet his knees.
-
-* * *
-
-He woke to the sharp, bitter smell of boiled yarrow and clean wool.
-
-High narrow windows let slanting afternoon light across whitewashed stone. Beneath him lay an actual mattress with coarse, dry linen. On a three-legged stool beside the bed sat a steaming clay bowl of barley broth and, beside it, Rygar's iron badge, wiped clean of soot and dried blood.
-
-An elderly priest in plain grey vestments rose from a bench near the door. "Easy. Take water first, then the broth."
-
-Cassian pushed himself up on one elbow, swallowing against a throat like dry bark. He reached past the water cup and closed his fingers around the cool iron badge. "Did a patrol go back up the ridge? Did they find him?"
-
-The priest set the water cup carefully on the stool, his expression steady and quiet. "A fast squad rode out at noon. They found three dead hounds at the shale hollow, boy. Corporal Stormwake did not make the road."
-
-Cassian lowered his eyes to the scratched metal in his palm. His thumb traced the dented border once, then closed tight. He did not let himself cry.
-
-"He told me to give this to the Church," Cassian said quietly. "And to tell them Overseer Rane held back the jade stones for three months."
-
-The priest went very still for a second, his gaze dropping to the badge. "Your message has already been sealed and sent up to the citadel. Eat what you can now. You have done everything the Corporal asked of you."
-
-When the priest stepped out, iron bells began to toll the third afternoon hour from the high spire above the city, their slow brass hum vibrating faintly through the stone sill.
-
-Cassian sat on the edge of the bed and finished the broth, spoon by spoon, tasting salt and warmth. Each swallow felt like an anchor dropping into solid ground. When he leaned back against the headboard, the faint breeze drifting through the high window felt different against his skin: a clear, steady current waiting to be answered.
-
-Before sunset, a young woman with a Ranger's green sash knotted at her hip stepped quietly into the ward. She looked from the silver lock at Cassian's temple down to the iron badge resting beside his plate, then held out a folded sheet stamped in dark crimson wax.
-
-"From the High Deacon," she said. "The inquiry convenes tomorrow morning. They want to hear what happened on the ridge, word for word."
-
-Cassian took the letter, broke nothing yet, and laid it neatly atop the badge. Outside, the wind rose over the limestone roofs of Windmoore, humming softly along the mooring cables of the high towers.`;
-
-function countWordsSimple(text: string): number {
-  return text.trim().split(/\s+/).filter(Boolean).length;
-}
-
-export const REFERENCE_STORY_CHAPTERS: readonly ReferenceStoryChapter[] = [
+export const REFERENCE_STORY_CHAPTERS: ReferenceStoryChapter[] = [
+  {
+    slug: "cold-relay-ch-1",
+    series: "Cold Relay",
+    synopsis: COLD_RELAY_SYNOPSIS,
+    title: "Cold Relay: Chapter 1: Dead Cable",
+    wordCount: countWords(COLD_RELAY_CH_1),
+    sceneText: COLD_RELAY_CH_1,
+  },
+  {
+    slug: "cold-relay-ch-2",
+    series: "Cold Relay",
+    synopsis: COLD_RELAY_SYNOPSIS,
+    title: "Cold Relay: Chapter 2: Below the Ice",
+    wordCount: countWords(COLD_RELAY_CH_2),
+    sceneText: COLD_RELAY_CH_2,
+  },
   {
     slug: "zenith-ch-1",
-    series: "Zenith Empire (MysticScribe)",
-    title: "Zenith Empire: Chapter 1 - Another Dawn",
-    wordCount: countWordsSimple(CHAPTER_1_TEXT),
+    series: "Zenith Empire",
+    synopsis:
+      "In the windswept frontier mountains of the Zenith Empire, fifteen-year-old Cassian loses his mountain village to a corrupted ward failure and begins his road toward Windmoore.",
+    title: "Zenith Empire: Chapter 1: Another Dawn",
+    wordCount: countWords(CHAPTER_1_TEXT),
     sceneText: CHAPTER_1_TEXT,
-  },
-  {
-    slug: "zenith-ch-2",
-    series: "Zenith Empire (MysticScribe)",
-    title: "Zenith Empire: Chapter 2 - The Road to Windmoore",
-    wordCount: countWordsSimple(CHAPTER_2_TEXT),
-    sceneText: CHAPTER_2_TEXT,
-  },
-  {
-    slug: "zenith-ch-3",
-    series: "Zenith Empire (MysticScribe)",
-    title: "Zenith Empire: Chapter 3 - The Gates of Windmoore",
-    wordCount: countWordsSimple(CHAPTER_3_TEXT),
-    sceneText: CHAPTER_3_TEXT,
   },
 ];

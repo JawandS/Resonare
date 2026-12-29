@@ -31,6 +31,7 @@ interface BookRow {
   author: string;
   synopsis: string;
   art_style: string;
+  musical_palette: string;
   reading_wpm: number;
   created_at: string;
   updated_at: string;
@@ -66,6 +67,8 @@ interface ChapterRow {
   raw_text: string;
   kind: string;
   direction: string;
+  story_summary: string;
+  ending_tone: string;
   status: string;
   progress_label: string;
   last_error: string | null;
@@ -135,6 +138,7 @@ export interface CreateBookInput {
   author?: string;
   synopsis?: string;
   artStyle?: string;
+  musicalPalette?: string;
   readingWpm?: number;
 }
 
@@ -143,6 +147,7 @@ export interface UpdateBookInput {
   author?: string;
   synopsis?: string;
   artStyle?: string;
+  musicalPalette?: string;
   readingWpm?: number;
 }
 
@@ -333,6 +338,7 @@ export class BooksStore {
         author TEXT NOT NULL DEFAULT '',
         synopsis TEXT NOT NULL DEFAULT '',
         art_style TEXT NOT NULL DEFAULT '',
+        musical_palette TEXT NOT NULL DEFAULT '',
         reading_wpm INTEGER NOT NULL DEFAULT ${DEFAULT_READING_WPM},
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
@@ -369,6 +375,8 @@ export class BooksStore {
         raw_text TEXT NOT NULL,
         kind TEXT NOT NULL DEFAULT 'chapter' CHECK (kind IN ('chapter', 'scene')),
         direction TEXT NOT NULL DEFAULT '',
+        story_summary TEXT NOT NULL DEFAULT '',
+        ending_tone TEXT NOT NULL DEFAULT '',
         status TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('idle', 'analyzing', 'producing', 'ready', 'failed')),
         progress_label TEXT NOT NULL DEFAULT '',
         last_error TEXT,
@@ -458,6 +466,15 @@ export class BooksStore {
   private ensureMigrations(): void {
     if (!this.hasColumn("books", "art_style")) {
       this.db.exec(`ALTER TABLE books ADD COLUMN art_style TEXT NOT NULL DEFAULT ''`);
+    }
+    if (!this.hasColumn("books", "musical_palette")) {
+      this.db.exec(`ALTER TABLE books ADD COLUMN musical_palette TEXT NOT NULL DEFAULT ''`);
+    }
+    if (!this.hasColumn("chapters", "story_summary")) {
+      this.db.exec(`ALTER TABLE chapters ADD COLUMN story_summary TEXT NOT NULL DEFAULT ''`);
+    }
+    if (!this.hasColumn("chapters", "ending_tone")) {
+      this.db.exec(`ALTER TABLE chapters ADD COLUMN ending_tone TEXT NOT NULL DEFAULT ''`);
     }
     if (!this.hasColumn("chapter_scenes", "character_names_json")) {
       this.db.exec(
@@ -714,6 +731,7 @@ export class BooksStore {
         author: row.author,
         synopsis: row.synopsis,
         artStyle: row.art_style ?? "",
+        musicalPalette: row.musical_palette ?? "",
         readingWpm: normalizeReadingWpm(row.reading_wpm),
         chapterCount: chapters.length,
         characterCount: characters.length,
@@ -738,6 +756,7 @@ export class BooksStore {
       author: row.author,
       synopsis: row.synopsis,
       artStyle: row.art_style ?? "",
+      musicalPalette: row.musical_palette ?? "",
       readingWpm: normalizeReadingWpm(row.reading_wpm),
       totalCostUsd,
       createdAt: row.created_at,
@@ -772,14 +791,15 @@ export class BooksStore {
     const author = (input.author ?? "").trim().slice(0, 120);
     const synopsis = (input.synopsis ?? "").trim();
     const artStyle = (input.artStyle ?? "").trim();
+    const musicalPalette = (input.musicalPalette ?? "").trim();
     const readingWpm = normalizeReadingWpm(input.readingWpm);
 
     this.db
       .prepare(`
-        INSERT INTO books (id, title, author, synopsis, art_style, reading_wpm, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO books (id, title, author, synopsis, art_style, musical_palette, reading_wpm, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
-      .run(id, title, author, synopsis, artStyle, readingWpm, now, now);
+      .run(id, title, author, synopsis, artStyle, musicalPalette, readingWpm, now, now);
 
     return this.getBook(id)!;
   }
@@ -792,16 +812,18 @@ export class BooksStore {
     const author = patch.author !== undefined ? patch.author.trim().slice(0, 120) : existing.author;
     const synopsis = patch.synopsis !== undefined ? patch.synopsis.trim() : existing.synopsis;
     const artStyle = patch.artStyle !== undefined ? patch.artStyle.trim() : existing.artStyle;
+    const musicalPalette =
+      patch.musicalPalette !== undefined ? patch.musicalPalette.trim() : existing.musicalPalette;
     const readingWpm =
       patch.readingWpm !== undefined ? normalizeReadingWpm(patch.readingWpm) : existing.readingWpm;
 
     this.db
       .prepare(`
         UPDATE books
-        SET title = ?, author = ?, synopsis = ?, art_style = ?, reading_wpm = ?, updated_at = ?
+        SET title = ?, author = ?, synopsis = ?, art_style = ?, musical_palette = ?, reading_wpm = ?, updated_at = ?
         WHERE id = ?
       `)
-      .run(title, author, synopsis, artStyle, readingWpm, now, bookId);
+      .run(title, author, synopsis, artStyle, musicalPalette, readingWpm, now, bookId);
 
     return this.getBook(bookId);
   }
@@ -892,13 +914,18 @@ export class BooksStore {
   getChapter(chapterId: string): Chapter | null {
     const row = this.db
       .prepare(`
-        SELECT c.*, b.title AS book_title, b.art_style, b.reading_wpm
+        SELECT c.*, b.title AS book_title, b.art_style, b.musical_palette, b.reading_wpm
         FROM chapters c
         JOIN books b ON b.id = c.book_id
         WHERE c.id = ?
       `)
       .get(chapterId) as unknown as
-      | (ChapterRow & { book_title: string; art_style: string; reading_wpm: number })
+      | (ChapterRow & {
+          book_title: string;
+          art_style: string;
+          musical_palette: string;
+          reading_wpm: number;
+        })
       | undefined;
     if (!row) return null;
 
@@ -919,6 +946,7 @@ export class BooksStore {
       bookId: row.book_id,
       bookTitle: row.book_title,
       artStyle: row.art_style ?? "",
+      musicalPalette: row.musical_palette ?? "",
       characters: this.listBookCharacters(row.book_id),
       readingWpm: normalizeReadingWpm(row.reading_wpm),
       position: Number(row.position),
@@ -926,6 +954,8 @@ export class BooksStore {
       kind: row.kind === "scene" ? "scene" : "chapter",
       rawText: row.raw_text,
       direction: row.direction,
+      storySummary: row.story_summary ?? "",
+      endingTone: row.ending_tone ?? "",
       status: row.status as ChapterStatus,
       progressLabel: row.progress_label,
       lastError: row.last_error,
@@ -980,6 +1010,29 @@ export class BooksStore {
       .run(title, rawText, direction, now, chapterId);
     this.db.prepare(`UPDATE books SET updated_at = ? WHERE id = ?`).run(now, existing.bookId);
     return this.getChapter(chapterId);
+  }
+
+  updateChapterNarrativeContext(
+    chapterId: string,
+    ctx: { storySummary?: string; endingTone?: string },
+  ): void {
+    const now = new Date().toISOString();
+    this.db
+      .prepare(`
+        UPDATE chapters
+        SET story_summary = CASE WHEN LENGTH(?) > 0 THEN ? ELSE story_summary END,
+            ending_tone = CASE WHEN LENGTH(?) > 0 THEN ? ELSE ending_tone END,
+            updated_at = ?
+        WHERE id = ?
+      `)
+      .run(
+        (ctx.storySummary ?? "").trim(),
+        (ctx.storySummary ?? "").trim().slice(0, 1200),
+        (ctx.endingTone ?? "").trim(),
+        (ctx.endingTone ?? "").trim().slice(0, 400),
+        now,
+        chapterId,
+      );
   }
 
   deleteChapter(chapterId: string): {

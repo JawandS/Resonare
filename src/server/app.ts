@@ -402,7 +402,33 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       const audioFilename = `${chapterId}-${takeId}.mp3`;
       const audioPath = path.join(config.audioDir, audioFilename);
       try {
-        const prompt = buildChapterSceneMusicPrompt(chapter, scene);
+        // Build preceding-scene tonal/musical continuity note (even across chapter boundaries)
+        let previousSceneNote = "";
+        const bundleForAudio = books.getBookWithChapters(chapter.bookId);
+        if (bundleForAudio) {
+          const orderedScenes: Array<{ chPos: number; chTitle: string; endingTone: string; sc: typeof scene }> = [];
+          for (const ch of bundleForAudio.chapters) {
+            for (const s of ch.scenes) {
+              orderedScenes.push({ chPos: ch.position, chTitle: ch.title, endingTone: ch.endingTone, sc: s });
+            }
+          }
+          const idx = orderedScenes.findIndex((item) => item.sc.id === scene.id);
+          if (idx > 0) {
+            const prev = orderedScenes[idx - 1];
+            const parts = [
+              `Ch.${prev.chPos} Sc.${prev.sc.position} "${prev.sc.title}" (${prev.sc.audioMode})`,
+              prev.sc.musicalBrief?.mood ? `Mood: ${prev.sc.musicalBrief.mood}` : "",
+              prev.sc.musicalBrief?.instrumentation
+                ? `Instruments: ${prev.sc.musicalBrief.instrumentation}`
+                : "",
+              prev.chPos < chapter.position && prev.endingTone
+                ? `Prior chapter ended in: ${prev.endingTone}`
+                : "",
+            ].filter(Boolean);
+            previousSceneNote = parts.join(" | ");
+          }
+        }
+        const prompt = buildChapterSceneMusicPrompt(chapter, scene, { previousSceneNote });
         const result = await provider.generateMusic({ prompt });
         await writeFile(audioPath, result.audioBuffer);
 
@@ -593,19 +619,64 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
             sceneTextLength: chapter.rawText.length,
             maxSeconds: 240,
           });
+          const bookBundle = books.getBookWithChapters(chapter.bookId);
+          const priorChapters = (bookBundle?.chapters ?? [])
+            .filter((ch) => ch.position < chapter!.position)
+            .map((ch) => {
+              const lastSc = ch.scenes.at(-1);
+              const fallbackSummary =
+                ch.storySummary ||
+                (ch.scenes.length > 0
+                  ? ch.scenes
+                      .map((s) => `${s.title} (${s.shiftReason || s.musicalBrief?.mood || ""})`)
+                      .join(" -> ")
+                  : ch.rawText.slice(0, 320));
+              const fallbackEnding =
+                ch.endingTone ||
+                lastSc?.musicalBrief?.authorTone ||
+                lastSc?.musicalBrief?.mood ||
+                "";
+              return {
+                chapterPosition: ch.position,
+                title: ch.title,
+                storySummary: fallbackSummary,
+                endingTone: fallbackEnding,
+                lastSceneTitle: lastSc?.title,
+                lastSceneAudioMode: lastSc?.audioMode,
+                lastSceneMood: lastSc?.musicalBrief?.mood,
+                lastSceneInstrumentation: lastSc?.musicalBrief?.instrumentation,
+              };
+            });
+
           const analysis = await provider.chunkScene({
             sceneText: chapter.rawText,
             kind: chapter.kind,
             direction: chapter.direction,
             existingArtStyle: chapter.artStyle,
+            existingMusicalPalette: chapter.musicalPalette,
             existingCharacters: chapter.characters,
+            priorChapters,
             minSeconds: 45,
             maxSeconds: 240,
             readingWpm: chapter.readingWpm,
             vocalMode: "instrumental",
           });
-          if (!chapter.artStyle && analysis.artStyle) {
-            books.updateBook(chapter.bookId, { artStyle: analysis.artStyle });
+          if (
+            (!chapter.artStyle && analysis.artStyle) ||
+            (!chapter.musicalPalette && analysis.musicalPalette)
+          ) {
+            books.updateBook(chapter.bookId, {
+              ...(!chapter.artStyle && analysis.artStyle ? { artStyle: analysis.artStyle } : {}),
+              ...(!chapter.musicalPalette && analysis.musicalPalette
+                ? { musicalPalette: analysis.musicalPalette }
+                : {}),
+            });
+          }
+          if (analysis.chapterSummary || analysis.endingTone) {
+            books.updateChapterNarrativeContext(chapterId, {
+              storySummary: analysis.chapterSummary,
+              endingTone: analysis.endingTone,
+            });
           }
           if (analysis.newCharacters && analysis.newCharacters.length > 0) {
             books.upsertBookCharacters(chapter.bookId, analysis.newCharacters);
@@ -771,26 +842,26 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       autoProduce?: boolean;
       readingWpm?: number;
     };
-    const slug = typeof body.slug === "string" ? body.slug : "zenith-ch-1";
+    const slug = typeof body.slug === "string" ? body.slug : "cold-relay-ch-1";
     const ref = REFERENCE_STORY_CHAPTERS.find((ch) => ch.slug === slug);
     if (!ref) {
       return c.json({ error: "Reference chapter not found." }, 404);
     }
 
-    let book = books.findBookByTitle("Zenith Empire");
+    let book = books.findBookByTitle(ref.series);
     if (!book) {
       book = books.createBook({
-        title: "Zenith Empire",
+        title: ref.series,
         author: "JawandS",
-        synopsis:
-          "In the windswept frontier mountains of the Zenith Empire, fifteen-year-old Cassian Graves loses his mountain village to a corrupted ward failure and begins his road toward Windmoore.",
+        synopsis: ref.synopsis,
         readingWpm: typeof body.readingWpm === "number" ? body.readingWpm : undefined,
       });
     } else if (typeof body.readingWpm === "number") {
       book = books.updateBook(book.id, { readingWpm: body.readingWpm }) ?? book;
     }
 
-    const cleanTitle = ref.title.replace(/^Zenith Empire:\s*/i, "");
+    const seriesPrefix = new RegExp(`^${ref.series.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:\\s*`, "i");
+    const cleanTitle = ref.title.replace(seriesPrefix, "");
     const chapter = books.createChapter(book.id, {
       title: cleanTitle,
       text: ref.sceneText,

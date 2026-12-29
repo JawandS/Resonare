@@ -17,7 +17,9 @@ const CURVE_STEPS = 64;
  */
 function createSilentWavDataUri(): string {
   const sampleRate = 8000;
-  const numSamples = sampleRate; // 1 second
+  // Must be >= 5s so Chromium/Android requests full AUDIOFOCUS_GAIN (pausing other apps)
+  // rather than AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK (which only lowers their volume).
+  const numSamples = sampleRate * 8;
   const byteLength = 44 + numSamples * 2;
   const buffer = new ArrayBuffer(byteLength);
   const view = new DataView(buffer);
@@ -41,10 +43,7 @@ function createSilentWavDataUri(): string {
   for (let i = 0; i < numSamples; i++) {
     view.setInt16(44 + i * 2, i % 2 === 0 ? 1 : -1, true);
   }
-  let binary = "";
-  const bytes = new Uint8Array(buffer);
-  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-  return `data:audio/wav;base64,${btoa(binary)}`;
+  return URL.createObjectURL(new Blob([buffer], { type: "audio/wav" }));
 }
 
 let cachedSilentWavUri: string | null = null;

@@ -13,6 +13,10 @@ Living backlog for asynchronous mobile-first iteration.
 | :--- | :--- | :--- | :--- |
 | `referenceStory` | `v2.0.0` | In Review | One-tap import for rewritten *Zenith Empire* Chapters 1 to 3 into a book with automatic production. |
 
+## Promoted to Core (`v2.4.0`)
+- **Reader Mode vs Debug Mode:** Replaced the API-key icon with a Debug toggle; Reader Mode strips all metadata, scene counts, WPM, costs, mute/link icons, and authoring controls, using an auto-hiding Play/Pause floating control (hidden while scrolling down, revealed on scroll up) and a real modal dialog for Debug director notes.
+- **Reliable Auto-Start + Saved Reading Position:** Non-blocking Web Audio unlock starts music immediately on first page interaction (including after refresh) unless paused, and `localStorage` restores the reader's exact book, scene, and scroll position automatically.
+
 ## Promoted to Core (`v2.3.0`)
 - **Infinite Scroll Per Book + Book/Chapter Social Previews:** All chapters of a book stream as one continuous infinite scroll with editorial chapter titles between chapters and cross-chapter Web Audio crossfading. Root `/`, `/?book=...`, and `/?chapter=...` links render dynamic Open Graph & Twitter large-image social previews backed by the book/chapter's real artwork and opening excerpt.
 

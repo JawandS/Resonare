@@ -23,9 +23,9 @@ function buildEqualPowerCurves(startGain: number): { inCurve: Float32Array; outC
 
 /**
  * Pure Web Audio API dual-voice crossfader using decoded AudioBuffers.
- * Avoids MediaElementAudioSourceNode CORS/suspension silence bugs and iOS read-only
- * HTMLAudioElement.volume limitations, giving reliable playback and silky 4.5s
- * equal-power + low-pass filter crossfades on mobile and desktop browsers.
+ * Uses non-blocking unlock + silent 1-sample prime so scroll gestures never deadlock
+ * AudioContext.resume() on mobile browsers, while delivering smooth 4.5s equal-power
+ * + low-pass filter crossfades across scenes and chapters.
  */
 export class CrossfadeAudioEngine {
   private ctx: AudioContext | null = null;
@@ -41,9 +41,14 @@ export class CrossfadeAudioEngine {
   private isPlaying = false;
   private isMuted = false;
   private onStateChange?: (state: CrossfadeState) => void;
+  private onContextUnlocked?: () => void;
 
-  constructor(onStateChange?: (state: CrossfadeState) => void) {
+  constructor(
+    onStateChange?: (state: CrossfadeState) => void,
+    onContextUnlocked?: () => void,
+  ) {
     this.onStateChange = onStateChange;
+    this.onContextUnlocked = onContextUnlocked;
   }
 
   private getOrCreateContext(): AudioContext | null {
@@ -60,7 +65,9 @@ export class CrossfadeAudioEngine {
     master.gain.value = this.isMuted ? 0 : 1;
     master.connect(ctx.destination);
     ctx.onstatechange = () => {
-      if (ctx.state === "suspended" && this.isPlaying) {
+      if (ctx.state === "running") {
+        this.onContextUnlocked?.();
+      } else if (ctx.state === "suspended" && this.isPlaying) {
         this.isPlaying = false;
         this.stopAllVoices();
         this.onStateChange?.("idle");
@@ -69,6 +76,41 @@ export class CrossfadeAudioEngine {
     this.ctx = ctx;
     this.masterGain = master;
     return ctx;
+  }
+
+  /**
+   * Non-blocking unlock safe to call on every user interaction (pointerdown, touchend, click, keydown).
+   * Never hangs on a suspended resume() promise; triggers onContextUnlocked as soon as state === "running".
+   */
+  tryUnlock(): boolean {
+    const ctx = this.getOrCreateContext();
+    if (!ctx) return false;
+    if (ctx.state === "running") return true;
+
+    try {
+      const silent = ctx.createBuffer(1, 1, 22050);
+      const prime = ctx.createBufferSource();
+      prime.buffer = silent;
+      prime.connect(ctx.destination);
+      prime.start(0);
+    } catch {
+      // Ignore prime errors
+    }
+
+    try {
+      void ctx.resume().then(() => {
+        if (ctx.state === "running") {
+          this.onContextUnlocked?.();
+        }
+      }).catch(() => {});
+    } catch {
+      // Ignore
+    }
+    return (ctx.state as AudioContextState) === "running";
+  }
+
+  isUnlocked(): boolean {
+    return this.ctx?.state === "running";
   }
 
   private fetchRaw(url: string): Promise<ArrayBuffer> {
@@ -96,7 +138,6 @@ export class CrossfadeAudioEngine {
 
     const promise = (async () => {
       const raw = await this.fetchRaw(url);
-      // Slice a fresh copy because decodeAudioData detaches the ArrayBuffer
       const decoded = await ctx.decodeAudioData(raw.slice(0));
       this.bufferCache.set(url, decoded);
       return decoded;
@@ -158,20 +199,17 @@ export class CrossfadeAudioEngine {
     }
   }
 
-  /**
-   * Unlocks Web Audio (must be called inside a user gesture on first start) and
-   * smoothly crossfades to `nextSrc`. Returns true only when audio is genuinely running.
-   */
   async playOrTransition(nextSrc: string | null, fadeMs = 4500): Promise<boolean> {
     const ctx = this.getOrCreateContext();
     if (!ctx || !this.masterGain) return false;
 
     if (ctx.state === "suspended") {
-      try {
-        await ctx.resume();
-      } catch {
-        return false;
-      }
+      this.tryUnlock();
+      // Wait briefly (max 250ms) for gesture-triggered resume without ever deadlocking
+      await Promise.race([
+        ctx.resume().catch(() => {}),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 250)),
+      ]);
     }
     if (ctx.state !== "running") {
       return false;
@@ -184,8 +222,11 @@ export class CrossfadeAudioEngine {
       return true;
     }
 
-    // Already playing or loading this exact track
-    if (this.isPlaying && this.targetSrc === nextSrc && (this.currentVoice?.src === nextSrc || this.decodeInflight.has(nextSrc))) {
+    if (
+      this.isPlaying &&
+      this.targetSrc === nextSrc &&
+      (this.currentVoice?.src === nextSrc || this.decodeInflight.has(nextSrc))
+    ) {
       return true;
     }
 
@@ -205,7 +246,6 @@ export class CrossfadeAudioEngine {
       return false;
     }
 
-    // Abort if paused or superseded while fetching/decoding
     if (this.opSeq !== op || !this.isPlaying || ctx.state !== "running") {
       return false;
     }
@@ -237,7 +277,6 @@ export class CrossfadeAudioEngine {
       return true;
     }
 
-    // Equal-power S-curve gain + complementary low-pass filter crossfade
     this.clearFadeTimer();
     const fadeSec = Math.max(0.5, fadeMs / 1000);
     const startGain = Math.max(0.001, Math.min(1, prevVoice.gain.gain.value || 1));

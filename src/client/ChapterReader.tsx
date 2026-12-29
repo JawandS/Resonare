@@ -16,23 +16,20 @@ interface ChapterReaderProps {
   chapters: Chapter[];
   focusChapterId: string | null;
   focusRequestSeq: number;
+  debugMode: boolean;
   canEdit: boolean;
   onActiveChapterChange?: (chapterId: string) => void;
   onSaveWpm: (wpm: number) => Promise<void>;
   onOpenAddScene: (chapterId: string) => void;
   onDeleteChapter: (chapter: Chapter) => void;
   onRetryProduction: (chapterId: string) => void;
-  onCopyShareLink: (chapterId: string) => Promise<boolean>;
   icons: {
     play: ReactNode;
     pause: ReactNode;
-    volumeOn: ReactNode;
-    volumeOff: ReactNode;
     trash: ReactNode;
     plus: ReactNode;
     info: ReactNode;
-    link: ReactNode;
-    check: ReactNode;
+    close: ReactNode;
   };
 }
 
@@ -40,6 +37,45 @@ interface FlattenedScene {
   chapter: Chapter;
   scene: ChapterScene;
   globalIndex: number;
+}
+
+interface SavedReadingPosition {
+  bookId: string;
+  chapterId: string;
+  sceneId: string;
+  scrollY: number;
+  updatedAt: number;
+}
+
+function posStorageKey(bookId: string): string {
+  return `resonare-reading-pos:${bookId}`;
+}
+
+function loadSavedPosition(bookId: string): SavedReadingPosition | null {
+  try {
+    const raw = localStorage.getItem(posStorageKey(bookId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedReadingPosition>;
+    if (parsed.bookId !== bookId || !parsed.sceneId) return null;
+    return {
+      bookId,
+      chapterId: String(parsed.chapterId ?? ""),
+      sceneId: String(parsed.sceneId),
+      scrollY:
+        typeof parsed.scrollY === "number" && Number.isFinite(parsed.scrollY) ? parsed.scrollY : 0,
+      updatedAt: Number(parsed.updatedAt ?? 0),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveReadingPosition(pos: SavedReadingPosition): void {
+  try {
+    localStorage.setItem(posStorageKey(pos.bookId), JSON.stringify(pos));
+  } catch {
+    // Ignore storage quota / private mode
+  }
 }
 
 function audioModeBadge(mode: ChapterScene["audioMode"]): string {
@@ -60,13 +96,13 @@ export function ChapterReader({
   chapters,
   focusChapterId,
   focusRequestSeq,
+  debugMode,
   canEdit,
   onActiveChapterChange,
   onSaveWpm,
   onOpenAddScene,
   onDeleteChapter,
   onRetryProduction,
-  onCopyShareLink,
   icons,
 }: ChapterReaderProps) {
   const flatScenes = useMemo<FlattenedScene[]>(() => {
@@ -80,82 +116,39 @@ export function ChapterReader({
   }, [chapters]);
 
   const [readingMode, setReadingMode] = useState(false);
-  const [muted, setMuted] = useState(false);
   const [audioState, setAudioState] = useState<CrossfadeState>("idle");
-  const [activeSceneId, setActiveSceneId] = useState<string | null>(
-    flatScenes[0]?.scene.id ?? null,
-  );
-  const [showDirectorNotes, setShowDirectorNotes] = useState(false);
+  const [controlsVisible, setControlsVisible] = useState(true);
+  const [activeSceneId, setActiveSceneId] = useState<string | null>(() => {
+    const saved = loadSavedPosition(book.id);
+    if (saved && flatScenes.some((f) => f.scene.id === saved.sceneId)) {
+      return saved.sceneId;
+    }
+    return flatScenes[0]?.scene.id ?? null;
+  });
   const [samples, setSamples] = useState<ReadingSample[]>([]);
   const [savingWpm, setSavingWpm] = useState(false);
   const [savedWpm, setSavedWpm] = useState<number | null>(null);
-  const [copiedLink, setCopiedLink] = useState(false);
 
   const engineRef = useRef<CrossfadeAudioEngine | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const infoDialogRef = useRef<HTMLDialogElement | null>(null);
   const sceneRefs = useRef<Map<string, HTMLElement>>(new Map());
   const chapterRefs = useRef<Map<string, HTMLElement>>(new Map());
+
   const activeSceneIdRef = useRef<string | null>(activeSceneId);
+  const activeAudioUrlRef = useRef<string | null>(null);
+  const readingModeRef = useRef<boolean>(readingMode);
+  const hasAnyAudioRef = useRef<boolean>(false);
+  const userPausedRef = useRef<boolean>(false);
   const lastReportedChapterRef = useRef<string | null>(null);
   const lastScrolledSeqRef = useRef<number>(0);
+  const restoredBookRef = useRef<string | null>(null);
   const sceneEnterTimeRef = useRef<number>(Date.now());
-  const userPausedRef = useRef<boolean>(false);
-  const startingRef = useRef<boolean>(false);
   const sceneDebounceRef = useRef<number | null>(null);
+  const lastScrollYRef = useRef<number>(0);
+
   activeSceneIdRef.current = activeSceneId;
-
-  // Reset reader state only when switching to a different book
-  useEffect(() => {
-    setActiveSceneId(flatScenes[0]?.scene.id ?? null);
-    setSamples([]);
-    setSavedWpm(null);
-    setReadingMode(false);
-    userPausedRef.current = false;
-    lastScrolledSeqRef.current = 0;
-    lastReportedChapterRef.current = chapters[0]?.id ?? null;
-    sceneEnterTimeRef.current = Date.now();
-    if (sceneDebounceRef.current !== null) {
-      window.clearTimeout(sceneDebounceRef.current);
-      sceneDebounceRef.current = null;
-    }
-    engineRef.current?.pause();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [book.id]);
-
-  // Keep activeSceneId valid once scenes arrive from automated production
-  useEffect(() => {
-    if ((!activeSceneId || !flatScenes.some((f) => f.scene.id === activeSceneId)) && flatScenes.length > 0) {
-      setActiveSceneId(flatScenes[0].scene.id);
-    }
-  }, [activeSceneId, flatScenes]);
-
-  // Scroll cleanly ONLY when the user explicitly requests a chapter jump (sidebar click or non-first deep link)
-  useEffect(() => {
-    if (!focusChapterId || focusRequestSeq === 0) return;
-    if (focusRequestSeq <= lastScrolledSeqRef.current) return;
-    const el = chapterRefs.current.get(focusChapterId);
-    if (!el) return;
-    lastScrolledSeqRef.current = focusRequestSeq;
-    el.scrollIntoView({ behavior: "smooth", block: "start" });
-    const targetChapter = chapters.find((c) => c.id === focusChapterId);
-    if (targetChapter?.scenes[0]) {
-      setActiveSceneId(targetChapter.scenes[0].id);
-    }
-  }, [focusChapterId, focusRequestSeq, chapters]);
-
-  useEffect(() => {
-    const engine = new CrossfadeAudioEngine((state) => {
-      setAudioState(state);
-      if (state === "idle") {
-        setReadingMode(false);
-      }
-    });
-    engineRef.current = engine;
-    return () => {
-      engine.dispose();
-      engineRef.current = null;
-    };
-  }, []);
+  readingModeRef.current = readingMode;
 
   const activeEntry = useMemo(
     () => flatScenes.find((f) => f.scene.id === activeSceneId) ?? flatScenes[0] ?? null,
@@ -163,15 +156,6 @@ export function ChapterReader({
   );
   const activeScene = activeEntry?.scene ?? null;
   const activeChapter = activeEntry?.chapter ?? chapters[0] ?? null;
-
-  // Keep sidebar highlight & URL query synced as the reader scrolls across chapters
-  useEffect(() => {
-    if (!activeChapter) return;
-    if (lastReportedChapterRef.current !== activeChapter.id) {
-      lastReportedChapterRef.current = activeChapter.id;
-      onActiveChapterChange?.(activeChapter.id);
-    }
-  }, [activeChapter, onActiveChapterChange]);
 
   const activeAudioUrl = useMemo(() => {
     if (!activeScene || activeScene.audioMode === "silence" || !activeScene.audioTake) {
@@ -185,7 +169,208 @@ export function ChapterReader({
     [flatScenes],
   );
 
-  // Preload audio files across the book so scene & chapter transitions crossfade seamlessly
+  activeAudioUrlRef.current = activeAudioUrl;
+  hasAnyAudioRef.current = hasAnyAudio;
+
+  // Close director notes modal if leaving debug mode
+  useEffect(() => {
+    if (!debugMode && infoDialogRef.current?.open) {
+      infoDialogRef.current.close();
+    }
+  }, [debugMode]);
+
+  // Reset reader state only when switching to a different book
+  useEffect(() => {
+    const saved = loadSavedPosition(book.id);
+    const initialScene =
+      saved && flatScenes.some((f) => f.scene.id === saved.sceneId)
+        ? saved.sceneId
+        : flatScenes[0]?.scene.id ?? null;
+    setActiveSceneId(initialScene);
+    setSamples([]);
+    setSavedWpm(null);
+    setReadingMode(false);
+    setControlsVisible(true);
+    userPausedRef.current = false;
+    lastScrolledSeqRef.current = 0;
+    lastReportedChapterRef.current = chapters[0]?.id ?? null;
+    sceneEnterTimeRef.current = Date.now();
+    if (sceneDebounceRef.current !== null) {
+      window.clearTimeout(sceneDebounceRef.current);
+      sceneDebounceRef.current = null;
+    }
+    engineRef.current?.pause();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [book.id]);
+
+  // Restore saved reading location once per book load (unless an explicit chapter jump was requested)
+  useEffect(() => {
+    if (restoredBookRef.current === book.id || flatScenes.length === 0) return;
+    restoredBookRef.current = book.id;
+    if (focusRequestSeq > 0) return;
+
+    const saved = loadSavedPosition(book.id);
+    if (!saved) return;
+
+    const desktopPane =
+      typeof window !== "undefined" &&
+      window.matchMedia("(min-width: 1024px)").matches &&
+      scrollContainerRef.current;
+
+    window.requestAnimationFrame(() => {
+      if (saved.scrollY > 24) {
+        if (desktopPane && scrollContainerRef.current) {
+          scrollContainerRef.current.scrollTop = saved.scrollY;
+        } else {
+          window.scrollTo({ top: saved.scrollY, behavior: "auto" });
+        }
+        lastScrollYRef.current = saved.scrollY;
+      } else if (saved.sceneId) {
+        sceneRefs.current.get(saved.sceneId)?.scrollIntoView({ behavior: "auto", block: "start" });
+      }
+    });
+  }, [book.id, flatScenes.length, focusRequestSeq]);
+
+  // Keep activeSceneId valid once scenes arrive from automated production
+  useEffect(() => {
+    if (
+      (!activeSceneId || !flatScenes.some((f) => f.scene.id === activeSceneId)) &&
+      flatScenes.length > 0
+    ) {
+      setActiveSceneId(flatScenes[0].scene.id);
+    }
+  }, [activeSceneId, flatScenes]);
+
+  // Scroll cleanly ONLY when user explicitly requests a chapter jump
+  useEffect(() => {
+    if (!focusChapterId || focusRequestSeq === 0) return;
+    if (focusRequestSeq <= lastScrolledSeqRef.current) return;
+    const el = chapterRefs.current.get(focusChapterId);
+    if (!el) return;
+    lastScrolledSeqRef.current = focusRequestSeq;
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
+    const targetChapter = chapters.find((c) => c.id === focusChapterId);
+    if (targetChapter?.scenes[0]) {
+      setActiveSceneId(targetChapter.scenes[0].id);
+    }
+  }, [focusChapterId, focusRequestSeq, chapters]);
+
+  // Auto-hide floating audio control while scrolling down; reveal when scrolling back up or near top
+  useEffect(() => {
+    const getScrollTop = () => {
+      const desktopPane =
+        typeof window !== "undefined" &&
+        window.matchMedia("(min-width: 1024px)").matches &&
+        scrollContainerRef.current;
+      return desktopPane && scrollContainerRef.current
+        ? scrollContainerRef.current.scrollTop
+        : window.scrollY || document.documentElement.scrollTop || 0;
+    };
+
+    lastScrollYRef.current = getScrollTop();
+
+    const handleScroll = () => {
+      const current = getScrollTop();
+      const delta = current - lastScrollYRef.current;
+      if (current < 64) {
+        setControlsVisible(true);
+      } else if (delta > 16) {
+        setControlsVisible(false);
+      } else if (delta < -12) {
+        setControlsVisible(true);
+      }
+      lastScrollYRef.current = current;
+    };
+
+    const scrollEl = scrollContainerRef.current;
+    window.addEventListener("scroll", handleScroll, { passive: true });
+    scrollEl?.addEventListener("scroll", handleScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", handleScroll);
+      scrollEl?.removeEventListener("scroll", handleScroll);
+    };
+  }, [book.id]);
+
+  // Initialize Web Audio engine; start playback automatically as soon as AudioContext unlocks
+  useEffect(() => {
+    const engine = new CrossfadeAudioEngine(
+      (state) => {
+        setAudioState(state);
+        if (state === "idle") {
+          setReadingMode(false);
+        }
+      },
+      () => {
+        if (userPausedRef.current || readingModeRef.current || !hasAnyAudioRef.current) return;
+        sceneEnterTimeRef.current = Date.now();
+        void engine.playOrTransition(activeAudioUrlRef.current, 4500).then((ok) => {
+          if (ok && !userPausedRef.current) {
+            setReadingMode(true);
+          }
+        });
+      },
+    );
+    engineRef.current = engine;
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+  }, []);
+
+  // Keep sidebar highlight & URL synced as reader scrolls across chapters
+  useEffect(() => {
+    if (!activeChapter) return;
+    if (lastReportedChapterRef.current !== activeChapter.id) {
+      lastReportedChapterRef.current = activeChapter.id;
+      onActiveChapterChange?.(activeChapter.id);
+    }
+  }, [activeChapter, onActiveChapterChange]);
+
+  // Save current reading location continuously on scroll & scene changes
+  useEffect(() => {
+    if (!activeChapter || !activeScene) return;
+    let saveTimer: number | null = null;
+
+    const persistNow = () => {
+      const desktopPane =
+        typeof window !== "undefined" &&
+        window.matchMedia("(min-width: 1024px)").matches &&
+        scrollContainerRef.current;
+      const scrollY =
+        desktopPane && scrollContainerRef.current
+          ? Math.round(scrollContainerRef.current.scrollTop)
+          : Math.round(window.scrollY || document.documentElement.scrollTop || 0);
+      saveReadingPosition({
+        bookId: book.id,
+        chapterId: activeChapter.id,
+        sceneId: activeScene.id,
+        scrollY,
+        updatedAt: Date.now(),
+      });
+    };
+
+    const schedulePersist = () => {
+      if (saveTimer !== null) return;
+      saveTimer = window.setTimeout(() => {
+        saveTimer = null;
+        persistNow();
+      }, 400);
+    };
+
+    persistNow();
+    const scrollEl = scrollContainerRef.current;
+    window.addEventListener("scroll", schedulePersist, { passive: true });
+    scrollEl?.addEventListener("scroll", schedulePersist, { passive: true });
+    window.addEventListener("pagehide", persistNow);
+    return () => {
+      if (saveTimer !== null) window.clearTimeout(saveTimer);
+      window.removeEventListener("scroll", schedulePersist);
+      scrollEl?.removeEventListener("scroll", schedulePersist);
+      window.removeEventListener("pagehide", persistNow);
+    };
+  }, [book.id, activeChapter, activeScene]);
+
+  // Preload audio files across the book so transitions crossfade with zero buffer gap
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
@@ -195,37 +380,46 @@ export function ChapterReader({
     engine.preload(urls);
   }, [flatScenes]);
 
-  // Auto-start seamless reading playback on the reader's first valid activation gesture
+  // Auto-start audio immediately on ANY user interaction unless explicitly paused (resets on refresh)
   useEffect(() => {
-    if (readingMode || userPausedRef.current || !hasAnyAudio) return;
+    if (readingMode || !hasAnyAudio) return;
 
-    const handleFirstInteraction = (ev: Event) => {
-      if (userPausedRef.current || startingRef.current) return;
+    const handleInteraction = (ev: Event) => {
+      if (userPausedRef.current || readingModeRef.current || !hasAnyAudioRef.current) return;
       const target = ev.target as HTMLElement | null;
-      if (target?.closest("button, a, input, textarea, select, dialog, header")) {
+      if (target?.closest(".reader-floating-dock, header, dialog, button, a, input, textarea, select")) {
         return;
       }
       const engine = engineRef.current;
       if (!engine) return;
-      startingRef.current = true;
-      sceneEnterTimeRef.current = Date.now();
-      void engine.playOrTransition(activeAudioUrl, 4500).then((ok) => {
-        startingRef.current = false;
-        if (ok) {
-          setReadingMode(true);
-        }
-      });
+      const unlocked = engine.tryUnlock();
+      if (unlocked) {
+        sceneEnterTimeRef.current = Date.now();
+        void engine.playOrTransition(activeAudioUrlRef.current, 4500).then((ok) => {
+          if (ok && !userPausedRef.current) {
+            setReadingMode(true);
+          }
+        });
+      }
     };
 
-    window.addEventListener("click", handleFirstInteraction, { passive: true });
-    window.addEventListener("touchend", handleFirstInteraction, { passive: true });
-    window.addEventListener("keydown", handleFirstInteraction, { passive: true });
+    const events: Array<keyof WindowEventMap> = [
+      "pointerdown",
+      "pointerup",
+      "touchstart",
+      "touchend",
+      "click",
+      "keydown",
+    ];
+    for (const evt of events) {
+      window.addEventListener(evt, handleInteraction, { passive: true, capture: true });
+    }
     return () => {
-      window.removeEventListener("click", handleFirstInteraction);
-      window.removeEventListener("touchend", handleFirstInteraction);
-      window.removeEventListener("keydown", handleFirstInteraction);
+      for (const evt of events) {
+        window.removeEventListener(evt, handleInteraction, { capture: true });
+      }
     };
-  }, [readingMode, hasAnyAudio, activeAudioUrl]);
+  }, [readingMode, hasAnyAudio]);
 
   // Smooth Web Audio equal-power + filter crossfade whenever crossing scenes or chapters
   useEffect(() => {
@@ -301,18 +495,13 @@ export function ChapterReader({
       setReadingMode(false);
     } else {
       userPausedRef.current = false;
+      engine.tryUnlock();
       sceneEnterTimeRef.current = Date.now();
       const ok = await engine.playOrTransition(activeAudioUrl, 4500);
       if (ok) {
         setReadingMode(true);
       }
     }
-  };
-
-  const toggleMute = () => {
-    const next = !muted;
-    setMuted(next);
-    engineRef.current?.setMuted(next);
   };
 
   const liveWpm = useMemo(() => computeLiveWpm(samples), [samples]);
@@ -328,109 +517,81 @@ export function ChapterReader({
     }
   };
 
-  const handleCopyShare = async () => {
-    const targetId = activeChapter?.id ?? chapters[0]?.id;
-    if (!targetId) return;
-    const ok = await onCopyShareLink(targetId);
-    if (ok) {
-      setCopiedLink(true);
-      window.setTimeout(() => setCopiedLink(false), 2000);
-    }
-  };
-
   const producingChapter = chapters.find(
     (ch) => ch.status === "analyzing" || ch.status === "producing",
   );
+  const showAuthorTools = debugMode && canEdit;
+  const dockVisible = controlsVisible || debugMode;
 
   return (
     <div className="chapter-workspace">
-      {/* Single-Row Sticky Reading Mode Audio Bar */}
-      <div className="reader-sticky-bar">
-        <button
-          type="button"
-          className={`btn reader-play-btn${readingMode ? " btn-primary" : ""}`}
-          disabled={!hasAnyAudio && flatScenes.length === 0}
-          onClick={() => void toggleReadingMode()}
+      {/* Auto-hiding Floating Play/Pause Control (hides on scroll-down, reveals on scroll-up) */}
+      {(hasAnyAudio || debugMode) && (
+        <div
+          className={`reader-floating-dock${dockVisible ? "" : " reader-floating-dock-hidden"}`}
+          aria-hidden={!dockVisible}
         >
-          {readingMode ? icons.pause : icons.play}
-          <span>{readingMode ? "Pause" : "Read"}</span>
-        </button>
+          {hasAnyAudio && (
+            <button
+              type="button"
+              className={`icon-btn reader-fab${readingMode ? " reader-fab-playing" : ""}`}
+              aria-label={readingMode ? "Pause soundtrack" : "Play soundtrack"}
+              title={readingMode ? "Pause soundtrack" : "Play soundtrack"}
+              tabIndex={dockVisible ? 0 : -1}
+              onClick={() => void toggleReadingMode()}
+            >
+              {readingMode ? icons.pause : icons.play}
+            </button>
+          )}
 
-        <div className="reader-sticky-meta tabular">
-          {activeChapter && activeScene ? (
-            <span className="reader-active-cue">
+          {debugMode && activeChapter && activeScene && (
+            <span className="reader-debug-pill tabular">
               {audioState === "blending" ? (
-                <span className="status-live">Blending...</span>
+                <span className="status-live">Blending</span>
               ) : (
                 <>
-                  {chapters.length > 1 && (
-                    <>
-                      <span>Ch.{activeChapter.position}</span>
-                      <span aria-hidden="true"> · </span>
-                    </>
-                  )}
-                  <span className={readingMode && activeScene.audioTake ? "status-live" : ""}>
-                    {activeScene.position}/{activeChapter.scenes.length}
-                  </span>
+                  Ch.{activeChapter.position} · {activeScene.position}/{activeChapter.scenes.length}
                 </>
               )}
-              <span aria-hidden="true"> · </span>
-              <span>{liveWpm ? `${liveWpm}` : `${book.readingWpm}`} WPM</span>
+              {" · "}
+              {liveWpm ? `${liveWpm}` : `${book.readingWpm}`} WPM
             </span>
-          ) : (
-            <span>{book.readingWpm} WPM</span>
           )}
-          {canEdit && liveWpm && liveWpm !== savedWpm && liveWpm !== book.readingWpm && (
+
+          {showAuthorTools && liveWpm && liveWpm !== savedWpm && liveWpm !== book.readingWpm && (
             <button
               type="button"
               className="reader-save-wpm"
               disabled={savingWpm}
+              tabIndex={dockVisible ? 0 : -1}
               onClick={() => void handleSaveLiveWpm()}
             >
               {savingWpm ? "..." : `Save ${liveWpm}`}
             </button>
           )}
-        </div>
 
-        <div className="reader-sticky-actions">
-          {readingMode && hasAnyAudio && (
+          {debugMode && (
             <button
               type="button"
-              className="icon-btn"
-              aria-label={muted ? "Unmute audio" : "Mute audio"}
-              onClick={toggleMute}
+              className="icon-btn reader-fab"
+              aria-label="Open director notes and cast visual identities"
+              title="Director notes & cast visual identities"
+              tabIndex={dockVisible ? 0 : -1}
+              onClick={() => infoDialogRef.current?.showModal()}
             >
-              {muted ? icons.volumeOff : icons.volumeOn}
+              {icons.info}
             </button>
           )}
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label={copiedLink ? "Link copied" : "Copy share link"}
-            title={copiedLink ? "Link copied" : "Copy share link"}
-            onClick={() => void handleCopyShare()}
-          >
-            {copiedLink ? icons.check : icons.link}
-          </button>
-          <button
-            type="button"
-            className={`icon-btn${showDirectorNotes ? " icon-btn-active" : ""}`}
-            aria-label="Toggle book notes and cast visual identities"
-            aria-pressed={showDirectorNotes}
-            title="Director notes & cast visual identities"
-            onClick={() => setShowDirectorNotes((prev) => !prev)}
-          >
-            {icons.info}
-          </button>
         </div>
-      </div>
+      )}
 
-      {/* Live Automated Production Progress Strip */}
-      {producingChapter && (
+      {/* Live Automated Production Progress Strip (Debug Mode only) */}
+      {debugMode && producingChapter && (
         <div className="production-strip tabular" role="status" aria-live="polite">
           <span className="status-label status-live">
             <span className="status-dot" aria-hidden="true" />
-            {producingChapter.title}: {producingChapter.progressLabel || "Automatically producing..."}
+            {producingChapter.title}:{" "}
+            {producingChapter.progressLabel || "Automatically producing..."}
           </span>
           {producingChapter.scenes.length > 0 && (
             <span className="production-counts">
@@ -454,75 +615,6 @@ export function ChapterReader({
       {/* Continuous Infinite-Scroll Book Reading Surface */}
       <div className="chapter-scroll" ref={scrollContainerRef}>
         <article className="chapter-reading-column">
-          {showDirectorNotes && (flatScenes.length > 0 || book.artStyle || book.characters.length > 0) && (
-            <section className="director-notes-panel" aria-label="Book visual bible and scene breakdown">
-              {book.artStyle && (
-                <div className="director-note-row">
-                  <div className="director-note-head">
-                    <strong>Book Art Style</strong>
-                  </div>
-                  <p className="director-note-copy">{book.artStyle}</p>
-                </div>
-              )}
-              {book.characters.length > 0 && (
-                <div className="director-note-row">
-                  <div className="director-note-head">
-                    <strong>Cast Visual Identities ({book.characters.length})</strong>
-                  </div>
-                  <div className="character-id-list">
-                    {book.characters.map((ch) => (
-                      <div key={ch.id} className="character-id-entry">
-                        <p className="director-note-copy">
-                          <strong>{ch.name}</strong>{" "}
-                          <span className="character-id-code">({ch.id})</span>: {ch.visualProfile}
-                        </p>
-                        {ch.states && ch.states.length > 0 && (
-                          <div className="character-state-timeline">
-                            {ch.states.map((st) => (
-                              <p key={st.id} className="director-note-copy character-state-line">
-                                <span className="character-id-code">
-                                  Ch.{st.chapterPosition} Sc.{st.scenePosition} · {st.stateLabel}
-                                </span>
-                                {st.appearanceDelta ? `: ${st.appearanceDelta}` : ""}
-                              </p>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {chapters.map((ch) => (
-                <div key={ch.id} className="director-note-row">
-                  <div className="director-note-head">
-                    <strong>{ch.title}</strong>
-                    <span>{ch.scenes.length} scenes</span>
-                  </div>
-                  {ch.scenes.map((sc) => (
-                    <div key={sc.id} className="character-id-entry">
-                      <div className="director-note-head tabular">
-                        <strong>
-                          #{sc.position} {sc.title}
-                        </strong>
-                        <span>
-                          {audioModeBadge(sc.audioMode)}
-                          {sc.audioTake?.durationSeconds
-                            ? ` (${formatDuration(sc.audioTake.durationSeconds)})`
-                            : ""}{" "}
-                          · {sc.needsImage ? `Image (${sc.imageFocus})` : "No image"} ·{" "}
-                          {sc.wordCount}w
-                        </span>
-                      </div>
-                      {sc.audioRationale && <p className="director-note-copy">{sc.audioRationale}</p>}
-                      {sc.imageRationale && <p className="director-note-copy">{sc.imageRationale}</p>}
-                    </div>
-                  ))}
-                </div>
-              ))}
-            </section>
-          )}
-
           {chapters.map((ch, chapterIdx) => {
             const chProducing = ch.status === "analyzing" || ch.status === "producing";
             return (
@@ -541,50 +633,58 @@ export function ChapterReader({
                 )}
 
                 <header className="chapter-title-header">
-                  <div className="chapter-title-top">
-                    <div className="chapter-book-kicker">{book.title}</div>
-                    {canEdit && (
-                      <div className="chapter-header-actions">
-                        <button
-                          type="button"
-                          className="icon-btn icon-btn-sm"
-                          aria-label={`Append scene to ${ch.title}`}
-                          title="Add scene to chapter"
-                          disabled={chProducing}
-                          onClick={() => onOpenAddScene(ch.id)}
-                        >
-                          {icons.plus}
-                        </button>
-                        <button
-                          type="button"
-                          className="icon-btn icon-btn-sm icon-btn-danger"
-                          aria-label={`Delete ${ch.title}`}
-                          title="Delete chapter"
-                          disabled={chProducing}
-                          onClick={() => onDeleteChapter(ch)}
-                        >
-                          {icons.trash}
-                        </button>
-                      </div>
-                    )}
-                  </div>
+                  {(chapterIdx === 0 || showAuthorTools) && (
+                    <div className="chapter-title-top">
+                      {chapterIdx === 0 ? (
+                        <div className="chapter-book-kicker">{book.title}</div>
+                      ) : (
+                        <span />
+                      )}
+                      {showAuthorTools && (
+                        <div className="chapter-header-actions">
+                          <button
+                            type="button"
+                            className="icon-btn icon-btn-sm"
+                            aria-label={`Append scene to ${ch.title}`}
+                            title="Add scene to chapter"
+                            disabled={chProducing}
+                            onClick={() => onOpenAddScene(ch.id)}
+                          >
+                            {icons.plus}
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn icon-btn-sm icon-btn-danger"
+                            aria-label={`Delete ${ch.title}`}
+                            title="Delete chapter"
+                            disabled={chProducing}
+                            onClick={() => onDeleteChapter(ch)}
+                          >
+                            {icons.trash}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
                   <h1 className="chapter-title">{ch.title}</h1>
-                  <div className="chapter-submeta tabular">
-                    <span>
-                      {ch.scenes.length} {ch.scenes.length === 1 ? "scene" : "scenes"}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span>{book.readingWpm} WPM</span>
-                    {canEdit && ch.totalCostUsd > 0 && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span>{formatUsd(ch.totalCostUsd)}</span>
-                      </>
-                    )}
-                  </div>
+                  {debugMode && (
+                    <div className="chapter-submeta tabular">
+                      <span>
+                        {ch.scenes.length} {ch.scenes.length === 1 ? "scene" : "scenes"}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{book.readingWpm} WPM</span>
+                      {canEdit && ch.totalCostUsd > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{formatUsd(ch.totalCostUsd)}</span>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </header>
 
-                {ch.status === "failed" && (
+                {debugMode && ch.status === "failed" && (
                   <div className="production-strip production-strip-error" role="alert">
                     <span className="status-label status-error">
                       {ch.lastError || "Automated production interrupted."}
@@ -620,11 +720,6 @@ export function ChapterReader({
                             else sceneRefs.current.delete(scene.id);
                           }}
                           className="reading-scene"
-                          onClick={() => {
-                            if (readingMode && activeSceneId !== scene.id) {
-                              setActiveSceneId(scene.id);
-                            }
-                          }}
                         >
                           {idx > 0 && (
                             <div className="scene-break-rule" aria-hidden="true">
@@ -660,6 +755,94 @@ export function ChapterReader({
           })}
         </article>
       </div>
+
+      {/* Real Modal Dialog for Debug Director Notes & Cast Identities */}
+      <dialog
+        ref={infoDialogRef}
+        className="cost-dialog"
+        aria-labelledby="director-notes-modal-title"
+        {...({ closedby: "any" } as Record<string, string>)}
+      >
+        <div className="cost-dialog-head">
+          <h1 id="director-notes-modal-title">{book.title} · Debug Notes</h1>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Close debug notes"
+            onClick={() => infoDialogRef.current?.close()}
+          >
+            {icons.close}
+          </button>
+        </div>
+        <div className="cost-dialog-content">
+          {book.artStyle && (
+            <div className="director-note-row">
+              <div className="director-note-head">
+                <strong>Book Art Style</strong>
+              </div>
+              <p className="director-note-copy">{book.artStyle}</p>
+            </div>
+          )}
+          {book.characters.length > 0 && (
+            <div className="director-note-row">
+              <div className="director-note-head">
+                <strong>Cast Visual Identities ({book.characters.length})</strong>
+              </div>
+              <div className="character-id-list">
+                {book.characters.map((ch) => (
+                  <div key={ch.id} className="character-id-entry">
+                    <p className="director-note-copy">
+                      <strong>{ch.name}</strong>{" "}
+                      <span className="character-id-code">({ch.id})</span>: {ch.visualProfile}
+                    </p>
+                    {ch.states && ch.states.length > 0 && (
+                      <div className="character-state-timeline">
+                        {ch.states.map((st) => (
+                          <p key={st.id} className="director-note-copy character-state-line">
+                            <span className="character-id-code">
+                              Ch.{st.chapterPosition} Sc.{st.scenePosition} · {st.stateLabel}
+                            </span>
+                            {st.appearanceDelta ? `: ${st.appearanceDelta}` : ""}
+                          </p>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          {chapters.map((ch) => (
+            <div key={ch.id} className="director-note-row">
+              <div className="director-note-head tabular">
+                <strong>{ch.title}</strong>
+                <span>
+                  {ch.scenes.length} scenes
+                  {canEdit && ch.totalCostUsd > 0 ? ` · ${formatUsd(ch.totalCostUsd)}` : ""}
+                </span>
+              </div>
+              {ch.scenes.map((sc) => (
+                <div key={sc.id} className="character-id-entry">
+                  <div className="director-note-head tabular">
+                    <strong>
+                      #{sc.position} {sc.title}
+                    </strong>
+                    <span>
+                      {audioModeBadge(sc.audioMode)}
+                      {sc.audioTake?.durationSeconds
+                        ? ` (${formatDuration(sc.audioTake.durationSeconds)})`
+                        : ""}{" "}
+                      · {sc.needsImage ? `Image (${sc.imageFocus})` : "No image"} · {sc.wordCount}w
+                    </span>
+                  </div>
+                  {sc.audioRationale && <p className="director-note-copy">{sc.audioRationale}</p>}
+                  {sc.imageRationale && <p className="director-note-copy">{sc.imageRationale}</p>}
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      </dialog>
     </div>
   );
 }

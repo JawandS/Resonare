@@ -13,7 +13,6 @@ import {
   MIN_READING_WPM,
   formatDuration,
   formatUsd,
-  type ApiKeyStatus,
   type AuthStatus,
   type BookReadBundle,
   type BookSummary,
@@ -87,11 +86,15 @@ function IconClose() {
   );
 }
 
-function IconKey() {
+function IconDebug() {
   return (
     <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-      <circle cx="7" cy="10" r="3.2" stroke="currentColor" strokeWidth="1.6" />
-      <path d="M10.2 10H17M14.5 10v2.8M17 10v2" stroke="currentColor" strokeWidth="1.6" />
+      <rect x="6.5" y="7" width="7" height="8.5" rx="3.5" stroke="currentColor" strokeWidth="1.5" />
+      <path
+        d="M8 7V5.5a2 2 0 0 1 4 0V7M3.5 9.5h3M13.5 9.5h3M3.5 13h3M13.5 13h3M5 6.5l1.8 1.5M15 6.5 13.2 8"
+        stroke="currentColor"
+        strokeWidth="1.5"
+      />
     </svg>
   );
 }
@@ -652,8 +655,17 @@ export function App() {
   return <BookApp />;
 }
 
+function getInitialDebugMode(): boolean {
+  try {
+    return localStorage.getItem("resonare-debug-mode") === "1";
+  } catch {
+    return false;
+  }
+}
+
 function BookApp() {
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
+  const [debugMode, setDebugMode] = useState<boolean>(getInitialDebugMode);
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [flags, setFlags] = useState<FeatureFlags>(DEFAULT_FEATURE_FLAGS);
   const [books, setBooks] = useState<BookSummary[]>([]);
@@ -664,9 +676,6 @@ function BookApp() {
     seq: 0,
   });
   const [costs, setCosts] = useState<CostSummary | null>(null);
-  const [apiKeyStatus, setApiKeyStatus] = useState<ApiKeyStatus | null>(null);
-  const [apiKeyInput, setApiKeyInput] = useState("");
-  const [savingKey, setSavingKey] = useState(false);
 
   // Modals state
   const [newBookTitle, setNewBookTitle] = useState("");
@@ -698,7 +707,6 @@ function BookApp() {
   const drawerDialogRef = useRef<HTMLDialogElement | null>(null);
   const authDialogRef = useRef<HTMLDialogElement | null>(null);
   const costDialogRef = useRef<HTMLDialogElement | null>(null);
-  const keyDialogRef = useRef<HTMLDialogElement | null>(null);
   const newBookDialogRef = useRef<HTMLDialogElement | null>(null);
   const addChapterDialogRef = useRef<HTMLDialogElement | null>(null);
   const appendSceneDialogRef = useRef<HTMLDialogElement | null>(null);
@@ -757,15 +765,17 @@ function BookApp() {
 
       const bundle = await api.getBookRead(bookId);
       setActiveBookBundle(bundle);
+      try {
+        localStorage.setItem("resonare-last-book", bookId);
+      } catch {
+        // Ignore
+      }
       const targetId =
         (chapterId && bundle.chapters.some((c) => c.id === chapterId) ? chapterId : null) ??
         bundle.chapters[0]?.id ??
         null;
       setActiveChapterId(targetId);
-      const isNonFirstChapter = Boolean(
-        targetId && bundle.chapters[0] && targetId !== bundle.chapters[0].id,
-      );
-      if (targetId && (opts.scrollToChapter || isNonFirstChapter)) {
+      if (targetId && opts.scrollToChapter) {
         setScrollRequest((prev) => ({ chapterId: targetId, seq: prev.seq + 1 }));
       }
       syncUrlParams(bookId, targetId);
@@ -782,9 +792,15 @@ function BookApp() {
       if (requestedChapter) {
         for (const b of bookList) {
           if (b.chapters.some((c) => c.id === requestedChapter)) {
+            let hasSavedInSameBook = false;
+            try {
+              hasSavedInSameBook = Boolean(localStorage.getItem(`resonare-reading-pos:${b.id}`));
+            } catch {
+              // Ignore
+            }
             await openBookAtChapter(b.id, requestedChapter, {
               forceReload: true,
-              scrollToChapter: requestedChapter !== b.chapters[0]?.id,
+              scrollToChapter: !hasSavedInSameBook && requestedChapter !== b.chapters[0]?.id,
             });
             return;
           }
@@ -799,6 +815,19 @@ function BookApp() {
           });
           return;
         }
+      }
+      try {
+        const lastBookId = localStorage.getItem("resonare-last-book");
+        const lastBook = lastBookId ? bookList.find((b) => b.id === lastBookId && b.chapters.length > 0) : null;
+        if (lastBook) {
+          await openBookAtChapter(lastBook.id, lastBook.chapters[0].id, {
+            forceReload: true,
+            scrollToChapter: false,
+          });
+          return;
+        }
+      } catch {
+        // Ignore
       }
       for (const b of bookList) {
         if (b.chapters.length > 0) {
@@ -890,50 +919,21 @@ function BookApp() {
     });
   }, []);
 
+  const toggleDebugMode = useCallback(() => {
+    setDebugMode((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("resonare-debug-mode", next ? "1" : "0");
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+  }, []);
+
   const openCostLedger = async () => {
     await refreshCosts();
     costDialogRef.current?.showModal();
-  };
-
-  const openApiKeyModal = async () => {
-    try {
-      setApiKeyStatus(await api.getApiKeyStatus());
-    } catch {
-      // Non-blocking
-    }
-    setApiKeyInput("");
-    keyDialogRef.current?.showModal();
-  };
-
-  const handleSaveApiKey = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!apiKeyInput.trim() || savingKey) return;
-    setSavingKey(true);
-    setErrorMessage(null);
-    try {
-      const status = await api.saveApiKey(apiKeyInput.trim());
-      setApiKeyStatus(status);
-      setApiKeyInput("");
-      keyDialogRef.current?.close();
-      setNotice("Gemini API key saved.");
-    } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Failed to save API key.");
-    } finally {
-      setSavingKey(false);
-    }
-  };
-
-  const handleClearApiKey = async () => {
-    if (savingKey) return;
-    setSavingKey(true);
-    try {
-      setApiKeyStatus(await api.clearApiKey());
-      setNotice("Custom API key removed.");
-    } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Failed to clear API key.");
-    } finally {
-      setSavingKey(false);
-    }
   };
 
   const handleCreateBook = async (e: FormEvent) => {
@@ -1078,12 +1078,6 @@ function BookApp() {
     setNotice(`Calibrated book reading speed to ${measuredWpm} WPM.`);
   };
 
-  const handleCopyBookChapterLink = async (chapterId: string): Promise<boolean> => {
-    if (!activeBookBundle) return false;
-    const url = `${window.location.origin}/?book=${encodeURIComponent(activeBookBundle.book.id)}&chapter=${encodeURIComponent(chapterId)}`;
-    return copyTextToClipboard(url);
-  };
-
   const openSamplesModal = async () => {
     drawerDialogRef.current?.close();
     try {
@@ -1146,12 +1140,13 @@ function BookApp() {
   }
 
   const canEdit = !auth.authRequired || auth.authenticated;
+  const showAuthorTools = debugMode && canEdit;
 
   const booksNavList = (
     <>
       <div className="library-head">
         <span className="library-title">Books ({books.length})</span>
-        {canEdit && (
+        {showAuthorTools && (
           <div className="takes-actions">
             {flags.referenceStory && (
               <button
@@ -1182,7 +1177,7 @@ function BookApp() {
 
       {books.length === 0 ? (
         <p className="empty-state">
-          {canEdit ? "Add a book or load a reference chapter to begin." : "No books published yet."}
+          {showAuthorTools ? "Add a book or load a reference chapter to begin." : "No books published yet."}
         </p>
       ) : (
         <div className="books-tree">
@@ -1191,12 +1186,14 @@ function BookApp() {
               <div className="book-group-head">
                 <div className="book-group-title-wrap">
                   <span className="book-group-title">{book.title}</span>
-                  <span className="book-group-meta tabular">
-                    {book.readingWpm} WPM
-                    {canEdit && book.totalCostUsd > 0 ? ` · ${formatUsd(book.totalCostUsd)}` : ""}
-                  </span>
+                  {debugMode && (
+                    <span className="book-group-meta tabular">
+                      {book.readingWpm} WPM
+                      {canEdit && book.totalCostUsd > 0 ? ` · ${formatUsd(book.totalCostUsd)}` : ""}
+                    </span>
+                  )}
                 </div>
-                {canEdit && (
+                {showAuthorTools && (
                   <div className="book-group-actions">
                     <button
                       type="button"
@@ -1233,27 +1230,29 @@ function BookApp() {
                         onClick={() => void openBookAtChapter(book.id, ch.id)}
                       >
                         <span className="scene-item-name">{ch.title}</span>
-                        <span className="scene-item-meta tabular">
-                          {ch.status === "analyzing" || ch.status === "producing" ? (
-                            <span className="status-live">
-                              {ch.progressLabel || "Producing..."}
-                            </span>
-                          ) : ch.status === "failed" ? (
-                            <span className="status-error">Needs resume</span>
-                          ) : (
-                            <>
-                              <span>{ch.sceneCount} scenes</span>
-                              <span aria-hidden="true">·</span>
-                              <span>{ch.readyAudioCount} audio</span>
-                              {ch.readyImageCount > 0 && (
-                                <>
-                                  <span aria-hidden="true">·</span>
-                                  <span>{ch.readyImageCount} img</span>
-                                </>
-                              )}
-                            </>
-                          )}
-                        </span>
+                        {debugMode && (
+                          <span className="scene-item-meta tabular">
+                            {ch.status === "analyzing" || ch.status === "producing" ? (
+                              <span className="status-live">
+                                {ch.progressLabel || "Producing..."}
+                              </span>
+                            ) : ch.status === "failed" ? (
+                              <span className="status-error">Needs resume</span>
+                            ) : (
+                              <>
+                                <span>{ch.sceneCount} scenes</span>
+                                <span aria-hidden="true">·</span>
+                                <span>{ch.readyAudioCount} audio</span>
+                                {ch.readyImageCount > 0 && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span>{ch.readyImageCount} img</span>
+                                  </>
+                                )}
+                              </>
+                            )}
+                          </span>
+                        )}
                       </button>
                     </li>
                   ))}
@@ -1287,7 +1286,7 @@ function BookApp() {
         </div>
 
         <div className="masthead-actions">
-          {canEdit && (
+          {showAuthorTools && (
             <button
               type="button"
               className="spend-btn tabular"
@@ -1307,18 +1306,19 @@ function BookApp() {
           >
             {theme === "dark" ? <IconSun /> : <IconMoon />}
           </button>
-          {canEdit ? (
-            <>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label="Configure Gemini API key"
-                title="Gemini API key"
-                onClick={() => void openApiKeyModal()}
-              >
-                <IconKey />
-              </button>
-              {auth.authRequired && (
+          <button
+            type="button"
+            className={`icon-btn${debugMode ? " icon-btn-active" : ""}`}
+            aria-label={debugMode ? "Switch to Reader Mode" : "Switch to Debug Mode"}
+            aria-pressed={debugMode}
+            title={debugMode ? "Debug Mode (on)" : "Debug Mode (off)"}
+            onClick={toggleDebugMode}
+          >
+            <IconDebug />
+          </button>
+          {debugMode &&
+            (canEdit ? (
+              auth.authRequired && (
                 <button
                   type="button"
                   className="icon-btn"
@@ -1328,23 +1328,22 @@ function BookApp() {
                 >
                   <IconLogout />
                 </button>
-              )}
-            </>
-          ) : (
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Sign in to generate new chapters"
-              title="Sign in to author & generate"
-              onClick={() => {
-                setLoginError(null);
-                setLoginPassword("");
-                authDialogRef.current?.showModal();
-              }}
-            >
-              <IconLock />
-            </button>
-          )}
+              )
+            ) : (
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Sign in to generate new chapters"
+                title="Sign in to author & generate"
+                onClick={() => {
+                  setLoginError(null);
+                  setLoginPassword("");
+                  authDialogRef.current?.showModal();
+                }}
+              >
+                <IconLock />
+              </button>
+            ))}
         </div>
       </header>
 
@@ -1379,6 +1378,7 @@ function BookApp() {
               chapters={activeBookBundle.chapters}
               focusChapterId={scrollRequest.chapterId || null}
               focusRequestSeq={scrollRequest.seq}
+              debugMode={debugMode}
               canEdit={canEdit}
               onActiveChapterChange={(chId) => {
                 setActiveChapterId(chId);
@@ -1393,17 +1393,13 @@ function BookApp() {
               }}
               onDeleteChapter={(ch) => void handleDeleteChapter(ch)}
               onRetryProduction={(chId) => void handleRetryProduction(chId)}
-              onCopyShareLink={handleCopyBookChapterLink}
               icons={{
                 play: <IconPlay />,
                 pause: <IconPause />,
-                volumeOn: <IconVolume muted={false} />,
-                volumeOff: <IconVolume muted={true} />,
                 trash: <IconTrash />,
                 plus: <IconPlus />,
                 info: <IconInfo />,
-                link: <IconLink />,
-                check: <IconCheck />,
+                close: <IconClose />,
               }}
             />
           ) : (
@@ -1886,67 +1882,6 @@ function BookApp() {
             $15.00/1M out+thought · gemini-nano-banana-2.1 $0.0336/1K image + tokens.
           </p>
         </div>
-      </dialog>
-
-      {/* API Key dialog */}
-      <dialog
-        ref={keyDialogRef}
-        aria-labelledby="key-dialog-title"
-        {...({ closedby: "any" } as Record<string, string>)}
-      >
-        <form className="dialog-body" onSubmit={handleSaveApiKey}>
-          <div className="section-header">
-            <h1 id="key-dialog-title">Gemini API Key</h1>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Close"
-              onClick={() => keyDialogRef.current?.close()}
-            >
-              <IconClose />
-            </button>
-          </div>
-          <p className="meta-line tabular" style={{ margin: 0 }}>
-            <span>
-              Status:{" "}
-              {apiKeyStatus?.source === "custom"
-                ? `Custom key (${apiKeyStatus.maskedKey})`
-                : apiKeyStatus?.source === "env"
-                  ? `Server env (${apiKeyStatus.maskedKey})`
-                  : "Not configured"}
-            </span>
-          </p>
-          <div className="field">
-            <label htmlFor="gemini-key-input">New or Replacement Key</label>
-            <input
-              id="gemini-key-input"
-              name="apiKey"
-              type="password"
-              className="input"
-              autoComplete="off"
-              spellCheck={false}
-              placeholder="AIza..."
-              required
-              value={apiKeyInput}
-              onChange={(e) => setApiKeyInput(e.target.value)}
-            />
-          </div>
-          <div className="dialog-actions">
-            {apiKeyStatus?.source === "custom" && (
-              <button
-                type="button"
-                className="btn"
-                disabled={savingKey}
-                onClick={() => void handleClearApiKey()}
-              >
-                Use Env Key
-              </button>
-            )}
-            <button type="submit" className="btn btn-primary" disabled={savingKey}>
-              {savingKey ? "Saving..." : "Save Key"}
-            </button>
-          </div>
-        </form>
       </dialog>
     </>
   );

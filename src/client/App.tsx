@@ -1079,6 +1079,26 @@ function BookApp() {
     setNotice(`Calibrated book reading speed to ${measuredWpm} WPM.`);
   };
 
+  const handleResetBookContext = async (reproduce: boolean) => {
+    if (!activeBookBundle) return;
+    setErrorMessage(null);
+    try {
+      await api.resetBookContext(activeBookBundle.book.id, { reproduce });
+      const [bundle] = await Promise.all([
+        api.getBookRead(activeBookBundle.book.id),
+        refreshBooks(),
+      ]);
+      setActiveBookBundle(bundle);
+      setNotice(
+        reproduce
+          ? `Context reset for "${bundle.book.title}". Rebuilding chapters...`
+          : `Context cleared for "${bundle.book.title}".`,
+      );
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : "Failed to reset book context.");
+    }
+  };
+
   const openSamplesModal = async () => {
     drawerDialogRef.current?.close();
     try {
@@ -1395,6 +1415,7 @@ function BookApp() {
               }}
               onDeleteChapter={(ch) => void handleDeleteChapter(ch)}
               onRetryProduction={(chId) => void handleRetryProduction(chId)}
+              onResetBookContext={handleResetBookContext}
               icons={{
                 play: <IconPlay />,
                 pause: <IconPause />,

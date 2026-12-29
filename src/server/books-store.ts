@@ -828,6 +828,27 @@ export class BooksStore {
     return this.getBook(bookId);
   }
 
+  resetBookContext(bookId: string): Book | null {
+    const existing = this.getBook(bookId);
+    if (!existing) return null;
+    const now = new Date().toISOString();
+    this.db.exec("BEGIN");
+    try {
+      this.db
+        .prepare(`UPDATE books SET art_style = '', musical_palette = '', updated_at = ? WHERE id = ?`)
+        .run(now, bookId);
+      this.db.prepare(`DELETE FROM book_characters WHERE book_id = ?`).run(bookId);
+      this.db
+        .prepare(`UPDATE chapters SET story_summary = '', ending_tone = '', updated_at = ? WHERE book_id = ?`)
+        .run(now, bookId);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    return this.getBook(bookId);
+  }
+
   deleteBook(bookId: string): {
     deleted: boolean;
     audioFilenames: string[];

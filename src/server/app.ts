@@ -590,222 +590,224 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
     return { audioOk, imageOk };
   };
 
+  const runChapterProductionWork = async (
+    chapterId: string,
+    opts: { force?: boolean } = {},
+  ): Promise<void> => {
+    try {
+      let chapter = books.getChapter(chapterId);
+      if (!chapter) return;
+      const provider = getProvider();
+
+      // Stage 1: Automatically break chapter into scenes + decide audioMode & needsImage
+      if (chapter.scenes.length === 0 || opts.force) {
+        if (!provider.chunkScene) {
+          throw new Error("Provider does not support chapter scene analysis.");
+        }
+        books.setChapterProgress(
+          chapterId,
+          "analyzing",
+          chapter.kind === "scene"
+            ? "Analyzing scene tone, audio mode, and visual cue..."
+            : "Breaking chapter into scenes and deciding audio & visuals...",
+        );
+        const maxEstimate = estimateMaxBoundCosts({
+          sceneTextLength: chapter.rawText.length,
+          maxSeconds: 240,
+        });
+        const bookBundle = books.getBookWithChapters(chapter.bookId);
+        const priorChapters = (bookBundle?.chapters ?? [])
+          .filter((ch) => ch.position < chapter!.position)
+          .map((ch) => {
+            const lastSc = ch.scenes.at(-1);
+            const fallbackSummary =
+              ch.storySummary ||
+              (ch.scenes.length > 0
+                ? ch.scenes
+                    .map((s) => `${s.title} (${s.shiftReason || s.musicalBrief?.mood || ""})`)
+                    .join(" -> ")
+                : ch.rawText.slice(0, 320));
+            const fallbackEnding =
+              ch.endingTone ||
+              lastSc?.musicalBrief?.authorTone ||
+              lastSc?.musicalBrief?.mood ||
+              "";
+            return {
+              chapterPosition: ch.position,
+              title: ch.title,
+              storySummary: fallbackSummary,
+              endingTone: fallbackEnding,
+              lastSceneTitle: lastSc?.title,
+              lastSceneAudioMode: lastSc?.audioMode,
+              lastSceneMood: lastSc?.musicalBrief?.mood,
+              lastSceneInstrumentation: lastSc?.musicalBrief?.instrumentation,
+            };
+          });
+
+        const analysis = await provider.chunkScene({
+          sceneText: chapter.rawText,
+          kind: chapter.kind,
+          direction: chapter.direction,
+          existingArtStyle: chapter.artStyle,
+          existingMusicalPalette: chapter.musicalPalette,
+          existingCharacters: chapter.characters,
+          priorChapters,
+          minSeconds: 45,
+          maxSeconds: 240,
+          readingWpm: chapter.readingWpm,
+          vocalMode: "instrumental",
+        });
+        if (
+          (!chapter.artStyle && analysis.artStyle) ||
+          (!chapter.musicalPalette && analysis.musicalPalette)
+        ) {
+          books.updateBook(chapter.bookId, {
+            ...(!chapter.artStyle && analysis.artStyle ? { artStyle: analysis.artStyle } : {}),
+            ...(!chapter.musicalPalette && analysis.musicalPalette
+              ? { musicalPalette: analysis.musicalPalette }
+              : {}),
+          });
+        }
+        if (analysis.chapterSummary || analysis.endingTone) {
+          books.updateChapterNarrativeContext(chapterId, {
+            storySummary: analysis.chapterSummary,
+            endingTone: analysis.endingTone,
+          });
+        }
+        if (analysis.newCharacters && analysis.newCharacters.length > 0) {
+          books.upsertBookCharacters(chapter.bookId, analysis.newCharacters);
+        }
+        store.recordCostEvent({
+          sceneId: chapterId,
+          sceneTitle: `${chapter.bookTitle} · ${chapter.title}`,
+          operation: "analyze",
+          model: ANALYSIS_MODEL,
+          interactionId: analysis.interactionId,
+          usage: analysis.usage,
+          estimatedCostUsd: maxEstimate.previewMaxUsd,
+          costUsd: analysis.costUsd,
+          pricingNote: `$3.00/1M in, $0.15/1M cached, $15.00/1M out+thought (chapter director: ${analysis.segments.length} scenes)`,
+        });
+        const replaced = books.replaceChapterScenes(chapterId, analysis.segments);
+        await Promise.all([
+          ...replaced.removedAudioFilenames.map((f) =>
+            unlinkSafe(path.join(config.audioDir, path.basename(f))),
+          ),
+          ...replaced.removedImageFilenames.map((f) =>
+            unlinkSafe(path.join(config.imageDir, path.basename(f))),
+          ),
+        ]);
+        chapter = books.getChapter(chapterId);
+        if (!chapter) return;
+
+        // Record chronological character states extracted across every scene in this chapter
+        for (const sc of chapter.scenes) {
+          for (const st of sc.characterStates) {
+            const matched = chapter.characters.find(
+              (ch) =>
+                ch.name.toLowerCase() === st.name.toLowerCase() ||
+                ch.aliases.some((a) => a.toLowerCase() === st.name.toLowerCase()),
+            );
+            if (matched) {
+              books.upsertCharacterTimelineState({
+                characterId: matched.id,
+                chapterId,
+                chapterPosition: chapter.position,
+                scenePosition: sc.position,
+                stateLabel: st.stateLabel || sc.title,
+                appearanceDelta: st.appearanceDelta,
+              });
+            }
+          }
+        }
+        chapter = books.getChapter(chapterId);
+        if (!chapter) return;
+      }
+
+      // Stage 2: Automatically produce audio (parallel pairs) & end-of-scene images (sequential so portrait references chain cleanly!)
+      const totalScenes = chapter.scenes.length;
+      books.setChapterProgress(
+        chapterId,
+        "producing",
+        `Producing 0 of ${totalScenes} scenes...`,
+      );
+
+      let completedAudio = 0;
+      let failures = 0;
+
+      const audioPipeline = (async () => {
+        for (let i = 0; i < chapter!.scenes.length; i += 2) {
+          const batch = chapter!.scenes.slice(i, i + 2);
+          const results = await Promise.all(
+            batch.map(async (sc) => {
+              const r = await produceChapterSceneAssets(chapterId, sc.id, {
+                audio: true,
+                image: false,
+                force: opts.force,
+              });
+              completedAudio += 1;
+              books.setChapterProgress(
+                chapterId,
+                "producing",
+                `Producing ${completedAudio} of ${totalScenes} scenes...`,
+              );
+              return r;
+            }),
+          );
+          for (const r of results) {
+            if (!r.audioOk) failures += 1;
+          }
+        }
+      })();
+
+      const imagePipeline = (async () => {
+        for (const sc of chapter!.scenes) {
+          const r = await produceChapterSceneAssets(chapterId, sc.id, {
+            audio: false,
+            image: true,
+            force: opts.force,
+          });
+          if (!r.imageOk) failures += 1;
+        }
+      })();
+
+      await Promise.all([audioPipeline, imagePipeline]);
+
+      const finalChapter = books.getChapter(chapterId);
+      if (!finalChapter) return;
+      const audioReady = finalChapter.scenes.filter((s) => s.audioStatus === "ready").length;
+      const imgReady = finalChapter.scenes.filter((s) => s.imageStatus === "ready").length;
+      const silentCount = finalChapter.scenes.filter((s) => s.audioMode === "silence").length;
+      const summaryParts = [
+        `${finalChapter.scenes.length} ${finalChapter.scenes.length === 1 ? "scene" : "scenes"}`,
+        `${audioReady} audio`,
+        ...(silentCount > 0 ? [`${silentCount} silent`] : []),
+        `${imgReady} ${imgReady === 1 ? "image" : "images"}`,
+      ];
+
+      if (failures > 0 && audioReady === 0 && imgReady === 0 && silentCount === 0) {
+        books.setChapterProgress(
+          chapterId,
+          "failed",
+          "Production failed",
+          "One or more scene generation calls failed.",
+        );
+      } else {
+        books.setChapterProgress(chapterId, "ready", summaryParts.join(" · "), null);
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Chapter production failed.";
+      books.setChapterProgress(chapterId, "failed", "Production failed", message);
+    }
+  };
+
   const enqueueChapterProduction = (
     chapterId: string,
     opts: { force?: boolean } = {},
   ): "started" | "not_found" | "conflict" => {
     const lock = books.tryBeginChapterProduction(chapterId);
     if (lock !== "started") return lock;
-
-    const job = (async () => {
-      try {
-        let chapter = books.getChapter(chapterId);
-        if (!chapter) return;
-        const provider = getProvider();
-
-        // Stage 1: Automatically break chapter into scenes + decide audioMode & needsImage
-        if (chapter.scenes.length === 0 || opts.force) {
-          if (!provider.chunkScene) {
-            throw new Error("Provider does not support chapter scene analysis.");
-          }
-          books.setChapterProgress(
-            chapterId,
-            "analyzing",
-            chapter.kind === "scene"
-              ? "Analyzing scene tone, audio mode, and visual cue..."
-              : "Breaking chapter into scenes and deciding audio & visuals...",
-          );
-          const maxEstimate = estimateMaxBoundCosts({
-            sceneTextLength: chapter.rawText.length,
-            maxSeconds: 240,
-          });
-          const bookBundle = books.getBookWithChapters(chapter.bookId);
-          const priorChapters = (bookBundle?.chapters ?? [])
-            .filter((ch) => ch.position < chapter!.position)
-            .map((ch) => {
-              const lastSc = ch.scenes.at(-1);
-              const fallbackSummary =
-                ch.storySummary ||
-                (ch.scenes.length > 0
-                  ? ch.scenes
-                      .map((s) => `${s.title} (${s.shiftReason || s.musicalBrief?.mood || ""})`)
-                      .join(" -> ")
-                  : ch.rawText.slice(0, 320));
-              const fallbackEnding =
-                ch.endingTone ||
-                lastSc?.musicalBrief?.authorTone ||
-                lastSc?.musicalBrief?.mood ||
-                "";
-              return {
-                chapterPosition: ch.position,
-                title: ch.title,
-                storySummary: fallbackSummary,
-                endingTone: fallbackEnding,
-                lastSceneTitle: lastSc?.title,
-                lastSceneAudioMode: lastSc?.audioMode,
-                lastSceneMood: lastSc?.musicalBrief?.mood,
-                lastSceneInstrumentation: lastSc?.musicalBrief?.instrumentation,
-              };
-            });
-
-          const analysis = await provider.chunkScene({
-            sceneText: chapter.rawText,
-            kind: chapter.kind,
-            direction: chapter.direction,
-            existingArtStyle: chapter.artStyle,
-            existingMusicalPalette: chapter.musicalPalette,
-            existingCharacters: chapter.characters,
-            priorChapters,
-            minSeconds: 45,
-            maxSeconds: 240,
-            readingWpm: chapter.readingWpm,
-            vocalMode: "instrumental",
-          });
-          if (
-            (!chapter.artStyle && analysis.artStyle) ||
-            (!chapter.musicalPalette && analysis.musicalPalette)
-          ) {
-            books.updateBook(chapter.bookId, {
-              ...(!chapter.artStyle && analysis.artStyle ? { artStyle: analysis.artStyle } : {}),
-              ...(!chapter.musicalPalette && analysis.musicalPalette
-                ? { musicalPalette: analysis.musicalPalette }
-                : {}),
-            });
-          }
-          if (analysis.chapterSummary || analysis.endingTone) {
-            books.updateChapterNarrativeContext(chapterId, {
-              storySummary: analysis.chapterSummary,
-              endingTone: analysis.endingTone,
-            });
-          }
-          if (analysis.newCharacters && analysis.newCharacters.length > 0) {
-            books.upsertBookCharacters(chapter.bookId, analysis.newCharacters);
-          }
-          store.recordCostEvent({
-            sceneId: chapterId,
-            sceneTitle: `${chapter.bookTitle} · ${chapter.title}`,
-            operation: "analyze",
-            model: ANALYSIS_MODEL,
-            interactionId: analysis.interactionId,
-            usage: analysis.usage,
-            estimatedCostUsd: maxEstimate.previewMaxUsd,
-            costUsd: analysis.costUsd,
-            pricingNote: `$3.00/1M in, $0.15/1M cached, $15.00/1M out+thought (chapter director: ${analysis.segments.length} scenes)`,
-          });
-          const replaced = books.replaceChapterScenes(chapterId, analysis.segments);
-          await Promise.all([
-            ...replaced.removedAudioFilenames.map((f) =>
-              unlinkSafe(path.join(config.audioDir, path.basename(f))),
-            ),
-            ...replaced.removedImageFilenames.map((f) =>
-              unlinkSafe(path.join(config.imageDir, path.basename(f))),
-            ),
-          ]);
-          chapter = books.getChapter(chapterId);
-          if (!chapter) return;
-
-          // Record chronological character states extracted across every scene in this chapter
-          for (const sc of chapter.scenes) {
-            for (const st of sc.characterStates) {
-              const matched = chapter.characters.find(
-                (ch) =>
-                  ch.name.toLowerCase() === st.name.toLowerCase() ||
-                  ch.aliases.some((a) => a.toLowerCase() === st.name.toLowerCase()),
-              );
-              if (matched) {
-                books.upsertCharacterTimelineState({
-                  characterId: matched.id,
-                  chapterId,
-                  chapterPosition: chapter.position,
-                  scenePosition: sc.position,
-                  stateLabel: st.stateLabel || sc.title,
-                  appearanceDelta: st.appearanceDelta,
-                });
-              }
-            }
-          }
-          chapter = books.getChapter(chapterId);
-          if (!chapter) return;
-        }
-
-        // Stage 2: Automatically produce audio (parallel pairs) & end-of-scene images (sequential so portrait references chain cleanly!)
-        const totalScenes = chapter.scenes.length;
-        books.setChapterProgress(
-          chapterId,
-          "producing",
-          `Producing 0 of ${totalScenes} scenes...`,
-        );
-
-        let completedAudio = 0;
-        let failures = 0;
-
-        const audioPipeline = (async () => {
-          for (let i = 0; i < chapter!.scenes.length; i += 2) {
-            const batch = chapter!.scenes.slice(i, i + 2);
-            const results = await Promise.all(
-              batch.map(async (sc) => {
-                const r = await produceChapterSceneAssets(chapterId, sc.id, {
-                  audio: true,
-                  image: false,
-                  force: opts.force,
-                });
-                completedAudio += 1;
-                books.setChapterProgress(
-                  chapterId,
-                  "producing",
-                  `Producing ${completedAudio} of ${totalScenes} scenes...`,
-                );
-                return r;
-              }),
-            );
-            for (const r of results) {
-              if (!r.audioOk) failures += 1;
-            }
-          }
-        })();
-
-        const imagePipeline = (async () => {
-          for (const sc of chapter!.scenes) {
-            const r = await produceChapterSceneAssets(chapterId, sc.id, {
-              audio: false,
-              image: true,
-              force: opts.force,
-            });
-            if (!r.imageOk) failures += 1;
-          }
-        })();
-
-        await Promise.all([audioPipeline, imagePipeline]);
-
-        const finalChapter = books.getChapter(chapterId);
-        if (!finalChapter) return;
-        const audioReady = finalChapter.scenes.filter((s) => s.audioStatus === "ready").length;
-        const imgReady = finalChapter.scenes.filter((s) => s.imageStatus === "ready").length;
-        const silentCount = finalChapter.scenes.filter((s) => s.audioMode === "silence").length;
-        const summaryParts = [
-          `${finalChapter.scenes.length} ${finalChapter.scenes.length === 1 ? "scene" : "scenes"}`,
-          `${audioReady} audio`,
-          ...(silentCount > 0 ? [`${silentCount} silent`] : []),
-          `${imgReady} ${imgReady === 1 ? "image" : "images"}`,
-        ];
-
-        if (failures > 0 && audioReady === 0 && imgReady === 0 && silentCount === 0) {
-          books.setChapterProgress(
-            chapterId,
-            "failed",
-            "Production failed",
-            "One or more scene generation calls failed.",
-          );
-        } else {
-          books.setChapterProgress(chapterId, "ready", summaryParts.join(" · "), null);
-        }
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "Chapter production failed.";
-        books.setChapterProgress(chapterId, "failed", "Production failed", message);
-      }
-    })();
-
-    trackJob(job);
+    trackJob(runChapterProductionWork(chapterId, opts));
     return "started";
   };
 
@@ -891,6 +893,35 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
     const bundle = books.getBookWithChapters(c.req.param("bookId"));
     if (!bundle) return c.json({ error: "Book not found." }, 404);
     return c.json(bundle);
+  });
+
+  app.post("/api/books/:bookId/reset-context", async (c) => {
+    const bookId = c.req.param("bookId");
+    const body = (await c.req.json().catch(() => ({}))) as { reproduce?: boolean };
+    const existing = books.getBook(bookId);
+    if (!existing) return c.json({ error: "Book not found." }, 404);
+    if (existing.chapters.some((ch) => ch.status === "analyzing" || ch.status === "producing")) {
+      return c.json({ error: "Wait for active chapter production to finish before resetting context." }, 409);
+    }
+
+    const resetBook = books.resetBookContext(bookId);
+    if (!resetBook) return c.json({ error: "Book not found." }, 404);
+
+    if (body.reproduce && resetBook.chapters.length > 0) {
+      const chapterIds = resetBook.chapters.map((ch) => ch.id);
+      const job = (async () => {
+        for (const chId of chapterIds) {
+          const lock = books.tryBeginChapterProduction(chId);
+          if (lock === "started") {
+            await runChapterProductionWork(chId, { force: true });
+          }
+        }
+      })();
+      trackJob(job);
+      return c.json({ book: books.getBook(bookId), reproducing: chapterIds.length }, 202);
+    }
+
+    return c.json({ book: resetBook, reproducing: 0 });
   });
 
   app.patch("/api/books/:bookId", async (c) => {

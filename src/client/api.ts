@@ -106,6 +106,15 @@ export const api = {
       method: "DELETE",
     }),
 
+  resetBookContext: (bookId: string, payload: { reproduce?: boolean } = {}) =>
+    requestJson<{ book: Book; reproducing: number }>(
+      `/api/books/${encodeURIComponent(bookId)}/reset-context`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
+
   createChapter: (
     bookId: string,
     payload: {

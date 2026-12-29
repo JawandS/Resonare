@@ -25,6 +25,7 @@ interface ChapterReaderProps {
   onOpenAddScene: (chapterId: string) => void;
   onDeleteChapter: (chapter: Chapter) => void;
   onRetryProduction: (chapterId: string) => void;
+  onResetBookContext: (reproduce: boolean) => Promise<void>;
   icons: {
     play: ReactNode;
     pause: ReactNode;
@@ -106,6 +107,7 @@ export function ChapterReader({
   onOpenAddScene,
   onDeleteChapter,
   onRetryProduction,
+  onResetBookContext,
   icons,
 }: ChapterReaderProps) {
   const flatScenes = useMemo<FlattenedScene[]>(() => {
@@ -870,14 +872,39 @@ export function ChapterReader({
       >
         <div className="cost-dialog-head">
           <h1 id="director-notes-modal-title">{book.title} · Debug Notes</h1>
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label="Close debug notes"
-            onClick={() => infoDialogRef.current?.close()}
-          >
-            {icons.close}
-          </button>
+          <div className="cost-dialog-actions">
+            {showAuthorTools && !producingChapter && (
+              <>
+                <button
+                  type="button"
+                  className="btn-quiet"
+                  onClick={() => {
+                    void onResetBookContext(false);
+                  }}
+                >
+                  Reset Context
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => {
+                    infoDialogRef.current?.close();
+                    void onResetBookContext(true);
+                  }}
+                >
+                  Reset &amp; Rebuild
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Close debug notes"
+              onClick={() => infoDialogRef.current?.close()}
+            >
+              {icons.close}
+            </button>
+          </div>
         </div>
         <div className="cost-dialog-content">
           {book.artStyle && (

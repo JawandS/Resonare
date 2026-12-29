@@ -253,12 +253,12 @@ const SCENE_CHUNKS_SCHEMA = {
     artStyle: {
       type: "string",
       description:
-        "Unified visual art direction bible for the entire book (painting medium, brushwork, lighting palette, lens/framing style, atmospheric texture) so every illustration across all chapters looks painted by the exact same artist. Reuse existingArtStyle verbatim if provided.",
+        "Unified visual art direction bible tailored authentically to THIS book's genre, era, and mood (choose the best-fitting medium: e.g. neon-lit 35mm cinema still, crisp ink-and-wash graphic art, warm sunlit watercolor, high-contrast noir photography, rich oil painting, or sleek sci-fi concept art, plus lighting palette and framing) so every illustration across all chapters looks created by the exact same artist. Reuse existingArtStyle verbatim if provided.",
     },
     musicalPalette: {
       type: "string",
       description:
-        "Unified book-wide sonic identity (core chamber instrumentation family, harmonic color, acoustic room character, emotional restraint ceiling) so every chapter sounds scored by the exact same film composer while each scene gets its own distinct cue. Reuse existingMusicalPalette verbatim if provided.",
+        "Unified book-wide sonic identity tailored authentically to THIS book's actual genre, setting, and narrative voice (e.g. deep nocturnal club bass & electric Rhodes for urban nightlife fantasy; smoky upright bass & muted brass for noir; warm indie guitar & brushed drums for contemporary drama; analog synthesizers & glassy pads for sci-fi; chamber strings & folk instruments for historical/alpine fantasy). Keep consistent across chapters of this book while composing a distinct cue per scene. Reuse existingMusicalPalette verbatim if provided.",
     },
     chapterSummary: {
       type: "string",
@@ -445,11 +445,11 @@ function buildChunkPrompt(params: ChunkSceneParams): string {
 
   const artStyleBlock = params.existingArtStyle?.trim()
     ? `EXISTING BOOK ART STYLE (keep verbatim in artStyle): ${params.existingArtStyle.trim()}`
-    : "BOOK ART STYLE: Define a rich, cohesive painted editorial illustration style (specific brushwork, color temperature, atmospheric lighting, grounded realism) that fits this entire book.";
+    : "BOOK ART STYLE: Define a cohesive visual art style that genuinely matches THIS book's genre, era, and mood (NEVER default every book to medieval oil painting — e.g. urban nightlife may fit 35mm neon photography or sleek graphic noir; contemporary comedy-drama may fit warm sunlit watercolor or editorial ink; sci-fi may fit crisp cinematic framing; historical/fantasy may fit painterly gouache/oil).";
 
   const musicalPaletteBlock = params.existingMusicalPalette?.trim()
-    ? `EXISTING BOOK MUSICAL PALETTE (keep verbatim in musicalPalette and stay within this acoustic world across every scene while composing a distinct cue per scene): ${params.existingMusicalPalette.trim()}`
-    : "BOOK MUSICAL PALETTE: Define a cohesive, restrained book-wide acoustic score palette (core chamber ensemble, tonal color, intimate studio room acoustics, subtlety ceiling) so every scene across all chapters feels scored by one composer while still giving every scene distinct music.";
+    ? `EXISTING BOOK MUSICAL PALETTE (keep verbatim in musicalPalette and stay within this sonic world across every scene while composing a distinct cue per scene): ${params.existingMusicalPalette.trim()}`
+    : "BOOK MUSICAL PALETTE: Define a cohesive book-wide sonic identity derived strictly from THIS book's actual genre, era, setting, and voice (NEVER default every book to solo cello or European chamber strings — match the actual world: e.g. pulsing deep-house/electronic bass for a nightclub, smoky jazz for noir, warm acoustic indie for slice-of-life, analog synths for cyberpunk/sci-fi, chamber/folk strings for historical fantasy).";
 
   const priorChaptersBlock =
     params.priorChapters && params.priorChapters.length > 0
@@ -490,10 +490,14 @@ function buildChunkPrompt(params: ChunkSceneParams): string {
     ...(priorChaptersBlock ? [priorChaptersBlock] : []),
     characterBlock,
     "Rules for each scene:",
-    "- AUDIO MODE ('score' | 'ambience' | 'silence') & SUBTLETY: Prioritize continuous, restrained, subtle listening flow that supports reading instead of overpowering it. Avoid abrupt dead 'silence' between scored scenes. Use 'ambience' (1/5 energy: crystal-clear, airy chamber minimalism — sustained soft cello harmonic, sparse felt piano) for quiet/observational/aftermath passages. Use 'score' when warmth, creeping tension, or crisis calls for musical motion, keeping intensity SUBTLE AND INTIMATE (1.5/5 to 3/5 ceiling even during intense action — taut chamber strings, muted low pulse, haunting restraint rather than loud blockbuster brass, war drums, or overwhelming orchestral climaxes).",
-    "- VISUAL CADENCE & VARIETY (needsImage + imageFocus): Treat this as a prestige literary novel, NOT a picture book! Set needsImage=true on ONLY 2 to 3 scenes in a 5-scene chapter (skipping the rest so images feel earned). Vary imageFocus deliberately: at least HALF of illustrated scenes MUST be imageFocus='environment' (atmospheric landscapes, architecture, objects, weather, empty locations, or tiny distant figures — NOT close-ups of people!). Only use imageFocus='character' or 'moment' when seeing specific characters genuinely serves the story beat.",
-    "- TEMPORAL CHARACTER EVOLUTION (characterStates): For every scene where recurring characters appear, record their current story-time condition in characterStates (attire, pine pitch, road dust, soot, torn palms, bloodstained bandages, missing cloak) so their look evolves accurately across the book's timeline. Leave characterNames empty on imageFocus='environment' scenes.",
-    "- Guard against BOTH over-intense blockbuster action tropes AND goofy/quirky comedy tropes.",
+    "- DIEGETIC MUSIC & GENRE FIDELITY (HIGHEST PRIORITY): If the prose explicitly describes music playing in the scene (for example: pounding nightclub dance music with a bass line and grace notes, a jazz trio in a lounge, a vinyl record in a kitchen, a folk fiddler, a synth club), HONOR THAT EXACT MUSICAL GENRE AND ENERGY! Mix it cleanly so it remains pleasant while reading, but NEVER substitute a completely different genre (such as turning club dance music into a cello piece).",
+    "- AUDIO MODE ('score' | 'ambience' | 'silence'): Choose honestly like a master film sound designer:",
+    "  * 'score': When music (diegetic or underscore) genuinely elevates rhythm, emotion, atmosphere, warmth, dread, or momentum. Match the book's musicalPalette and the scene's actual energy (restrained and smooth enough for reading, yet true to the genre and emotional voltage).",
+    "  * 'ambience': When full melody would distract, use an ultra-minimal, crystal-clear atmospheric texture built from THIS book's own sonic palette (1/5 to 1.5/5 density: e.g. warm filtered sub-bass thrum, airy analog pad, sparse acoustic harmonic — never muddy synthetic foley noise).",
+    "  * 'silence': Use deliberately when complete quiet makes a scene hit harder (e.g. a breathless shock hush, stark dry dialogue, sterile clinical tension, or an intimate quiet pause where ANY background audio feels forced). Do not overuse silence, and do not fear it when earned.",
+    "- VISUAL CADENCE & VARIETY (needsImage + imageFocus): Treat this as a curated illustrated edition, not a picture book. Only set needsImage=true when a scene has a genuinely compelling visual moment, setting reveal, or emotional anchor (typically 1 to 3 scenes in a multi-scene chapter; 0 or 1 on a very short single-paragraph scene where text alone is punchier). Vary imageFocus: include 'environment' frames (locations, lighting, objects, weather, architecture) alongside 'character' or 'moment' frames when people are central.",
+    "- TEMPORAL CHARACTER EVOLUTION (characterStates): For every scene where recurring characters appear, record their current story-time condition in characterStates (attire, wear, posture, lighting, props) so their look evolves accurately across the book's timeline. Leave characterNames empty on imageFocus='environment' scenes.",
+    "- Avoid BOTH cliché blockbuster trailer bombast AND cartoonish sitcom parody unless the prose genuinely calls for it.",
     `- Align each scene's brief.recommendedSeconds to that scene's word count at ${params.readingWpm} WPM, clamped to ${params.minSeconds}s (${minLabel})..${params.maxSeconds}s (${maxLabel}).`,
     `- Vocal setting (for score scenes): ${params.vocalMode === "vocal" ? "Vocal allowed" : "Strictly instrumental"}.`,
     `- Total length: ${totalWords} words.`,
@@ -538,19 +542,21 @@ function buildAudioPromptFromSpec(spec: {
     const cue =
       spec.musicalBrief?.ambienceCue?.trim() ||
       spec.musicalBrief?.promptBrief?.trim() ||
-      "Quiet, open, airy minimal acoustic atmosphere evoking the scene's natural stillness.";
+      "Quiet, clean, minimal atmospheric texture evoking the scene's physical space and mood.";
     const mood = spec.musicalBrief?.mood?.trim() || "Quiet, clear, grounded stillness";
+    const instruments = spec.musicalBrief?.instrumentation?.trim();
     const lines: string[] = [
-      "Compose an ultra-minimal, crystal-clear atmospheric instrumental underscore designed to sit quietly beneath reading prose (modern European chamber minimalism with transparent acoustic space).",
+      "Compose an ultra-minimal, crystal-clear atmospheric instrumental underscore designed to sit quietly beneath reading prose, tailored authentically to the scene's genre and setting.",
       lengthDirective,
-      "Strictly instrumental only: no vocals, no lyrics, no drums, no percussion, no heavy bass rumble, and no dramatic swells.",
-      "PRODUCTION CLARITY (CRITICAL): Use clean, natural, bright, open acoustic studio acoustics — soft sustained cello harmonics, whisper-quiet sparse felt piano notes, and delicate airy strings. Maintain continuous gentle audible presence from the very first second through the end so there are NEVER extended silent gaps or long dead-air fade-outs. Strictly avoid muffled underwater low-pass filtering, murky sub-bass drones, swirling phaser artifacts, or distorted synthetic noise trying to mimic raw sound effects.",
+      "Strictly instrumental only: no vocals, no lyrics, and no sudden loud spikes.",
+      "PRODUCTION CLARITY & CONTINUITY (CRITICAL): Use clean, natural, transparent studio fidelity matching this book's sonic world (never force unrelated instruments). Maintain continuous gentle audible presence from 0:00 through the end so there are NEVER extended silent gaps or long dead-air fade-outs. Strictly avoid murky underwater low-pass muddiness, swirling phaser artifacts, or distorted synthetic noise trying to mimic raw foley.",
       `Atmospheric mood: ${mood}`,
-      `Scene atmosphere inspiration: ${cue}`,
-      "Keep energy ceiling at 1/5: transparent, spacious, unhurried, and deeply pleasant for focused reading.",
+      ...(instruments ? [`Sonic textures: ${instruments}`] : []),
+      `Scene atmosphere focus: ${cue}`,
+      "Keep energy ceiling low (1/5 to 1.5/5): spacious, steady, and unobtrusive for focused reading.",
     ];
     if (spec.musicalPalette?.trim()) {
-      lines.push(`Book sonic palette (stay inside this acoustic world): ${spec.musicalPalette.trim()}`);
+      lines.push(`Book sonic palette (stay inside this sonic world): ${spec.musicalPalette.trim()}`);
     }
     if (spec.previousSceneNote?.trim()) {
       lines.push(
@@ -575,10 +581,10 @@ function buildAudioPromptFromSpec(spec: {
       : "Strictly instrumental only: no vocals, no lyrics, no singing, no spoken word.";
 
   const lines: string[] = [
-    "Compose a subtle, understated custom reading underscore paced to match the author's intended tone and emotional stakes.",
+    "Compose a custom instrumental soundtrack cue tailored authentically to this scene's exact genre, setting, diegetic music cues, and emotional stakes.",
     lengthDirective,
     vocalDirective,
-    "READING SUBTLETY & CONTINUITY (CRITICAL): Mix softly and intimately so the music supports focused reading without overpowering the prose. Keep overall intensity restrained (1.5/5 to 3/5 ceiling, even during tense or urgent scenes): favor warm chamber strings, solo cello, muted viola, soft felt piano, subtle acoustic textures, and restrained dark pulses with open space. Maintain continuous audible presence from 0:00 through the end with zero long silent pauses or extended dead-air fade-outs so looped playback stays uninterrupted. Avoid booming trailer brass, hammering war drums, loud cymbal crashes, or dense wall-of-sound climaxes.",
+    "READING MIX & CONTINUITY (CRITICAL): Stay 100% faithful to the musical genre and instruments specified in the Musical Brief below (whether club dance bass, jazz noir, analog synth, indie acoustic, folk, or orchestral — never substitute a different genre). Mix cleanly with smooth, ear-friendly dynamics so the reader stays immersed without fatigue, and maintain continuous audible presence from 0:00 through the end with zero long silent pauses or dead-air fade-outs so looped playback stays uninterrupted.",
   ];
   if (spec.musicalPalette?.trim()) {
     lines.push(

@@ -1162,6 +1162,21 @@ test("v2.0 Books -> Chapters -> Scenes automated pipeline, selective end-of-scen
   );
   assert.equal(imgServe.status, 200);
 
+  // Reset book context wipes artStyle, musicalPalette, characters, and storySummary while preserving chapters
+  const resetRes = await resonare.app.request(`/api/books/${book.id}/reset-context`, {
+    method: "POST",
+    headers: bearerHeaders,
+    body: JSON.stringify({ reproduce: false }),
+  });
+  assert.equal(resetRes.status, 200);
+  const { book: afterReset } = (await resetRes.json()) as {
+    book: { artStyle: string; musicalPalette: string; characters: unknown[]; chapters: unknown[] };
+  };
+  assert.equal(afterReset.artStyle, "");
+  assert.equal(afterReset.musicalPalette, "");
+  assert.equal(afterReset.characters.length, 0);
+  assert.equal(afterReset.chapters.length, 1);
+
   // Delete book cleans up all scene audio and image files on disk
   const audioDisk = path.join(dir, "audio", chapter.scenes[0].audioTake!.audioFilename);
   const imgDisk = path.join(dir, "images", chapter.scenes[0].imageTake!.filename);

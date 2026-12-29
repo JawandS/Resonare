@@ -92,6 +92,62 @@ function saveReadingPosition(pos: SavedReadingPosition): void {
   }
 }
 
+type InspectorTab = "series" | "book" | "chapter" | "scene";
+type PromptTab = "music" | "image";
+
+function IconCopy() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <rect x="7" y="7" width="9" height="9" stroke="currentColor" strokeWidth="1.6" />
+      <path d="M13 7V4H4v9h3" stroke="currentColor" strokeWidth="1.6" />
+    </svg>
+  );
+}
+
+function IconCheckSmall() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d="M4.5 10.5 8.2 14.2 15.8 6.2" stroke="currentColor" strokeWidth="1.75" />
+    </svg>
+  );
+}
+
+async function copyPromptText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fallback below
+  }
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(area);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function formatSongPlanLines(plan: string): string[] {
+  return plan
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => {
+      if (!line) return false;
+      const stripped = line.replace(/^>\s?/, "");
+      return !/^(is_full_song|is_instrumental|mosic|duration_secs|bpm)\s*:/i.test(stripped);
+    })
+    .map((line) => line.replace(/^#{1,6}\s+/, "").replace(/^>\s?/, "").replace(/\*\*/g, ""));
+}
+
 function audioModeBadge(mode: ChapterScene["audioMode"]): string {
   if (mode === "ambience") return "Ambience";
   if (mode === "silence") return "Silence";
@@ -149,10 +205,22 @@ export function ChapterReader({
   const [samples, setSamples] = useState<ReadingSample[]>([]);
   const [savingWpm, setSavingWpm] = useState(false);
   const [savedWpm, setSavedWpm] = useState<number | null>(null);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("book");
+  const [inspectorChapterId, setInspectorChapterId] = useState<string>("");
+  const [inspectorSceneId, setInspectorSceneId] = useState<string>("");
+  const [promptTarget, setPromptTarget] = useState<{
+    chapterId: string;
+    sceneId: string;
+    tab: PromptTab;
+    audioTakeId: string | null;
+    imageTakeId: string | null;
+  } | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const engineRef = useRef<CrossfadeAudioEngine | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const infoDialogRef = useRef<HTMLDialogElement | null>(null);
+  const promptDialogRef = useRef<HTMLDialogElement | null>(null);
   const sceneRefs = useRef<Map<string, HTMLElement>>(new Map());
   const chapterRefs = useRef<Map<string, HTMLElement>>(new Map());
 
@@ -195,10 +263,11 @@ export function ChapterReader({
   activeAudioUrlRef.current = activeAudioUrl;
   hasAnyAudioRef.current = hasAnyAudio;
 
-  // Close director notes modal if leaving debug mode
+  // Close director notes & prompt modals if leaving debug mode
   useEffect(() => {
-    if (!debugMode && infoDialogRef.current?.open) {
-      infoDialogRef.current.close();
+    if (!debugMode) {
+      if (infoDialogRef.current?.open) infoDialogRef.current.close();
+      if (promptDialogRef.current?.open) promptDialogRef.current.close();
     }
   }, [debugMode]);
 
@@ -653,6 +722,87 @@ export function ChapterReader({
   const showAuthorTools = debugMode && canEdit;
   const dockVisible = controlsVisible || debugMode;
 
+  const openContextInspector = (
+    tab?: InspectorTab,
+    target?: { chapterId?: string; sceneId?: string },
+  ) => {
+    const chId = target?.chapterId ?? activeChapter?.id ?? chapters[0]?.id ?? "";
+    const scId = target?.sceneId ?? activeScene?.id ?? flatScenes[0]?.scene.id ?? "";
+    setInspectorChapterId(chId);
+    setInspectorSceneId(scId);
+    setInspectorTab(tab ?? (series ? "series" : "book"));
+    if (promptDialogRef.current?.open) promptDialogRef.current.close();
+    infoDialogRef.current?.showModal();
+  };
+
+  const openPromptModal = (chapterId: string, scene: ChapterScene, tab: PromptTab) => {
+    setPromptTarget({
+      chapterId,
+      sceneId: scene.id,
+      tab,
+      audioTakeId: scene.audioTake?.id ?? scene.audioTakes.at(-1)?.id ?? null,
+      imageTakeId: scene.imageTake?.id ?? scene.imageTakes.at(-1)?.id ?? null,
+    });
+    setCopiedKey(null);
+    if (infoDialogRef.current?.open) infoDialogRef.current.close();
+    promptDialogRef.current?.showModal();
+  };
+
+  const handleCopyPrompt = async (key: string, text: string) => {
+    if (!text.trim()) return;
+    const ok = await copyPromptText(text);
+    if (ok) {
+      setCopiedKey(key);
+      window.setTimeout(() => {
+        setCopiedKey((prev) => (prev === key ? null : prev));
+      }, 1600);
+    }
+  };
+
+  const inspectedChapter =
+    chapters.find((c) => c.id === inspectorChapterId) ?? activeChapter ?? chapters[0] ?? null;
+  const inspectedSceneEntry =
+    flatScenes.find((f) => f.scene.id === inspectorSceneId) ?? activeEntry ?? flatScenes[0] ?? null;
+
+  const visualMediaItems = useMemo(() => {
+    const items: Array<{ chapter: Chapter; scene: ChapterScene }> = [];
+    for (const ch of chapters) {
+      for (const sc of ch.scenes) {
+        if (sc.imageTake || sc.needsImage) {
+          items.push({ chapter: ch, scene: sc });
+        }
+      }
+    }
+    return items;
+  }, [chapters]);
+
+  const promptModalEntry = useMemo(() => {
+    if (!promptTarget) return null;
+    return flatScenes.find((f) => f.scene.id === promptTarget.sceneId) ?? null;
+  }, [flatScenes, promptTarget]);
+
+  const promptAudioTake = useMemo(() => {
+    if (!promptModalEntry || !promptTarget) return null;
+    const sc = promptModalEntry.scene;
+    return (
+      sc.audioTakes.find((t) => t.id === promptTarget.audioTakeId) ??
+      sc.audioTake ??
+      sc.audioTakes.at(-1) ??
+      null
+    );
+  }, [promptModalEntry, promptTarget]);
+
+  const promptImageTake = useMemo(() => {
+    if (!promptModalEntry || !promptTarget) return null;
+    const sc = promptModalEntry.scene;
+    return (
+      sc.imageTakes.find((i) => i.id === promptTarget.imageTakeId) ??
+      sc.imageTake ??
+      sc.imageTakes.at(-1) ??
+      null
+    );
+  }, [promptModalEntry, promptTarget]);
+
   return (
     <div className="chapter-workspace">
       {/* Auto-hiding Floating Play/Pause Control (anchored rightmost so Play/Pause never shifts in Debug Mode) */}
@@ -665,10 +815,10 @@ export function ChapterReader({
             <button
               type="button"
               className="icon-btn reader-fab"
-              aria-label="Open director notes and cast visual identities"
-              title="Director notes & cast visual identities"
+              aria-label="Open granular context inspector"
+              title="Inspect Series, Book, Chapter, and Scene context"
               tabIndex={dockVisible ? 0 : -1}
-              onClick={() => infoDialogRef.current?.showModal()}
+              onClick={() => openContextInspector()}
             >
               {icons.info}
             </button>
@@ -864,6 +1014,31 @@ export function ChapterReader({
                             </div>
                           )}
 
+                          {debugMode && (
+                            <div className="scene-debug-strip">
+                              <div className="scene-debug-meta tabular">
+                                <span className="scene-debug-title">
+                                  #{scene.position} {scene.title}
+                                </span>
+                                <span className="scene-debug-tag">
+                                  {audioModeBadge(scene.audioMode)}
+                                  {scene.audioTake?.durationSeconds
+                                    ? ` · ${formatDuration(scene.audioTake.durationSeconds)}`
+                                    : ""}
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                className="icon-btn icon-btn-sm"
+                                aria-label={`Inspect music prompt for ${scene.title}`}
+                                title="Inspect exact music prompt & brief"
+                                onClick={() => openPromptModal(ch.id, scene, "music")}
+                              >
+                                {icons.info}
+                              </button>
+                            </div>
+                          )}
+
                           <div className="chapter-prose">
                             {paragraphs.map((p, pIdx) => (
                               <p key={pIdx}>{p}</p>
@@ -880,6 +1055,22 @@ export function ChapterReader({
                                   loading="lazy"
                                 />
                               </div>
+                              {debugMode && (
+                                <figcaption className="artwork-debug-strip tabular">
+                                  <span className="scene-debug-tag">
+                                    Image · {scene.imageFocus} · v{scene.imageTake.version}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="icon-btn icon-btn-sm"
+                                    aria-label={`Inspect image prompt for ${scene.title}`}
+                                    title="Inspect exact image prompt & character state"
+                                    onClick={() => openPromptModal(ch.id, scene, "image")}
+                                  >
+                                    {icons.info}
+                                  </button>
+                                </figcaption>
+                              )}
                             </figure>
                           )}
                         </section>
@@ -906,7 +1097,7 @@ export function ChapterReader({
         </article>
       </div>
 
-      {/* Real Modal Dialog for Debug Director Notes & Cast Identities */}
+      {/* Granular Context Inspector Modal (Series / Book / Chapter / Scene) */}
       <dialog
         ref={infoDialogRef}
         className="cost-dialog"
@@ -914,179 +1105,931 @@ export function ChapterReader({
         {...({ closedby: "any" } as Record<string, string>)}
       >
         <div className="cost-dialog-head">
-          <h1 id="director-notes-modal-title">{book.title} · Debug Notes</h1>
+          <h1 id="director-notes-modal-title">Context Inspector</h1>
           <div className="cost-dialog-actions">
-            {showAuthorTools && !producingChapter && (
-              <>
-                <button
-                  type="button"
-                  className="btn-quiet"
-                  onClick={() => {
-                    void onResetBookContext(false);
-                  }}
-                >
-                  Reset Context
-                </button>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => {
-                    infoDialogRef.current?.close();
-                    void onResetBookContext(true);
-                  }}
-                >
-                  Reset &amp; Rebuild
-                </button>
-              </>
-            )}
             <button
               type="button"
               className="icon-btn"
-              aria-label="Close debug notes"
+              aria-label="Close context inspector"
               onClick={() => infoDialogRef.current?.close()}
             >
               {icons.close}
             </button>
           </div>
         </div>
+
+        <div className="inspector-tablist" role="tablist" aria-label="Context granularity">
+          {(
+            [
+              { id: "series", label: "Series" },
+              { id: "book", label: "Book & Media" },
+              { id: "chapter", label: "Chapter" },
+              { id: "scene", label: "Scene & Prompts" },
+            ] as Array<{ id: InspectorTab; label: string }>
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              id={`inspector-tab-${t.id}`}
+              className="inspector-tab"
+              aria-selected={inspectorTab === t.id}
+              onClick={() => setInspectorTab(t.id)}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
         <div className="cost-dialog-content">
-          {showAuthorTools && onAssignBookSeries && (
-            <div className="director-note-row">
-              <div className="director-note-head">
-                <strong>Series</strong>
-                {series && onResetSeriesContext && !producingChapter && (
-                  <button
-                    type="button"
-                    className="btn-quiet book-cat-btn"
-                    onClick={() => void onResetSeriesContext(series.id, false)}
-                  >
-                    Reset Series Context
-                  </button>
-                )}
-              </div>
-              <div className="series-assign-row">
-                <select
-                  aria-label="Assign book to series"
-                  className="input"
-                  value={book.seriesId ?? ""}
-                  onChange={(e) => {
-                    const nextId = e.target.value || null;
-                    void onAssignBookSeries(book.id, nextId);
-                  }}
-                >
-                  <option value="">Standalone book</option>
-                  {allSeries.map((ser) => (
-                    <option key={ser.id} value={ser.id}>
-                      {ser.title}
-                    </option>
-                  ))}
-                </select>
-                {book.seriesId && (
-                  <label className="series-pos-field">
-                    <span className="series-pos-label">Book #</span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={99}
-                      className="input series-pos-input tabular"
-                      value={book.seriesPosition ?? 1}
+          {inspectorTab === "series" && (
+            <div role="tabpanel" aria-labelledby="inspector-tab-series" className="inspector-panel">
+              {showAuthorTools && onAssignBookSeries && (
+                <div className="director-note-row">
+                  <div className="director-note-head">
+                    <strong>Series Membership</strong>
+                    {series && onResetSeriesContext && !producingChapter && (
+                      <button
+                        type="button"
+                        className="btn-quiet book-cat-btn"
+                        onClick={() => void onResetSeriesContext(series.id, false)}
+                      >
+                        Reset Series Context
+                      </button>
+                    )}
+                  </div>
+                  <div className="series-assign-row">
+                    <select
+                      aria-label="Assign book to series"
+                      className="input"
+                      value={book.seriesId ?? ""}
                       onChange={(e) => {
-                        const pos = Number(e.target.value);
-                        if (Number.isFinite(pos) && pos >= 1) {
-                          void onAssignBookSeries(book.id, book.seriesId, pos);
-                        }
+                        const nextId = e.target.value || null;
+                        void onAssignBookSeries(book.id, nextId);
                       }}
-                    />
-                  </label>
+                    >
+                      <option value="">Standalone book</option>
+                      {allSeries.map((ser) => (
+                        <option key={ser.id} value={ser.id}>
+                          {ser.title}
+                        </option>
+                      ))}
+                    </select>
+                    {book.seriesId && (
+                      <label className="series-pos-field">
+                        <span className="series-pos-label">Book #</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={99}
+                          className="input series-pos-input tabular"
+                          value={book.seriesPosition ?? 1}
+                          onChange={(e) => {
+                            const pos = Number(e.target.value);
+                            if (Number.isFinite(pos) && pos >= 1) {
+                              void onAssignBookSeries(book.id, book.seriesId, pos);
+                            }
+                          }}
+                        />
+                      </label>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {!series ? (
+                <p className="director-note-copy">
+                  This book is standalone. Assign it to a series to share visual style, sonic
+                  palette, recurring cast likenesses, and prior-book continuity across volumes.
+                </p>
+              ) : (
+                <>
+                  <div className="director-note-row">
+                    <div className="director-note-head tabular">
+                      <strong>{series.title}</strong>
+                      <span>
+                        Book {book.seriesPosition ?? 1} of {series.bookCount}
+                      </span>
+                    </div>
+                    {series.synopsis && <p className="director-note-copy">{series.synopsis}</p>}
+                  </div>
+
+                  <div className="director-note-row">
+                    <div className="director-note-head">
+                      <strong>Series Art Style</strong>
+                    </div>
+                    <p className="director-note-copy">
+                      {series.artStyle || "Not established yet (populated from Book 1 analysis)."}
+                    </p>
+                  </div>
+
+                  <div className="director-note-row">
+                    <div className="director-note-head">
+                      <strong>Series Sonic Palette</strong>
+                    </div>
+                    <p className="director-note-copy">
+                      {series.musicalPalette || "Not established yet (populated from Book 1 analysis)."}
+                    </p>
+                  </div>
+
+                  <div className="director-note-row">
+                    <div className="director-note-head">
+                      <strong>Books in Series ({series.books.length})</strong>
+                    </div>
+                    <div className="character-id-list">
+                      {series.books.map((sb) => (
+                        <div key={sb.id} className="character-id-entry">
+                          <div className="director-note-head tabular">
+                            <strong>
+                              Book {sb.seriesPosition}: {sb.title}
+                              {sb.id === book.id ? " (Current)" : ""}
+                            </strong>
+                            <span>
+                              {sb.chapterCount} {sb.chapterCount === 1 ? "chapter" : "chapters"}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {series.priorBookDigests.length > 0 && (
+                    <div className="director-note-row">
+                      <div className="director-note-head">
+                        <strong>Prior-Book Continuity Carried Forward</strong>
+                      </div>
+                      <div className="character-id-list">
+                        {series.priorBookDigests.map((dig, idx) => (
+                          <div key={idx} className="character-id-entry">
+                            <p className="director-note-copy">
+                              <strong>{dig.bookTitle}:</strong> {dig.storySummary}
+                            </p>
+                            {dig.endingTone && (
+                              <p className="director-note-copy">
+                                <strong>Ending Tone:</strong> {dig.endingTone}
+                              </p>
+                            )}
+                            {dig.lastSceneTitle && (
+                              <p className="director-note-copy">
+                                <strong>Final Audio State:</strong> {dig.lastSceneTitle} (
+                                {dig.lastSceneAudioMode ?? "score"}
+                                {dig.lastSceneMood ? ` · ${dig.lastSceneMood}` : ""})
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {series.inheritedCharacters.length > 0 && (
+                    <div className="director-note-row">
+                      <div className="director-note-head">
+                        <strong>
+                          Series Recurring Cast ({series.inheritedCharacters.length})
+                        </strong>
+                      </div>
+                      <div className="character-id-list">
+                        {series.inheritedCharacters.map((ch) => {
+                          const hasRef = ch.states.some((st) => Boolean(st.referenceImageFilename));
+                          return (
+                            <div key={`${ch.bookId}-${ch.id}`} className="character-id-entry">
+                              <p className="director-note-copy">
+                                <strong>{ch.name}</strong>{" "}
+                                <span className="character-id-code">
+                                  ({ch.bookId === book.id ? "This book" : "Inherited"}
+                                  {hasRef ? " · Portrait locked" : ""})
+                                </span>
+                                : {ch.visualProfile}
+                              </p>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          {inspectorTab === "book" && (
+            <div role="tabpanel" aria-labelledby="inspector-tab-book" className="inspector-panel">
+              <div className="director-note-row">
+                <div className="director-note-head tabular">
+                  <strong>{book.title}</strong>
+                  <span>
+                    {book.readingWpm} WPM · {chapters.length}{" "}
+                    {chapters.length === 1 ? "chapter" : "chapters"}
+                    {canEdit && book.totalCostUsd > 0 ? ` · ${formatUsd(book.totalCostUsd)}` : ""}
+                  </span>
+                </div>
+                {book.synopsis && <p className="director-note-copy">{book.synopsis}</p>}
+                {showAuthorTools && !producingChapter && (
+                  <div className="inspector-inline-actions">
+                    <button
+                      type="button"
+                      className="btn-quiet book-cat-btn"
+                      onClick={() => void onResetBookContext(false)}
+                    >
+                      Reset Book Context
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-quiet book-cat-btn"
+                      onClick={() => {
+                        infoDialogRef.current?.close();
+                        void onResetBookContext(true);
+                      }}
+                    >
+                      Reset &amp; Rebuild
+                    </button>
+                  </div>
                 )}
               </div>
-              {series?.artStyle && (
+
+              <div className="director-note-row">
+                <div className="director-note-head">
+                  <strong>Book Art Style</strong>
+                </div>
                 <p className="director-note-copy">
-                  <strong>Series Art Style:</strong> {series.artStyle}
+                  {book.artStyle ||
+                    (series?.artStyle ? `Inherited from series: ${series.artStyle}` : "None yet.")}
                 </p>
-              )}
-              {series?.musicalPalette && (
+              </div>
+
+              <div className="director-note-row">
+                <div className="director-note-head">
+                  <strong>Book Sonic Palette</strong>
+                </div>
                 <p className="director-note-copy">
-                  <strong>Series Sonic Palette:</strong> {series.musicalPalette}
+                  {book.musicalPalette ||
+                    (series?.musicalPalette
+                      ? `Inherited from series: ${series.musicalPalette}`
+                      : "None yet.")}
                 </p>
+              </div>
+
+              <div className="director-note-row">
+                <div className="director-note-head">
+                  <strong>Cast Visual Identities ({book.characters.length})</strong>
+                </div>
+                {book.characters.length === 0 ? (
+                  <p className="director-note-copy">No recurring characters tracked for this book.</p>
+                ) : (
+                  <div className="character-id-list">
+                    {book.characters.map((ch) => (
+                      <div key={ch.id} className="character-id-entry">
+                        <p className="director-note-copy">
+                          <strong>{ch.name}</strong>{" "}
+                          <span className="character-id-code">({ch.id})</span>: {ch.visualProfile}
+                        </p>
+                        {ch.states && ch.states.length > 0 && (
+                          <div className="character-state-timeline">
+                            {ch.states.map((st) => (
+                              <p key={st.id} className="director-note-copy character-state-line">
+                                <span className="character-id-code">
+                                  Ch.{st.chapterPosition} Sc.{st.scenePosition} · {st.stateLabel}
+                                  {st.referenceImageFilename ? " · Portrait Anchor" : ""}
+                                </span>
+                                {st.appearanceDelta ? `: ${st.appearanceDelta}` : ""}
+                              </p>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="director-note-row">
+                <div className="director-note-head">
+                  <strong>Visual Media ({visualMediaItems.length})</strong>
+                </div>
+                {visualMediaItems.length === 0 ? (
+                  <p className="director-note-copy">No visual illustrations assigned in this book.</p>
+                ) : (
+                  <div className="visual-media-list">
+                    {visualMediaItems.map(({ chapter: vCh, scene: vSc }) => (
+                      <div key={vSc.id} className="visual-media-row">
+                        {vSc.imageTake ? (
+                          <img
+                            className="visual-media-thumb"
+                            src={api.chapterSceneImageUrl(vSc.id, vSc.imageTake.id)}
+                            alt={vSc.title}
+                            loading="lazy"
+                          />
+                        ) : (
+                          <div className="visual-media-thumb visual-media-placeholder">
+                            {vSc.imageStatus}
+                          </div>
+                        )}
+                        <div className="visual-media-info">
+                          <div className="director-note-head tabular">
+                            <strong>
+                              Ch.{vCh.position} Sc.{vSc.position} · {vSc.title}
+                            </strong>
+                            <span>{vSc.imageFocus}</span>
+                          </div>
+                          {vSc.visualCue && (
+                            <p className="director-note-copy">{vSc.visualCue}</p>
+                          )}
+                          <div className="inspector-inline-actions">
+                            <button
+                              type="button"
+                              className="btn-quiet book-cat-btn"
+                              onClick={() => openPromptModal(vCh.id, vSc, "image")}
+                            >
+                              Image Prompt
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-quiet book-cat-btn"
+                              onClick={() => openPromptModal(vCh.id, vSc, "music")}
+                            >
+                              Music Prompt
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {inspectorTab === "chapter" && (
+            <div role="tabpanel" aria-labelledby="inspector-tab-chapter" className="inspector-panel">
+              {chapters.length > 1 && (
+                <div className="field">
+                  <label htmlFor="inspector-chapter-select">Inspect Chapter</label>
+                  <select
+                    id="inspector-chapter-select"
+                    className="input"
+                    value={inspectedChapter?.id ?? ""}
+                    onChange={(e) => setInspectorChapterId(e.target.value)}
+                  >
+                    {chapters.map((ch) => (
+                      <option key={ch.id} value={ch.id}>
+                        Ch.{ch.position}: {ch.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               )}
-            </div>
-          )}
-          {book.artStyle && (
-            <div className="director-note-row">
-              <div className="director-note-head">
-                <strong>Book Art Style</strong>
-              </div>
-              <p className="director-note-copy">{book.artStyle}</p>
-            </div>
-          )}
-          {book.musicalPalette && (
-            <div className="director-note-row">
-              <div className="director-note-head">
-                <strong>Book Sonic Palette</strong>
-              </div>
-              <p className="director-note-copy">{book.musicalPalette}</p>
-            </div>
-          )}
-          {book.characters.length > 0 && (
-            <div className="director-note-row">
-              <div className="director-note-head">
-                <strong>Cast Visual Identities ({book.characters.length})</strong>
-              </div>
-              <div className="character-id-list">
-                {book.characters.map((ch) => (
-                  <div key={ch.id} className="character-id-entry">
+
+              {inspectedChapter && (
+                <>
+                  <div className="director-note-row">
+                    <div className="director-note-head tabular">
+                      <strong>{inspectedChapter.title}</strong>
+                      <span>
+                        {inspectedChapter.scenes.length} scenes
+                        {canEdit && inspectedChapter.totalCostUsd > 0
+                          ? ` · ${formatUsd(inspectedChapter.totalCostUsd)}`
+                          : ""}
+                      </span>
+                    </div>
+                    {inspectedChapter.direction && (
+                      <p className="director-note-copy">
+                        <strong>Direction:</strong> {inspectedChapter.direction}
+                      </p>
+                    )}
                     <p className="director-note-copy">
-                      <strong>{ch.name}</strong>{" "}
-                      <span className="character-id-code">({ch.id})</span>: {ch.visualProfile}
+                      <strong>Story Summary:</strong>{" "}
+                      {inspectedChapter.storySummary || "Not recorded yet."}
                     </p>
-                    {ch.states && ch.states.length > 0 && (
-                      <div className="character-state-timeline">
-                        {ch.states.map((st) => (
-                          <p key={st.id} className="director-note-copy character-state-line">
-                            <span className="character-id-code">
-                              Ch.{st.chapterPosition} Sc.{st.scenePosition} · {st.stateLabel}
+                    <p className="director-note-copy">
+                      <strong>Ending Tone (carried to next chapter):</strong>{" "}
+                      {inspectedChapter.endingTone || "Not recorded yet."}
+                    </p>
+                  </div>
+
+                  <div className="director-note-row">
+                    <div className="director-note-head">
+                      <strong>Scene Plan ({inspectedChapter.scenes.length})</strong>
+                    </div>
+                    <div className="character-id-list">
+                      {inspectedChapter.scenes.map((sc) => (
+                        <div key={sc.id} className="character-id-entry">
+                          <div className="director-note-head tabular">
+                            <strong>
+                              #{sc.position} {sc.title}
+                            </strong>
+                            <span>
+                              {audioModeBadge(sc.audioMode)}
+                              {sc.audioTake?.durationSeconds
+                                ? ` (${formatDuration(sc.audioTake.durationSeconds)})`
+                                : ""}{" "}
+                              · {sc.needsImage ? `Image (${sc.imageFocus})` : "No image"} ·{" "}
+                              {sc.wordCount}w
                             </span>
-                            {st.appearanceDelta ? `: ${st.appearanceDelta}` : ""}
-                          </p>
+                          </div>
+                          {sc.shiftReason && (
+                            <p className="director-note-copy">
+                              <strong>Shift:</strong> {sc.shiftReason}
+                            </p>
+                          )}
+                          {sc.audioRationale && (
+                            <p className="director-note-copy">{sc.audioRationale}</p>
+                          )}
+                          {sc.imageRationale && (
+                            <p className="director-note-copy">{sc.imageRationale}</p>
+                          )}
+                          <div className="inspector-inline-actions">
+                            <button
+                              type="button"
+                              className="btn-quiet book-cat-btn"
+                              onClick={() => openPromptModal(inspectedChapter.id, sc, "music")}
+                            >
+                              Music Prompt
+                            </button>
+                            {sc.needsImage && (
+                              <button
+                                type="button"
+                                className="btn-quiet book-cat-btn"
+                                onClick={() => openPromptModal(inspectedChapter.id, sc, "image")}
+                              >
+                                Image Prompt
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {inspectorTab === "scene" && (
+            <div role="tabpanel" aria-labelledby="inspector-tab-scene" className="inspector-panel">
+              {flatScenes.length > 1 && (
+                <div className="field">
+                  <label htmlFor="inspector-scene-select">Inspect Scene</label>
+                  <select
+                    id="inspector-scene-select"
+                    className="input"
+                    value={inspectedSceneEntry?.scene.id ?? ""}
+                    onChange={(e) => setInspectorSceneId(e.target.value)}
+                  >
+                    {flatScenes.map(({ chapter: fCh, scene: fSc }) => (
+                      <option key={fSc.id} value={fSc.id}>
+                        Ch.{fCh.position} Sc.{fSc.position}: {fSc.title} ({audioModeBadge(fSc.audioMode)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {inspectedSceneEntry && (() => {
+                const sc = inspectedSceneEntry.scene;
+                const ch = inspectedSceneEntry.chapter;
+                const musicPrompt = sc.audioTake?.prompt ?? "";
+                const imagePrompt = sc.imageTake?.prompt ?? "";
+                return (
+                  <>
+                    <div className="director-note-row">
+                      <div className="director-note-head tabular">
+                        <strong>
+                          Ch.{ch.position} Sc.{sc.position}: {sc.title}
+                        </strong>
+                        <span>
+                          {audioModeBadge(sc.audioMode)} · {sc.wordCount}w · target{" "}
+                          {formatDuration(sc.targetSeconds)}
+                        </span>
+                      </div>
+                      {sc.shiftReason && (
+                        <p className="director-note-copy">
+                          <strong>Shift Reason:</strong> {sc.shiftReason}
+                        </p>
+                      )}
+                      {sc.audioRationale && (
+                        <p className="director-note-copy">
+                          <strong>Audio Rationale:</strong> {sc.audioRationale}
+                        </p>
+                      )}
+                      {sc.imageRationale && (
+                        <p className="director-note-copy">
+                          <strong>Visual Rationale ({sc.needsImage ? sc.imageFocus : "skipped"}):</strong>{" "}
+                          {sc.imageRationale}
+                        </p>
+                      )}
+                    </div>
+
+                    {sc.musicalBrief && (
+                      <div className="director-note-row">
+                        <div className="director-note-head">
+                          <strong>Musical Brief</strong>
+                        </div>
+                        <dl className="brief-kv-list">
+                          {sc.musicalBrief.authorTone && (
+                            <div>
+                              <dt>Author Tone</dt>
+                              <dd>{sc.musicalBrief.authorTone}</dd>
+                            </div>
+                          )}
+                          {sc.musicalBrief.intensity && (
+                            <div>
+                              <dt>Intensity</dt>
+                              <dd>{sc.musicalBrief.intensity}</dd>
+                            </div>
+                          )}
+                          <div>
+                            <dt>Mood</dt>
+                            <dd>{sc.musicalBrief.mood}</dd>
+                          </div>
+                          <div>
+                            <dt>Tempo</dt>
+                            <dd>{sc.musicalBrief.tempoBpm}</dd>
+                          </div>
+                          <div>
+                            <dt>Instrumentation</dt>
+                            <dd>{sc.musicalBrief.instrumentation}</dd>
+                          </div>
+                          {sc.musicalBrief.avoid && (
+                            <div>
+                              <dt>Avoid</dt>
+                              <dd>{sc.musicalBrief.avoid}</dd>
+                            </div>
+                          )}
+                        </dl>
+                      </div>
+                    )}
+
+                    <div className="director-note-row">
+                      <div className="director-note-head">
+                        <strong>
+                          Exact Music Prompt
+                          {sc.audioTake ? ` (v${sc.audioTake.version})` : ""}
+                        </strong>
+                        {musicPrompt && (
+                          <button
+                            type="button"
+                            className="icon-btn icon-btn-sm"
+                            aria-label="Copy exact music prompt"
+                            title="Copy music prompt"
+                            onClick={() => void handleCopyPrompt(`ins-music-${sc.id}`, musicPrompt)}
+                          >
+                            {copiedKey === `ins-music-${sc.id}` ? <IconCheckSmall /> : <IconCopy />}
+                          </button>
+                        )}
+                      </div>
+                      {musicPrompt ? (
+                        <pre className="prompt-pre">{musicPrompt}</pre>
+                      ) : (
+                        <p className="director-note-copy">
+                          {sc.audioMode === "silence"
+                            ? "Deliberate silence: no music prompt generated."
+                            : "No generated audio take yet."}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="director-note-row">
+                      <div className="director-note-head">
+                        <strong>
+                          Exact Image Prompt
+                          {sc.imageTake ? ` (v${sc.imageTake.version} · ${sc.imageFocus})` : ""}
+                        </strong>
+                        {imagePrompt && (
+                          <button
+                            type="button"
+                            className="icon-btn icon-btn-sm"
+                            aria-label="Copy exact image prompt"
+                            title="Copy image prompt"
+                            onClick={() => void handleCopyPrompt(`ins-img-${sc.id}`, imagePrompt)}
+                          >
+                            {copiedKey === `ins-img-${sc.id}` ? <IconCheckSmall /> : <IconCopy />}
+                          </button>
+                        )}
+                      </div>
+                      {imagePrompt ? (
+                        <pre className="prompt-pre">{imagePrompt}</pre>
+                      ) : (
+                        <p className="director-note-copy">
+                          {sc.needsImage
+                            ? "No generated image take yet."
+                            : "No closing illustration selected for this scene."}
+                        </p>
+                      )}
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
+          )}
+        </div>
+      </dialog>
+
+      {/* Focused Prompt Info Modal (triggered directly from a scene or image in Debug Mode) */}
+      <dialog
+        ref={promptDialogRef}
+        className="cost-dialog"
+        aria-labelledby="prompt-info-modal-title"
+        {...({ closedby: "any" } as Record<string, string>)}
+      >
+        <div className="cost-dialog-head">
+          <h1 id="prompt-info-modal-title">
+            {promptModalEntry
+              ? `Ch.${promptModalEntry.chapter.position} Sc.${promptModalEntry.scene.position} · ${promptModalEntry.scene.title}`
+              : "Prompt Inspector"}
+          </h1>
+          <div className="cost-dialog-actions">
+            {promptModalEntry && (
+              <button
+                type="button"
+                className="btn-quiet book-cat-btn"
+                onClick={() =>
+                  openContextInspector("scene", {
+                    chapterId: promptModalEntry.chapter.id,
+                    sceneId: promptModalEntry.scene.id,
+                  })
+                }
+              >
+                All Context
+              </button>
+            )}
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Close prompt inspector"
+              onClick={() => promptDialogRef.current?.close()}
+            >
+              {icons.close}
+            </button>
+          </div>
+        </div>
+
+        {promptModalEntry && promptTarget && (
+          <>
+            <div className="inspector-tablist" role="tablist" aria-label="Prompt type">
+              <button
+                type="button"
+                role="tab"
+                id="prompt-tab-music"
+                className="inspector-tab"
+                aria-selected={promptTarget.tab === "music"}
+                onClick={() =>
+                  setPromptTarget((prev) => (prev ? { ...prev, tab: "music" } : prev))
+                }
+              >
+                Music Prompt
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="prompt-tab-image"
+                className="inspector-tab"
+                aria-selected={promptTarget.tab === "image"}
+                onClick={() =>
+                  setPromptTarget((prev) => (prev ? { ...prev, tab: "image" } : prev))
+                }
+              >
+                Image Prompt
+              </button>
+            </div>
+
+            <div className="cost-dialog-content">
+              {promptTarget.tab === "music" ? (
+                <div role="tabpanel" aria-labelledby="prompt-tab-music" className="inspector-panel">
+                  <div className="director-note-row">
+                    <div className="director-note-head tabular">
+                      <strong>
+                        {audioModeBadge(promptModalEntry.scene.audioMode)}
+                        {promptAudioTake?.durationSeconds
+                          ? ` · ${formatDuration(promptAudioTake.durationSeconds)}`
+                          : ""}
+                      </strong>
+                      <span>
+                        {promptModalEntry.scene.wordCount}w · target{" "}
+                        {formatDuration(promptModalEntry.scene.targetSeconds)}
+                        {canEdit && promptAudioTake && promptAudioTake.costUsd > 0
+                          ? ` · ${formatUsd(promptAudioTake.costUsd)}`
+                          : ""}
+                      </span>
+                    </div>
+                    {promptModalEntry.scene.audioRationale && (
+                      <p className="director-note-copy">{promptModalEntry.scene.audioRationale}</p>
+                    )}
+                    {promptModalEntry.scene.audioTakes.length > 1 && (
+                      <div className="inspector-inline-actions">
+                        {promptModalEntry.scene.audioTakes.map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            className={`btn-quiet book-cat-btn${
+                              promptAudioTake?.id === t.id ? " icon-btn-active" : ""
+                            }`}
+                            onClick={() =>
+                              setPromptTarget((prev) =>
+                                prev ? { ...prev, audioTakeId: t.id } : prev,
+                              )
+                            }
+                          >
+                            v{t.version}
+                          </button>
                         ))}
                       </div>
                     )}
                   </div>
-                ))}
-              </div>
-            </div>
-          )}
-          {chapters.map((ch) => (
-            <div key={ch.id} className="director-note-row">
-              <div className="director-note-head tabular">
-                <strong>{ch.title}</strong>
-                <span>
-                  {ch.scenes.length} scenes
-                  {canEdit && ch.totalCostUsd > 0 ? ` · ${formatUsd(ch.totalCostUsd)}` : ""}
-                </span>
-              </div>
-              {ch.scenes.map((sc) => (
-                <div key={sc.id} className="character-id-entry">
-                  <div className="director-note-head tabular">
-                    <strong>
-                      #{sc.position} {sc.title}
-                    </strong>
-                    <span>
-                      {audioModeBadge(sc.audioMode)}
-                      {sc.audioTake?.durationSeconds
-                        ? ` (${formatDuration(sc.audioTake.durationSeconds)})`
-                        : ""}{" "}
-                      · {sc.needsImage ? `Image (${sc.imageFocus})` : "No image"} · {sc.wordCount}w
-                    </span>
+
+                  <div className="director-note-row">
+                    <div className="director-note-head">
+                      <strong>
+                        Exact Prompt Sent to Lyria
+                        {promptAudioTake ? ` (v${promptAudioTake.version})` : ""}
+                      </strong>
+                      {promptAudioTake?.prompt && (
+                        <button
+                          type="button"
+                          className="icon-btn icon-btn-sm"
+                          aria-label="Copy exact music prompt"
+                          title="Copy music prompt"
+                          onClick={() =>
+                            void handleCopyPrompt("modal-music", promptAudioTake.prompt)
+                          }
+                        >
+                          {copiedKey === "modal-music" ? <IconCheckSmall /> : <IconCopy />}
+                        </button>
+                      )}
+                    </div>
+                    {promptAudioTake?.prompt ? (
+                      <pre className="prompt-pre">{promptAudioTake.prompt}</pre>
+                    ) : (
+                      <p className="director-note-copy">
+                        {promptModalEntry.scene.audioMode === "silence"
+                          ? "Deliberate silence: no music generation call was made for this scene."
+                          : "No audio take recorded for this scene yet."}
+                      </p>
+                    )}
                   </div>
-                  {sc.audioRationale && <p className="director-note-copy">{sc.audioRationale}</p>}
-                  {sc.imageRationale && <p className="director-note-copy">{sc.imageRationale}</p>}
+
+                  {promptModalEntry.scene.musicalBrief && (
+                    <div className="director-note-row">
+                      <div className="director-note-head">
+                        <strong>Director Musical Brief</strong>
+                      </div>
+                      <dl className="brief-kv-list">
+                        {promptModalEntry.scene.musicalBrief.authorTone && (
+                          <div>
+                            <dt>Author Tone</dt>
+                            <dd>{promptModalEntry.scene.musicalBrief.authorTone}</dd>
+                          </div>
+                        )}
+                        {promptModalEntry.scene.musicalBrief.intensity && (
+                          <div>
+                            <dt>Energy</dt>
+                            <dd>{promptModalEntry.scene.musicalBrief.intensity}</dd>
+                          </div>
+                        )}
+                        <div>
+                          <dt>Mood</dt>
+                          <dd>{promptModalEntry.scene.musicalBrief.mood}</dd>
+                        </div>
+                        <div>
+                          <dt>Tempo</dt>
+                          <dd>{promptModalEntry.scene.musicalBrief.tempoBpm}</dd>
+                        </div>
+                        <div>
+                          <dt>Instruments</dt>
+                          <dd>{promptModalEntry.scene.musicalBrief.instrumentation}</dd>
+                        </div>
+                        {promptModalEntry.scene.musicalBrief.avoid && (
+                          <div>
+                            <dt>Avoid</dt>
+                            <dd>{promptModalEntry.scene.musicalBrief.avoid}</dd>
+                          </div>
+                        )}
+                      </dl>
+                    </div>
+                  )}
+
+                  {promptAudioTake?.songPlan && (
+                    <div className="director-note-row">
+                      <div className="director-note-head">
+                        <strong>Lyria Song Plan</strong>
+                      </div>
+                      <div className="character-id-list">
+                        {formatSongPlanLines(promptAudioTake.songPlan).map((line, i) => (
+                          <p key={i} className="director-note-copy">
+                            {line}
+                          </p>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
-              ))}
+              ) : (
+                <div role="tabpanel" aria-labelledby="prompt-tab-image" className="inspector-panel">
+                  <div className="director-note-row">
+                    <div className="director-note-head tabular">
+                      <strong>
+                        {promptModalEntry.scene.needsImage
+                          ? `Illustration · ${promptModalEntry.scene.imageFocus}`
+                          : "No Illustration Selected"}
+                      </strong>
+                      <span>
+                        {promptImageTake ? `v${promptImageTake.version}` : promptModalEntry.scene.imageStatus}
+                        {canEdit && promptImageTake && promptImageTake.costUsd > 0
+                          ? ` · ${formatUsd(promptImageTake.costUsd)}`
+                          : ""}
+                      </span>
+                    </div>
+                    {promptModalEntry.scene.imageRationale && (
+                      <p className="director-note-copy">{promptModalEntry.scene.imageRationale}</p>
+                    )}
+                    {promptModalEntry.scene.visualCue && (
+                      <p className="director-note-copy">
+                        <strong>Visual Cue:</strong> {promptModalEntry.scene.visualCue}
+                      </p>
+                    )}
+                    {promptModalEntry.scene.imageTakes.length > 1 && (
+                      <div className="inspector-inline-actions">
+                        {promptModalEntry.scene.imageTakes.map((img) => (
+                          <button
+                            key={img.id}
+                            type="button"
+                            className={`btn-quiet book-cat-btn${
+                              promptImageTake?.id === img.id ? " icon-btn-active" : ""
+                            }`}
+                            onClick={() =>
+                              setPromptTarget((prev) =>
+                                prev ? { ...prev, imageTakeId: img.id } : prev,
+                              )
+                            }
+                          >
+                            v{img.version}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {promptImageTake && (
+                    <div className="artwork-frame">
+                      <img
+                        className="artwork-img"
+                        src={api.chapterSceneImageUrl(
+                          promptModalEntry.scene.id,
+                          promptImageTake.id,
+                        )}
+                        alt={promptModalEntry.scene.title}
+                      />
+                    </div>
+                  )}
+
+                  {promptModalEntry.scene.characterStates.length > 0 && (
+                    <div className="director-note-row">
+                      <div className="director-note-head">
+                        <strong>Scene Character States</strong>
+                      </div>
+                      <div className="character-id-list">
+                        {promptModalEntry.scene.characterStates.map((st, idx) => (
+                          <p key={idx} className="director-note-copy">
+                            <strong>{st.name}</strong> ({st.stateLabel}): {st.appearanceDelta}
+                          </p>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="director-note-row">
+                    <div className="director-note-head">
+                      <strong>
+                        Exact Image Prompt
+                        {promptImageTake ? ` (v${promptImageTake.version})` : ""}
+                      </strong>
+                      {promptImageTake?.prompt && (
+                        <button
+                          type="button"
+                          className="icon-btn icon-btn-sm"
+                          aria-label="Copy exact image prompt"
+                          title="Copy image prompt"
+                          onClick={() =>
+                            void handleCopyPrompt("modal-image", promptImageTake.prompt)
+                          }
+                        >
+                          {copiedKey === "modal-image" ? <IconCheckSmall /> : <IconCopy />}
+                        </button>
+                      )}
+                    </div>
+                    {promptImageTake?.prompt ? (
+                      <pre className="prompt-pre">{promptImageTake.prompt}</pre>
+                    ) : (
+                      <p className="director-note-copy">
+                        No image generation prompt recorded for this scene.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
-          ))}
-        </div>
+          </>
+        )}
       </dialog>
     </div>
   );

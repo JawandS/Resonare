@@ -1341,16 +1341,49 @@ test("series CRUD, public reads, cross-book context continuity, and safe unlink 
     "Book 2 character scene passes Book 1 portrait reference image",
   );
 
-  // BookReadBundle exposes nextBook / prevBook links across the series
+  // BookReadBundle exposes nextBook / prevBook links, series continuity digests, and exact scene prompts
   const readB1Res = await resonare.app.request(`/api/books/${book1.id}/read`);
   assert.equal(readB1Res.status, 200);
   const readB1 = (await readB1Res.json()) as {
-    series?: { id: string; nextBook?: { id: string; seriesPosition: number } | null; prevBook?: unknown };
+    series?: {
+      id: string;
+      books: Array<{ id: string }>;
+      nextBook?: { id: string; seriesPosition: number } | null;
+      prevBook?: unknown;
+    };
+    chapters: Array<{
+      storySummary: string;
+      endingTone: string;
+      scenes: Array<{
+        audioTake: { prompt: string; songPlan: string } | null;
+        imageTake: { prompt: string } | null;
+      }>;
+    }>;
   };
   assert.equal(readB1.series?.id, series.id);
+  assert.equal(readB1.series?.books.length, 2);
   assert.equal(readB1.series?.prevBook, null);
   assert.equal(readB1.series?.nextBook?.id, book2.id);
   assert.equal(readB1.series?.nextBook?.seriesPosition, 2);
+  assert.ok(readB1.chapters[0].storySummary.length > 0);
+  assert.ok(readB1.chapters[0].endingTone.length > 0);
+  assert.ok(readB1.chapters[0].scenes[0].audioTake?.prompt.length);
+  assert.ok(readB1.chapters[0].scenes[0].imageTake?.prompt.length);
+
+  const readB2Res = await resonare.app.request(`/api/books/${book2.id}/read`);
+  assert.equal(readB2Res.status, 200);
+  const readB2 = (await readB2Res.json()) as {
+    series?: {
+      priorBookDigests: Array<{ bookTitle: string; endingTone: string }>;
+      inheritedCharacters: Array<{ name: string }>;
+    };
+  };
+  assert.ok(
+    (readB2.series?.priorBookDigests ?? []).some((d) => d.bookTitle.includes("Book One: Ash Ridge")),
+  );
+  assert.ok(
+    (readB2.series?.inheritedCharacters ?? []).some((c) => c.name === "Corporal Rygar"),
+  );
 
   // Moving series to Test syncs member books' category
   const moveSeriesRes = await resonare.app.request(`/api/series/${series.id}`, {

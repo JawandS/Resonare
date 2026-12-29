@@ -431,14 +431,30 @@ export interface SeriesSummary {
   books: BookSummary[];
 }
 
+export interface SeriesPriorBookDigest {
+  bookTitle: string;
+  storySummary: string;
+  endingTone: string;
+  lastSceneTitle?: string;
+  lastSceneAudioMode?: AudioMode;
+  lastSceneMood?: string;
+  lastSceneInstrumentation?: string;
+}
+
 export interface BookReadBundle {
   book: Book;
   chapters: Chapter[];
   series?: {
     id: string;
     title: string;
+    author: string;
+    synopsis: string;
     artStyle: string;
     musicalPalette: string;
+    bookCount: number;
+    books: SeriesBookLink[];
+    inheritedCharacters: BookCharacter[];
+    priorBookDigests: SeriesPriorBookDigest[];
     prevBook: SeriesBookLink | null;
     nextBook: SeriesBookLink | null;
   } | null;

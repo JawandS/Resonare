@@ -1096,11 +1096,13 @@ export class BooksStore {
     let previousBookLastSceneNote = "";
 
     for (const priorBook of priorBooks) {
-      const bundle = this.getBookWithChapters(priorBook.id);
-      if (!bundle || bundle.chapters.length === 0) continue;
-      const lastCh = bundle.chapters.at(-1)!;
+      const priorChaptersList = priorBook.chapters
+        .map((summary) => this.getChapter(summary.id))
+        .filter((ch): ch is Chapter => ch !== null);
+      if (priorChaptersList.length === 0) continue;
+      const lastCh = priorChaptersList.at(-1)!;
       const lastSc = lastCh.scenes.at(-1);
-      const chapterSummaries = bundle.chapters
+      const chapterSummaries = priorChaptersList
         .map((ch) => ch.storySummary || `${ch.title}`)
         .filter(Boolean)
         .join(" | ");
@@ -1198,6 +1200,7 @@ export class BooksStore {
     if (book.seriesId) {
       const ser = this.getSeries(book.seriesId);
       if (ser) {
+        const seriesCtx = this.getSeriesContextForBook(book.id);
         const idx = ser.books.findIndex((b) => b.id === book.id);
         const prev = idx > 0 ? ser.books[idx - 1] : null;
         const next = idx >= 0 && idx + 1 < ser.books.length ? ser.books[idx + 1] : null;
@@ -1213,8 +1216,27 @@ export class BooksStore {
         seriesInfo = {
           id: ser.id,
           title: ser.title,
+          author: ser.author,
+          synopsis: ser.synopsis,
           artStyle: ser.artStyle,
           musicalPalette: ser.musicalPalette,
+          bookCount: ser.bookCount,
+          books: ser.books.map((b) => ({
+            id: b.id,
+            title: b.title,
+            seriesPosition: b.seriesPosition ?? 1,
+            chapterCount: b.chapterCount,
+          })),
+          inheritedCharacters: seriesCtx.effectiveCharacters,
+          priorBookDigests: seriesCtx.priorBookDigests.map((d) => ({
+            bookTitle: d.title,
+            storySummary: d.storySummary,
+            endingTone: d.endingTone,
+            lastSceneTitle: d.lastSceneTitle,
+            lastSceneAudioMode: d.lastSceneAudioMode,
+            lastSceneMood: d.lastSceneMood,
+            lastSceneInstrumentation: d.lastSceneInstrumentation,
+          })),
           prevBook: toLink(prev),
           nextBook: toLink(next),
         };

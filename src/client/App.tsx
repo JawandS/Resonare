@@ -243,6 +243,30 @@ function IconLock() {
   );
 }
 
+function IconFocus() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M3.5 7.5V3.5h4M12.5 3.5h4v4M16.5 12.5v4h-4M7.5 16.5h-4v-4"
+        stroke="currentColor"
+        strokeWidth="1.6"
+      />
+    </svg>
+  );
+}
+
+function IconFocusExit() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M7.5 3.5v4h-4M16.5 7.5h-4v-4M12.5 16.5v-4h4M3.5 12.5h4v4"
+        stroke="currentColor"
+        strokeWidth="1.6"
+      />
+    </svg>
+  );
+}
+
 async function copyTextToClipboard(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard?.writeText) {
@@ -679,9 +703,21 @@ function getInitialDebugMode(): boolean {
   }
 }
 
+function getInitialFocusMode(): boolean {
+  try {
+    const param = new URLSearchParams(window.location.search).get("focus");
+    if (param === "1" || param === "true") return true;
+    if (param === "0" || param === "false") return false;
+    return localStorage.getItem("resonare-focus-mode") === "1";
+  } catch {
+    return false;
+  }
+}
+
 function BookApp() {
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [debugMode, setDebugMode] = useState<boolean>(getInitialDebugMode);
+  const [focusMode, setFocusMode] = useState<boolean>(getInitialFocusMode);
   const [chromeVisible, setChromeVisible] = useState<boolean>(true);
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [flags, setFlags] = useState<FeatureFlags>(DEFAULT_FEATURE_FLAGS);
@@ -761,15 +797,19 @@ function BookApp() {
   activeBookBundleRef.current = activeBookBundle;
   const debugModeRef = useRef<boolean>(debugMode);
   debugModeRef.current = debugMode;
+  const focusModeRef = useRef<boolean>(focusMode);
+  focusModeRef.current = focusMode;
   const bootedRef = useRef(false);
 
   const syncUrlParams = useCallback(
-    (bookId: string, chapterId?: string | null, debugOverride?: boolean) => {
+    (bookId: string, chapterId?: string | null, debugOverride?: boolean, focusOverride?: boolean) => {
       const params = new URLSearchParams();
       params.set("book", bookId);
       if (chapterId) params.set("chapter", chapterId);
       const isDebug = debugOverride ?? debugModeRef.current;
+      const isFocus = focusOverride ?? focusModeRef.current;
       if (isDebug) params.set("debug", "1");
+      if (isFocus) params.set("focus", "1");
       const nextUrl = `/?${params.toString()}`;
       if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
         window.history.replaceState(null, "", nextUrl);
@@ -778,7 +818,7 @@ function BookApp() {
     [],
   );
 
-  // Keep `?debug=1` synced in the URL whenever Debug Mode is toggled so shared links open in the same mode
+  // Keep `?debug=1` and `?focus=1` synced in the URL so shared links preserve the active reading mode
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (debugMode) {
@@ -786,12 +826,42 @@ function BookApp() {
     } else {
       params.delete("debug");
     }
+    if (focusMode) {
+      params.set("focus", "1");
+    } else {
+      params.delete("focus");
+    }
     const qs = params.toString();
     const nextUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
     if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
       window.history.replaceState(null, "", nextUrl);
     }
-  }, [debugMode]);
+  }, [debugMode, focusMode]);
+
+  // Press Escape (outside inputs/dialogs) to exit Focused Reading Mode
+  useEffect(() => {
+    if (!focusMode) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape") return;
+      if (document.querySelector("dialog[open]")) return;
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLInputElement ||
+        active instanceof HTMLTextAreaElement ||
+        active instanceof HTMLSelectElement
+      ) {
+        return;
+      }
+      setFocusMode(false);
+      try {
+        localStorage.setItem("resonare-focus-mode", "0");
+      } catch {
+        // Ignore
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [focusMode]);
 
   const openBookAtChapter = useCallback(
     async (
@@ -988,6 +1058,27 @@ function BookApp() {
       }
       return next;
     });
+  }, []);
+
+  const toggleFocusMode = useCallback(() => {
+    setFocusMode((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("resonare-focus-mode", next ? "1" : "0");
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const exitFocusMode = useCallback(() => {
+    setFocusMode(false);
+    try {
+      localStorage.setItem("resonare-focus-mode", "0");
+    } catch {
+      // Ignore
+    }
   }, []);
 
   const openCostLedger = async () => {
@@ -1621,7 +1712,15 @@ function BookApp() {
 
   return (
     <>
-      <header className={`masthead${chromeVisible || debugMode ? "" : " masthead-hidden"}`}>
+      <header
+        className={`masthead${
+          focusMode
+            ? " masthead-focused"
+            : chromeVisible || debugMode
+              ? ""
+              : " masthead-hidden"
+        }`}
+      >
         <div className="masthead-left">
           <button
             type="button"
@@ -1677,6 +1776,18 @@ function BookApp() {
                 <IconLock />
               </button>
             ))}
+          {activeBookBundle && activeBookBundle.chapters.length > 0 && (
+            <button
+              type="button"
+              className={`icon-btn${focusMode ? " icon-btn-active" : ""}`}
+              aria-label={focusMode ? "Exit focused reading mode" : "Enter focused reading mode"}
+              aria-pressed={focusMode}
+              title={focusMode ? "Exit focused reading mode (Esc)" : "Focused reading mode"}
+              onClick={toggleFocusMode}
+            >
+              <IconFocus />
+            </button>
+          )}
           <button
             type="button"
             className="icon-btn"
@@ -1699,7 +1810,7 @@ function BookApp() {
         </div>
       </header>
 
-      {(errorMessage || notice) && (
+      {(errorMessage || (!focusMode && notice)) && (
         <div className="status-strip" role="status" aria-live="polite">
           <span className={`status-label ${errorMessage ? "status-error" : ""}`}>
             {errorMessage || notice}
@@ -1718,10 +1829,12 @@ function BookApp() {
         </div>
       )}
 
-      <div className="book-shell">
-        <aside className="library-rail" aria-label="Books and chapters">
-          {booksNavList}
-        </aside>
+      <div className={`book-shell${focusMode ? " book-shell-focused" : ""}`}>
+        {!focusMode && (
+          <aside className="library-rail" aria-label="Books and chapters">
+            {booksNavList}
+          </aside>
+        )}
 
         <main className="reader-main">
           {activeBookBundle && activeBookBundle.chapters.length > 0 ? (
@@ -1734,6 +1847,8 @@ function BookApp() {
               focusChapterId={scrollRequest.chapterId || null}
               focusRequestSeq={scrollRequest.seq}
               debugMode={debugMode}
+              focusMode={focusMode}
+              onExitFocusMode={exitFocusMode}
               canEdit={canEdit}
               onControlsVisibleChange={setChromeVisible}
               onActiveChapterChange={(chId) => {
@@ -1768,6 +1883,7 @@ function BookApp() {
                 plus: <IconPlus />,
                 info: <IconInfo />,
                 close: <IconClose />,
+                focusExit: <IconFocusExit />,
               }}
             />
           ) : (

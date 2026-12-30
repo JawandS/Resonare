@@ -1,6 +1,6 @@
 # Resonare Debug Comments API
 
-Readers in Debug Mode (`?debug=1`) can highlight prose passages and leave anonymous Google Docs-style right-margin comments. Comments are stored in SQLite (`book_comments`) and are visible only in Debug Mode.
+Readers in Debug Mode (`?debug=1`) or Focused Reading Mode (`?focus=1`) can highlight prose passages and leave anonymous Google Docs-style right-margin comments. Comments are stored in SQLite (`book_comments`) and stay hidden in standard Reader Mode.
 
 **Base URLs:**
 - Production (Railway): `https://resonare.jawand.dev`

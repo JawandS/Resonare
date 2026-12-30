@@ -24,6 +24,8 @@ interface ChapterReaderProps {
   focusChapterId: string | null;
   focusRequestSeq: number;
   debugMode: boolean;
+  focusMode?: boolean;
+  onExitFocusMode?: () => void;
   canEdit: boolean;
   onControlsVisibleChange?: (visible: boolean) => void;
   onActiveChapterChange?: (chapterId: string) => void;
@@ -58,6 +60,7 @@ interface ChapterReaderProps {
     plus: ReactNode;
     info: ReactNode;
     close: ReactNode;
+    focusExit?: ReactNode;
   };
 }
 
@@ -289,6 +292,8 @@ export function ChapterReader({
   focusChapterId,
   focusRequestSeq,
   debugMode,
+  focusMode = false,
+  onExitFocusMode,
   canEdit,
   onControlsVisibleChange,
   onActiveChapterChange,
@@ -396,17 +401,25 @@ export function ChapterReader({
   activeAudioUrlRef.current = activeAudioUrl;
   hasAnyAudioRef.current = hasAnyAudio;
 
-  // Close director notes, prompt, and comment rail if leaving debug mode
+  const commentsEnabled = debugMode || focusMode;
+  const showDebugChrome = debugMode && !focusMode;
+
+  // Close director notes & prompt modals when leaving debug chrome; clear comments when comments disabled
   useEffect(() => {
-    if (!debugMode) {
+    if (!showDebugChrome) {
+      if (infoDialogRef.current?.open) infoDialogRef.current.close();
+      if (promptDialogRef.current?.open) promptDialogRef.current.close();
+    }
+  }, [showDebugChrome]);
+
+  useEffect(() => {
+    if (!commentsEnabled) {
       setPendingSelection(null);
       setDraftSelection(null);
       setActiveCommentId(null);
       setCommentsRailOpen(false);
-      if (infoDialogRef.current?.open) infoDialogRef.current.close();
-      if (promptDialogRef.current?.open) promptDialogRef.current.close();
     }
-  }, [debugMode]);
+  }, [commentsEnabled]);
 
   // Auto-focus inline right-margin comment composer whenever a draft opens
   useEffect(() => {
@@ -417,9 +430,9 @@ export function ChapterReader({
     }
   }, [draftSelection]);
 
-  // Listen to prose text selection strictly in Debug Mode to show the highlight-to-comment bar
+  // Listen to prose text selection in Debug Mode or Focused Reading Mode to allow commenting
   useEffect(() => {
-    if (!debugMode || !onCreateComment) {
+    if (!commentsEnabled || !onCreateComment) {
       setPendingSelection(null);
       return;
     }
@@ -509,7 +522,7 @@ export function ChapterReader({
       if (timer !== null) window.clearTimeout(timer);
       document.removeEventListener("selectionchange", onSelectionChange);
     };
-  }, [debugMode, onCreateComment]);
+  }, [commentsEnabled, onCreateComment]);
 
   // Reset reader state only when switching to a different book
   useEffect(() => {
@@ -959,8 +972,8 @@ export function ChapterReader({
   const producingChapter = chapters.find(
     (ch) => ch.status === "analyzing" || ch.status === "producing",
   );
-  const showAuthorTools = debugMode && canEdit;
-  const dockVisible = controlsVisible || debugMode;
+  const showAuthorTools = showDebugChrome && canEdit;
+  const dockVisible = controlsVisible || showDebugChrome;
 
   const openContextInspector = (
     tab?: InspectorTab,
@@ -1129,7 +1142,7 @@ export function ChapterReader({
   // Google Docs behavior: only unresolved comments stay highlighted in the prose body
   const commentsByParagraph = useMemo(() => {
     const map = new Map<string, BookComment[]>();
-    if (!debugMode) return map;
+    if (!commentsEnabled) return map;
     for (const c of openComments) {
       const key = `${c.chapterId}|${c.sceneId ?? ""}|${c.paragraphIndex}`;
       const list = map.get(key) ?? [];
@@ -1137,17 +1150,17 @@ export function ChapterReader({
       map.set(key, list);
     }
     return map;
-  }, [openComments, debugMode]);
+  }, [openComments, commentsEnabled]);
 
   const railComments = commentFilter === "resolved" ? resolvedComments : openComments;
   const showDesktopMargin =
-    debugMode && (openCommentCount > 0 || Boolean(draftSelection) || commentsRailOpen);
-  const showMobileDrawer = debugMode && (commentsRailOpen || Boolean(draftSelection));
+    commentsEnabled && (openCommentCount > 0 || Boolean(draftSelection) || commentsRailOpen);
+  const showMobileDrawer = commentsEnabled && (commentsRailOpen || Boolean(draftSelection));
 
   return (
-    <div className="chapter-workspace">
-      {/* Debug-only compact highlight trigger button */}
-      {debugMode && pendingSelection && !draftSelection && onCreateComment && (
+    <div className={`chapter-workspace${focusMode ? " chapter-workspace-focused" : ""}`}>
+      {/* Compact highlight trigger button (Debug Mode & Focused Reading Mode) */}
+      {commentsEnabled && pendingSelection && !draftSelection && onCreateComment && (
         <div className="comment-selection-bar" role="region" aria-label="Comment on highlighted text">
           <button
             type="button"
@@ -1170,13 +1183,13 @@ export function ChapterReader({
         </div>
       )}
 
-      {/* Auto-hiding Floating Play/Pause Control (anchored rightmost so Play/Pause never shifts in Debug Mode) */}
-      {(hasAnyAudio || debugMode) && (
+      {/* Auto-hiding Floating Control Dock */}
+      {(hasAnyAudio || commentsEnabled) && (
         <div
           className={`reader-floating-dock${dockVisible ? "" : " reader-floating-dock-hidden"}`}
           aria-hidden={!dockVisible}
         >
-          {debugMode && (
+          {commentsEnabled && (
             <button
               type="button"
               className={`icon-btn reader-fab reader-fab-comments${
@@ -1197,7 +1210,7 @@ export function ChapterReader({
             </button>
           )}
 
-          {debugMode && (
+          {showDebugChrome && (
             <button
               type="button"
               className="icon-btn reader-fab"
@@ -1222,7 +1235,7 @@ export function ChapterReader({
             </button>
           )}
 
-          {debugMode && activeChapter && activeScene && (
+          {showDebugChrome && activeChapter && activeScene && (
             <span className="reader-debug-pill tabular">
               {audioState === "blending" ? (
                 <span className="status-live">Blending</span>
@@ -1248,11 +1261,24 @@ export function ChapterReader({
               {readingMode ? icons.pause : icons.play}
             </button>
           )}
+
+          {focusMode && onExitFocusMode && (
+            <button
+              type="button"
+              className="icon-btn reader-fab"
+              aria-label="Exit focused reading mode"
+              title="Exit focused reading mode (Esc)"
+              tabIndex={dockVisible ? 0 : -1}
+              onClick={onExitFocusMode}
+            >
+              {icons.focusExit ?? icons.close}
+            </button>
+          )}
         </div>
       )}
 
-      {/* Live Automated Production Progress Strip (Debug Mode only) */}
-      {debugMode && producingChapter && (
+      {/* Live Automated Production Progress Strip (Debug Mode only, hidden in Focused Reading Mode) */}
+      {showDebugChrome && producingChapter && (
         <div className="production-strip tabular" role="status" aria-live="polite">
           <span className="status-label status-live">
             <span className="status-dot" aria-hidden="true" />
@@ -1279,7 +1305,10 @@ export function ChapterReader({
       )}
 
       {/* Continuous Infinite-Scroll Book Reading Surface */}
-      <div className="chapter-scroll" ref={scrollContainerRef}>
+      <div
+        className={`chapter-scroll${focusMode ? " chapter-scroll-focused" : ""}`}
+        ref={scrollContainerRef}
+      >
         <div
           className={`chapter-reading-stage${
             showDesktopMargin ? " chapter-reading-stage-with-margin" : ""
@@ -1345,7 +1374,7 @@ export function ChapterReader({
                     </div>
                   )}
                   <h1 className="chapter-title">{ch.title}</h1>
-                  {debugMode && (
+                  {showDebugChrome && (
                     <div className="chapter-submeta tabular">
                       <span>
                         {ch.scenes.length} {ch.scenes.length === 1 ? "scene" : "scenes"}
@@ -1362,7 +1391,7 @@ export function ChapterReader({
                   )}
                 </header>
 
-                {debugMode && ch.status === "failed" && (
+                {showDebugChrome && ch.status === "failed" && (
                   <div className="production-strip production-strip-error" role="alert">
                     <span className="status-label status-error">
                       {ch.lastError || "Automated production interrupted."}
@@ -1382,7 +1411,7 @@ export function ChapterReader({
                 {ch.scenes.length === 0 ? (
                   <div className="chapter-prose">
                     {splitParagraphs(ch.rawText).map((p, idx) => {
-                      const paraComments = debugMode
+                      const paraComments = commentsEnabled
                         ? commentsByParagraph.get(`${ch.id}||${idx}`) ?? []
                         : [];
                       return (
@@ -1392,7 +1421,7 @@ export function ChapterReader({
                           data-scene-id=""
                           data-para-idx={idx}
                         >
-                          {debugMode && paraComments.length > 0
+                          {commentsEnabled && paraComments.length > 0
                             ? renderParagraphWithComments(
                                 p,
                                 paraComments,
@@ -1424,7 +1453,7 @@ export function ChapterReader({
                             </div>
                           )}
 
-                          {debugMode && (
+                          {showDebugChrome && (
                             <div className="scene-debug-strip">
                               <div className="scene-debug-meta tabular">
                                 <span className="scene-debug-title">
@@ -1451,7 +1480,7 @@ export function ChapterReader({
 
                           <div className="chapter-prose">
                             {paragraphs.map((p, pIdx) => {
-                              const paraComments = debugMode
+                              const paraComments = commentsEnabled
                                 ? commentsByParagraph.get(`${ch.id}|${scene.id}|${pIdx}`) ?? []
                                 : [];
                               return (
@@ -1461,7 +1490,7 @@ export function ChapterReader({
                                   data-scene-id={scene.id}
                                   data-para-idx={pIdx}
                                 >
-                                  {debugMode && paraComments.length > 0
+                                  {commentsEnabled && paraComments.length > 0
                                     ? renderParagraphWithComments(
                                         p,
                                         paraComments,
@@ -1484,7 +1513,7 @@ export function ChapterReader({
                                   loading="lazy"
                                 />
                               </div>
-                              {debugMode && (
+                              {showDebugChrome && (
                                 <figcaption className="artwork-debug-strip tabular">
                                   <span className="scene-debug-tag">
                                     Image · {scene.imageFocus} · v{scene.imageTake.version}

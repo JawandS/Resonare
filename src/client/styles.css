@@ -1680,6 +1680,35 @@ input[type="range"] {
   font-size: 0.8125rem;
 }
 
+/* Focused Reading Mode: hides masthead, sidebar, and debug clutter while keeping comments active */
+.masthead-focused {
+  display: none;
+}
+
+.book-shell-focused {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-block-size: 0;
+}
+
+@media (min-width: 1024px) {
+  .book-shell-focused {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-block-size: 0;
+    overflow: hidden;
+  }
+
+  .chapter-scroll-focused {
+    padding-block-start: 2.75rem;
+  }
+
+  .chapter-workspace-focused .gdocs-comments-rail {
+    max-block-size: calc(100dvh - 2.5rem);
+  }
+}
+
 .book-group {
   border-block-end: 1px solid var(--rs-rule);
 }

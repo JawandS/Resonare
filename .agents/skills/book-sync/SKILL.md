@@ -46,17 +46,17 @@ Readers in Debug Mode (`?debug=1`) can highlight prose and leave anonymous Googl
   ```bash
   curl -sS "https://resonare.jawand.dev/api/books/<bookId>/comments?status=open&chapterId=<chapterId>"
   ```
-- **Post a comment (anonymous by default):**
+- **Post a comment (anonymous by default; optional API-only `color` preset `amber|red|blue|violet|teal|rose|mint` or `#RRGGBB`):**
   ```bash
   curl -sS -X POST "https://resonare.jawand.dev/api/books/<bookId>/comments" \
     -H "Content-Type: application/json" \
-    -d '{"chapterId":"<chId>","paragraphIndex":0,"startOffset":0,"endOffset":24,"quote":"...","body":"..."}'
+    -d '{"chapterId":"<chId>","paragraphIndex":0,"startOffset":0,"endOffset":24,"quote":"...","body":"...","color":"amber"}'
   ```
-- **Edit or resolve/reopen a comment:**
+- **Edit, recolor, or resolve/reopen a comment:**
   ```bash
   curl -sS -X PATCH "https://resonare.jawand.dev/api/book-comments/<commentId>" \
     -H "Content-Type: application/json" \
-    -d '{"resolved":true}'
+    -d '{"color":"blue","resolved":true}'
   ```
 - **Delete a comment (requires Bearer passphrase):**
   ```bash

@@ -441,6 +441,42 @@ export interface SeriesPriorBookDigest {
   lastSceneInstrumentation?: string;
 }
 
+export const COMMENT_COLOR_PRESETS = [
+  "mint",
+  "green",
+  "amber",
+  "yellow",
+  "coral",
+  "red",
+  "blue",
+  "cobalt",
+  "violet",
+  "purple",
+  "teal",
+  "cyan",
+  "rose",
+  "pink",
+] as const;
+
+export type CommentColorPreset = (typeof COMMENT_COLOR_PRESETS)[number];
+
+const HEX_COLOR_RE = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
+const PRESET_SET = new Set<string>(COMMENT_COLOR_PRESETS);
+
+/**
+ * Validates and normalizes an API-supplied highlight color (named preset or #RGB/#RRGGBB hex).
+ * Returns `null` when cleared/empty, or `undefined` when invalid.
+ */
+export function normalizeCommentColor(raw: unknown): string | null | undefined {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return null;
+  if (PRESET_SET.has(trimmed)) return trimmed;
+  if (HEX_COLOR_RE.test(trimmed)) return trimmed;
+  return undefined;
+}
+
 export interface BookComment {
   id: string;
   bookId: string;
@@ -452,6 +488,7 @@ export interface BookComment {
   quote: string;
   body: string;
   authorName: string;
+  color: string | null;
   resolved: boolean;
   createdAt: string;
   updatedAt: string;

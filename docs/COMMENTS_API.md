@@ -10,7 +10,7 @@ Readers in Debug Mode (`?debug=1`) or Focused Reading Mode (`?focus=1`) can high
 
 ### 1. List comments across all books
 ```http
-GET /api/comments?status=open|resolved|all&bookId=<id>&chapterId=<id>
+GET /api/comments?status=open|resolved|all&bookId=<id>&chapterId=<id>&color=<preset|#hex>
 ```
 - **Auth:** Public read.
 - **Response (`200`):**
@@ -31,6 +31,7 @@ GET /api/comments?status=open|resolved|all&bookId=<id>&chapterId=<id>
         "quote": "exact highlighted substring",
         "body": "reviewer feedback",
         "authorName": "Anonymous",
+        "color": "amber",
         "resolved": false,
         "createdAt": "2026-12-30T02:00:00.000Z",
         "updatedAt": "2026-12-30T02:00:00.000Z"
@@ -43,7 +44,7 @@ GET /api/comments?status=open|resolved|all&bookId=<id>&chapterId=<id>
 
 ### 2. List comments for a book
 ```http
-GET /api/books/:bookId/comments?status=open|resolved|all&chapterId=<id>
+GET /api/books/:bookId/comments?status=open|resolved|all&chapterId=<id>&color=<preset|#hex>
 ```
 - **Auth:** Public read (also included in `GET /api/books/:bookId/read` as `comments[]`).
 - **Response (`200`):** `{ "comments": [...], "openCount": N, "resolvedCount": M }`
@@ -61,13 +62,15 @@ Content-Type: application/json
   "startOffset": 4,
   "endOffset": 29,
   "quote": "hum in the floor vanished",
-  "body": "Trim the second clause for a sharper drop."
+  "body": "Trim the second clause for a sharper drop.",
+  "color": "amber"
 }
 ```
 - **Auth:** Public (anonymous by default; optional `authorName` max 60 chars, `quote` max 1200 chars, `body` max 2000 chars).
+- **Highlight `color` (API-only, no frontend picker):** Optional named preset (`mint`/`green`, `amber`/`yellow`, `coral`/`red`, `blue`/`cobalt`, `violet`/`purple`, `teal`/`cyan`, `rose`/`pink`) or custom CSS hex (`#RGB` / `#RRGGBB`). Omit or pass `null` for the default accent. Invalid values return `400`.
 - **Response (`201`):** `{ "comment": { ... } }`
 
-### 4. Edit or resolve/reopen a comment
+### 4. Edit, recolor, or resolve/reopen a comment
 ```http
 PATCH /api/book-comments/:commentId
 Content-Type: application/json
@@ -75,10 +78,11 @@ Content-Type: application/json
 ```json
 {
   "body": "Updated note text",
+  "color": "blue",
   "resolved": true
 }
 ```
-- **Auth:** Public (send `body`, `resolved`, or both).
+- **Auth:** Public (send `body`, `color`, `resolved`, or any combination; send `"color": null` to reset to default accent).
 - **Response (`200`):** `{ "comment": { ... } }`
 
 ### 5. Delete a comment

@@ -1464,6 +1464,18 @@ test("debug highlight comments: public create/list/resolve, included in read bun
   const { chapter } = (await chRes.json()) as { chapter: { id: string } };
 
   // Unauthenticated shared reviewer (e.g. via ?debug=1 link) can post an anonymous highlighted comment
+  const badColorRes = await resonare.app.request(`/api/books/${book.id}/comments`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      chapterId: chapter.id,
+      quote: "hum in the floor vanished",
+      body: "Invalid color test",
+      color: "javascript:alert(1)",
+    }),
+  });
+  assert.equal(badColorRes.status, 400);
+
   const createRes = await resonare.app.request(`/api/books/${book.id}/comments`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -1474,21 +1486,30 @@ test("debug highlight comments: public create/list/resolve, included in read bun
       endOffset: 29,
       quote: "hum in the floor vanished",
       body: "Love how abrupt this beat feels.",
+      color: "amber",
     }),
   });
   assert.equal(createRes.status, 201);
   const { comment } = (await createRes.json()) as {
-    comment: { id: string; quote: string; body: string; authorName: string; resolved: boolean };
+    comment: {
+      id: string;
+      quote: string;
+      body: string;
+      authorName: string;
+      color: string | null;
+      resolved: boolean;
+    };
   };
   assert.equal(comment.quote, "hum in the floor vanished");
   assert.equal(comment.authorName, "Anonymous");
+  assert.equal(comment.color, "amber");
   assert.equal(comment.resolved, false);
 
-  // Global agent endpoint GET /api/comments?status=open returns enriched book/chapter context
-  const globalOpenRes = await resonare.app.request("/api/comments?status=open");
+  // Global agent endpoint GET /api/comments?status=open&color=amber returns enriched book/chapter context
+  const globalOpenRes = await resonare.app.request("/api/comments?status=open&color=amber");
   assert.equal(globalOpenRes.status, 200);
   const globalOpen = (await globalOpenRes.json()) as {
-    comments: Array<{ id: string; bookTitle: string; chapterTitle: string }>;
+    comments: Array<{ id: string; bookTitle: string; chapterTitle: string; color: string | null }>;
     openCount: number;
     resolvedCount: number;
   };
@@ -1496,25 +1517,28 @@ test("debug highlight comments: public create/list/resolve, included in read bun
   assert.equal(globalOpen.resolvedCount, 0);
   assert.equal(globalOpen.comments[0].bookTitle, "The Ferryman");
   assert.equal(globalOpen.comments[0].chapterTitle, "Prologue: The Great Silence");
+  assert.equal(globalOpen.comments[0].color, "amber");
 
   // Comments are included in GET /api/books/:id/read and filterable on GET /api/books/:id/comments
   const readRes = await resonare.app.request(`/api/books/${book.id}/read`);
   assert.equal(readRes.status, 200);
-  const bundle = (await readRes.json()) as { comments: Array<{ id: string }> };
+  const bundle = (await readRes.json()) as { comments: Array<{ id: string; color: string | null }> };
   assert.equal(bundle.comments.length, 1);
   assert.equal(bundle.comments[0].id, comment.id);
+  assert.equal(bundle.comments[0].color, "amber");
 
-  // Agent/reviewer can edit comment body and resolve it
+  // Agent/reviewer can edit comment body, recolor with custom hex, and resolve it
   const resolveRes = await resonare.app.request(`/api/book-comments/${comment.id}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ body: "Trimmed in Draft 3.", resolved: true }),
+    body: JSON.stringify({ body: "Trimmed in Draft 3.", color: "#3b82f6", resolved: true }),
   });
   assert.equal(resolveRes.status, 200);
   const { comment: resolved } = (await resolveRes.json()) as {
-    comment: { body: string; resolved: boolean };
+    comment: { body: string; color: string | null; resolved: boolean };
   };
   assert.equal(resolved.body, "Trimmed in Draft 3.");
+  assert.equal(resolved.color, "#3b82f6");
   assert.equal(resolved.resolved, true);
 
   const openAfterResolve = (await (

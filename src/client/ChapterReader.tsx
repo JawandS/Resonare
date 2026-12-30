@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type FormEvent,
   type ReactNode,
 } from "react";
@@ -12,6 +13,7 @@ import {
   computeLiveWpm,
   formatDuration,
   formatUsd,
+  normalizeCommentColor,
   type Book,
   type BookComment,
   type BookReadBundle,
@@ -191,6 +193,36 @@ function resolveCommentSpan(
   return null;
 }
 
+function resolveCommentCssColor(color: string | null | undefined): string | undefined {
+  const normalized = normalizeCommentColor(color);
+  if (!normalized) return undefined;
+  if (normalized.startsWith("#")) return normalized;
+  switch (normalized) {
+    case "amber":
+    case "yellow":
+      return "var(--rs-hl-amber)";
+    case "coral":
+    case "red":
+      return "var(--rs-hl-red)";
+    case "blue":
+    case "cobalt":
+      return "var(--rs-hl-blue)";
+    case "violet":
+    case "purple":
+      return "var(--rs-hl-violet)";
+    case "teal":
+    case "cyan":
+      return "var(--rs-hl-teal)";
+    case "rose":
+    case "pink":
+      return "var(--rs-hl-rose)";
+    case "mint":
+    case "green":
+    default:
+      return "var(--rs-accent)";
+  }
+}
+
 function renderParagraphWithComments(
   text: string,
   paraComments: BookComment[],
@@ -218,10 +250,12 @@ function renderParagraphWithComments(
       nodes.push(text.slice(cursor, start));
     }
     const isActive = activeCommentId === span.comment.id;
+    const cssColor = resolveCommentCssColor(span.comment.color);
     nodes.push(
       <mark
         key={span.comment.id}
         className={`debug-highlight${isActive ? " debug-highlight-active" : ""}`}
+        style={cssColor ? ({ "--comment-color": cssColor } as CSSProperties) : undefined}
         data-comment-id={span.comment.id}
         role="button"
         tabIndex={0}
@@ -1911,6 +1945,13 @@ export function ChapterReader({
                     {railComments.map((cmt) => {
                       const ch = chapters.find((c) => c.id === cmt.chapterId);
                       const isActive = activeCommentId === cmt.id;
+                      const cssColor = resolveCommentCssColor(cmt.color);
+                      const cardStyle: CSSProperties = {
+                        ...(useAnchoredMargin && anchoredPositions[cmt.id] !== undefined
+                          ? { top: `${anchoredPositions[cmt.id]}px` }
+                          : {}),
+                        ...(cssColor ? ({ "--comment-color": cssColor } as CSSProperties) : {}),
+                      };
                       return (
                         <article
                           key={cmt.id}
@@ -1920,12 +1961,8 @@ export function ChapterReader({
                           }}
                           className={`gdocs-card${isActive ? " gdocs-card-active" : ""}${
                             cmt.resolved ? " gdocs-card-resolved" : ""
-                          }`}
-                          style={
-                            useAnchoredMargin && anchoredPositions[cmt.id] !== undefined
-                              ? { top: `${anchoredPositions[cmt.id]}px` }
-                              : undefined
-                          }
+                          }${cssColor ? " gdocs-card-colored" : ""}`}
+                          style={Object.keys(cardStyle).length > 0 ? cardStyle : undefined}
                           onClick={() => jumpToComment(cmt)}
                         >
                           <div className="gdocs-card-head">

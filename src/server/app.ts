@@ -4,8 +4,10 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { Hono, type Context } from "hono";
 import {
+  COMMENT_COLOR_PRESETS,
   estimateMaxBoundCosts,
   formatDuration,
+  normalizeCommentColor,
   type AudioMode,
   type ChapterKind,
   type CostEvent,
@@ -1067,7 +1069,8 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       rawStatus === "open" || rawStatus === "resolved" ? rawStatus : "all";
     const bookId = c.req.query("bookId")?.trim() || undefined;
     const chapterId = c.req.query("chapterId")?.trim() || undefined;
-    const allMatchingScope = books.listAllComments({ status: "all", bookId, chapterId });
+    const color = c.req.query("color")?.trim() || undefined;
+    const allMatchingScope = books.listAllComments({ status: "all", bookId, chapterId, color });
     const comments =
       status === "all"
         ? allMatchingScope
@@ -1087,7 +1090,8 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
     const status =
       rawStatus === "open" || rawStatus === "resolved" ? rawStatus : "all";
     const chapterId = c.req.query("chapterId")?.trim() || undefined;
-    const all = books.listBookComments(book.id, { status: "all", chapterId });
+    const color = c.req.query("color")?.trim() || undefined;
+    const all = books.listBookComments(book.id, { status: "all", chapterId, color });
     const comments =
       status === "all"
         ? all
@@ -1113,6 +1117,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       quote?: string;
       body?: string;
       authorName?: string;
+      color?: string | null;
     };
     const chapterId = typeof body.chapterId === "string" ? body.chapterId.trim() : "";
     const quote = typeof body.quote === "string" ? body.quote.trim() : "";
@@ -1120,6 +1125,20 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
     if (!chapterId) return c.json({ error: "chapterId is required." }, 400);
     if (!quote) return c.json({ error: "Highlighted quote is required." }, 400);
     if (!commentText) return c.json({ error: "Comment text is required." }, 400);
+
+    let normalizedColor: string | null = null;
+    if (body.color !== undefined) {
+      const parsed = normalizeCommentColor(body.color);
+      if (parsed === undefined) {
+        return c.json(
+          {
+            error: `Invalid highlight color. Use a hex value (#RRGGBB) or preset: ${COMMENT_COLOR_PRESETS.join(", ")}.`,
+          },
+          400,
+        );
+      }
+      normalizedColor = parsed;
+    }
 
     const created = books.createBookComment(bookId, {
       chapterId,
@@ -1130,6 +1149,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       quote,
       body: commentText,
       authorName: typeof body.authorName === "string" ? body.authorName : undefined,
+      color: normalizedColor,
     });
     if (!created) return c.json({ error: "Chapter not found in this book." }, 404);
     return c.json({ comment: created }, 201);
@@ -1139,10 +1159,25 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
     const body = (await c.req.json().catch(() => ({}))) as {
       body?: string;
       resolved?: boolean;
+      color?: string | null;
     };
+    let colorPatch: string | null | undefined;
+    if (body.color !== undefined) {
+      const parsed = normalizeCommentColor(body.color);
+      if (parsed === undefined) {
+        return c.json(
+          {
+            error: `Invalid highlight color. Use a hex value (#RRGGBB) or preset: ${COMMENT_COLOR_PRESETS.join(", ")}.`,
+          },
+          400,
+        );
+      }
+      colorPatch = parsed;
+    }
     const updated = books.updateBookComment(c.req.param("commentId"), {
       ...(typeof body.body === "string" ? { body: body.body } : {}),
       ...(typeof body.resolved === "boolean" ? { resolved: body.resolved } : {}),
+      ...(colorPatch !== undefined ? { color: colorPatch } : {}),
     });
     if (!updated) return c.json({ error: "Comment not found." }, 404);
     return c.json({ comment: updated });

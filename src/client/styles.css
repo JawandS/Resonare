@@ -12,6 +12,12 @@ html[data-theme="dark"] {
   --rs-control-line: #767a73;
   --rs-accent: #4cd49f;
   --rs-on-accent: #0e0f0e;
+  --rs-hl-amber: #fbbf24;
+  --rs-hl-red: #f87171;
+  --rs-hl-blue: #60a5fa;
+  --rs-hl-violet: #c084fc;
+  --rs-hl-teal: #2dd4bf;
+  --rs-hl-rose: #f472b6;
   --rs-danger: #f28482;
   --rs-btn-bg: #f5f4ef;
   --rs-btn-fg: #0e0f0e;
@@ -39,6 +45,12 @@ html[data-theme="light"] {
   --rs-control-line: #686b65;
   --rs-accent: #145c44;
   --rs-on-accent: #f9f8f4;
+  --rs-hl-amber: #d97706;
+  --rs-hl-red: #dc2626;
+  --rs-hl-blue: #2563eb;
+  --rs-hl-violet: #7c3aed;
+  --rs-hl-teal: #0d9488;
+  --rs-hl-rose: #db2777;
   --rs-danger: #b42318;
   --rs-btn-bg: #111211;
   --rs-btn-fg: #f9f8f4;
@@ -1418,17 +1430,17 @@ input[type="range"] {
 
 /* Debug-only Google Docs-style inline highlights & right-side comment margin */
 .debug-highlight {
-  background: color-mix(in srgb, var(--rs-accent) 20%, transparent);
+  background: color-mix(in srgb, var(--comment-color, var(--rs-accent)) 22%, transparent);
   color: inherit;
-  border-block-end: 2px solid color-mix(in srgb, var(--rs-accent) 70%, transparent);
+  border-block-end: 2px solid color-mix(in srgb, var(--comment-color, var(--rs-accent)) 75%, transparent);
   padding-inline: 1px;
   cursor: pointer;
 }
 
 .debug-highlight:hover,
 .debug-highlight-active {
-  background: color-mix(in srgb, var(--rs-accent) 36%, transparent);
-  border-block-end-color: var(--rs-accent);
+  background: color-mix(in srgb, var(--comment-color, var(--rs-accent)) 38%, transparent);
+  border-block-end-color: var(--comment-color, var(--rs-accent));
 }
 
 .comment-selection-bar {
@@ -1618,10 +1630,14 @@ input[type="range"] {
   border-color: var(--rs-control-line);
 }
 
+.gdocs-card-colored {
+  border-inline-start-color: var(--comment-color, var(--rs-accent));
+}
+
 .gdocs-card-active,
 .gdocs-card-composer {
   border-color: var(--rs-control-line);
-  border-inline-start-color: var(--rs-accent);
+  border-inline-start-color: var(--comment-color, var(--rs-accent));
   cursor: default;
 }
 

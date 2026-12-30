@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   DEFAULT_READING_WPM,
   countWords,
+  normalizeCommentColor,
   normalizeReadingWpm,
   type AssetStatus,
   type AudioMode,
@@ -164,6 +165,7 @@ interface BookCommentRow {
   quote: string;
   body: string;
   author_name: string;
+  color: string | null;
   resolved: number;
   created_at: string;
   updated_at: string;
@@ -178,11 +180,13 @@ export interface CreateBookCommentInput {
   quote: string;
   body: string;
   authorName?: string;
+  color?: string | null;
 }
 
 export interface UpdateBookCommentInput {
   body?: string;
   resolved?: boolean;
+  color?: string | null;
 }
 
 export interface CreateSeriesInput {
@@ -425,6 +429,7 @@ function rowToImageTake(row: ImageTakeRow): ChapterImageTake {
 }
 
 function rowToBookComment(row: BookCommentRow): BookComment {
+  const normalizedColor = normalizeCommentColor(row.color);
   return {
     id: row.id,
     bookId: row.book_id,
@@ -436,6 +441,7 @@ function rowToBookComment(row: BookCommentRow): BookComment {
     quote: row.quote,
     body: row.body,
     authorName: row.author_name || "Anonymous",
+    color: normalizedColor ?? null,
     resolved: Number(row.resolved) === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -585,7 +591,8 @@ export class BooksStore {
         end_offset INTEGER NOT NULL DEFAULT 0,
         quote TEXT NOT NULL,
         body TEXT NOT NULL,
-        author_name TEXT NOT NULL DEFAULT 'Reader',
+        author_name TEXT NOT NULL DEFAULT 'Anonymous',
+        color TEXT,
         resolved INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
@@ -650,6 +657,9 @@ export class BooksStore {
       this.db.exec(
         `ALTER TABLE chapter_scenes ADD COLUMN character_states_json TEXT NOT NULL DEFAULT '[]'`,
       );
+    }
+    if (!this.hasColumn("book_comments", "color")) {
+      this.db.exec(`ALTER TABLE book_comments ADD COLUMN color TEXT`);
     }
   }
 
@@ -1317,7 +1327,7 @@ export class BooksStore {
 
   listBookComments(
     bookId: string,
-    opts: { status?: "open" | "resolved" | "all"; chapterId?: string } = {},
+    opts: { status?: "open" | "resolved" | "all"; chapterId?: string; color?: string } = {},
   ): BookComment[] {
     const clauses = ["book_id = ?"];
     const params: Array<string | number> = [bookId];
@@ -1330,6 +1340,10 @@ export class BooksStore {
       clauses.push("chapter_id = ?");
       params.push(opts.chapterId);
     }
+    if (opts.color) {
+      clauses.push("LOWER(COALESCE(color, '')) = LOWER(?)");
+      params.push(opts.color);
+    }
     const rows = this.db
       .prepare(`
         SELECT * FROM book_comments
@@ -1341,7 +1355,12 @@ export class BooksStore {
   }
 
   listAllComments(
-    opts: { status?: "open" | "resolved" | "all"; bookId?: string; chapterId?: string } = {},
+    opts: {
+      status?: "open" | "resolved" | "all";
+      bookId?: string;
+      chapterId?: string;
+      color?: string;
+    } = {},
   ): BookCommentWithContext[] {
     const clauses: string[] = [];
     const params: Array<string | number> = [];
@@ -1357,6 +1376,10 @@ export class BooksStore {
     if (opts.chapterId) {
       clauses.push("bc.chapter_id = ?");
       params.push(opts.chapterId);
+    }
+    if (opts.color) {
+      clauses.push("LOWER(COALESCE(bc.color, '')) = LOWER(?)");
+      params.push(opts.color);
     }
     const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
     const rows = this.db
@@ -1409,6 +1432,8 @@ export class BooksStore {
     const quote = input.quote.trim().slice(0, 1200);
     const body = input.body.trim().slice(0, 2000);
     const authorName = (input.authorName ?? "").trim().slice(0, 60) || "Anonymous";
+    const normalizedColor = normalizeCommentColor(input.color);
+    const color = normalizedColor === undefined ? null : normalizedColor;
     const paragraphIndex = Math.max(0, Math.round(Number(input.paragraphIndex ?? 0) || 0));
     const startOffset = Math.max(0, Math.round(Number(input.startOffset ?? 0) || 0));
     const endOffset = Math.max(startOffset, Math.round(Number(input.endOffset ?? startOffset) || startOffset));
@@ -1417,9 +1442,9 @@ export class BooksStore {
       .prepare(`
         INSERT INTO book_comments (
           id, book_id, chapter_id, scene_id, paragraph_index,
-          start_offset, end_offset, quote, body, author_name,
+          start_offset, end_offset, quote, body, author_name, color,
           resolved, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
       `)
       .run(
         id,
@@ -1432,6 +1457,7 @@ export class BooksStore {
         quote,
         body,
         authorName,
+        color,
         now,
         now,
       );
@@ -1446,10 +1472,17 @@ export class BooksStore {
     const body =
       patch.body !== undefined ? patch.body.trim().slice(0, 2000) || existing.body : existing.body;
     const resolved = patch.resolved !== undefined ? (patch.resolved ? 1 : 0) : existing.resolved ? 1 : 0;
+    let color = existing.color;
+    if (patch.color !== undefined) {
+      const normalized = normalizeCommentColor(patch.color);
+      if (normalized !== undefined) {
+        color = normalized;
+      }
+    }
 
     this.db
-      .prepare(`UPDATE book_comments SET body = ?, resolved = ?, updated_at = ? WHERE id = ?`)
-      .run(body, resolved, now, commentId);
+      .prepare(`UPDATE book_comments SET body = ?, color = ?, resolved = ?, updated_at = ? WHERE id = ?`)
+      .run(body, color, resolved, now, commentId);
 
     return this.getBookComment(commentId);
   }

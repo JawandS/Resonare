@@ -6,6 +6,8 @@ import path from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import {
+  buildBlurTransitionCurves,
+  computeLoudnessNormGain,
   computeStartOffsetSec,
   detectAudibleBoundsFromChannels,
 } from "../src/client/crossfade.ts";
@@ -34,6 +36,28 @@ test("detectAudibleBoundsFromChannels trims leading/trailing silence and whisper
   const bounds = detectAudibleBoundsFromChannels([buf], sr, duration);
   assert.ok(bounds.start >= 3.85 && bounds.start <= 4.1, `expected start ~3.92s, got ${bounds.start}`);
   assert.ok(bounds.end >= 16.0 && bounds.end <= 16.3, `expected end ~16.2s, got ${bounds.end}`);
+  assert.ok(bounds.normGain >= 0.55 && bounds.normGain <= 1.35, `normGain in bounds: ${bounds.normGain}`);
+});
+
+test("buildBlurTransitionCurves prevents loud midpoint collision while blooming through reverb wash", () => {
+  const { outDry, inDry, outWet, inWet } = buildBlurTransitionCurves(1, 1);
+  const mid = Math.floor(outDry.length / 2);
+  // Outgoing and incoming dry signals should stay gently dipped at midpoint (< 0.85 combined vs 1.414 equal-power)
+  assert.ok(
+    outDry[mid] + inDry[mid] < 0.85,
+    `expected gentle midpoint breath, got ${outDry[mid] + inDry[mid]}`,
+  );
+  // Reverb wet sends swell during the middle of the fade and settle to near-zero at the ends
+  assert.ok(outWet[Math.floor(outWet.length * 0.35)] > 0.3);
+  assert.ok(inWet[mid] > 0.25);
+  assert.ok(outWet[outWet.length - 1] <= 0.001);
+  assert.ok(inWet[inWet.length - 1] <= 0.001);
+});
+
+test("computeLoudnessNormGain pulls loud tracks down and quiet tracks up smoothly", () => {
+  assert.ok(computeLoudnessNormGain(0.32) < 0.75);
+  assert.ok(computeLoudnessNormGain(0.06) > 1.2);
+  assert.equal(computeLoudnessNormGain(0.14), 1);
 });
 
 test("computeStartOffsetSec seeks by page progress or resumes exact unmoved offset", () => {

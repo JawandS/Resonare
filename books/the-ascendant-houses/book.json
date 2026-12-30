@@ -1,0 +1,28 @@
+{
+  "series": {
+    "title": "The Ascendant Houses",
+    "author": "JawandS",
+    "synopsis": "For five imperial months, a rebellion severs every gate to Earth. When the gates reopen, the new class of heirs steps onto a planet that has lived through fifteen centuries without them.",
+    "category": "promoted"
+  },
+  "book": {
+    "title": "The Ferryman",
+    "seriesPosition": 1,
+    "author": "JawandS",
+    "synopsis": "Elias inherits a minor office in the House of the Underworld. Modern resuscitation gives him an opportunity none of his teachers anticipated: guiding a traveler back the wrong direction.",
+    "category": "promoted",
+    "readingWpm": 320
+  },
+  "chapters": [
+    {
+      "file": "manuscript/00-prologue-the-great-silence.md",
+      "title": "Prologue: The Great Silence",
+      "kind": "chapter"
+    },
+    {
+      "file": "manuscript/01-chapter-1-a-late-admission.md",
+      "title": "Chapter 1: A Late Admission",
+      "kind": "chapter"
+    }
+  ]
+}

@@ -14,6 +14,9 @@
     "build:client": "vite build",
     "build:server": "tsc -p tsconfig.server.json",
     "start": "node --env-file-if-exists=.env dist/server/index.js",
+    "start:local": "PORT=3100 node --env-file-if-exists=.env dist/server/index.js",
+    "sync:book": "node --env-file-if-exists=.env scripts/sync-book.ts --target local",
+    "sync:book:railway": "node --env-file-if-exists=.env scripts/sync-book.ts --target railway",
     "typecheck": "tsc --noEmit -p tsconfig.client.json && tsc --noEmit -p tsconfig.server.json",
     "test": "node --test test/*.test.ts"
   },

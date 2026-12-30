@@ -148,6 +148,9 @@ interface PendingTextSelection {
   startOffset: number;
   endOffset: number;
   quote: string;
+  anchorTop: number;
+  anchorLeft: number;
+  anchorCentered: boolean;
 }
 
 type CommentFilter = "open" | "resolved";
@@ -496,6 +499,29 @@ export function ChapterReader({
         }
         const startOffset = rawStart + leadingTrim;
         const endOffset = startOffset + trimmed.length;
+        const rawRect = range.getBoundingClientRect();
+        const rect =
+          rawRect.width > 0 || rawRect.height > 0
+            ? rawRect
+            : range.getClientRects()[0] ?? paraEl.getBoundingClientRect();
+        const vh = window.innerHeight;
+        const vw = window.innerWidth;
+        if (rect.bottom < 0 || rect.top > vh) {
+          setPendingSelection(null);
+          return;
+        }
+        const isDesktop = vw >= 1024;
+        const columnRect =
+          paraEl.closest(".chapter-reading-column")?.getBoundingClientRect() ?? rect;
+        const anchorTop = isDesktop
+          ? Math.max(12, Math.min(vh - 56, Math.round(rect.top - 4)))
+          : rect.bottom + 64 <= vh
+            ? Math.round(rect.bottom + 14)
+            : Math.max(12, Math.round(rect.top - 56));
+        const anchorLeft = isDesktop
+          ? Math.max(12, Math.min(vw - 140, Math.round(columnRect.right + 14)))
+          : Math.max(76, Math.min(vw - 76, Math.round(rect.left + rect.width / 2)));
+
         setPendingSelection({
           chapterId,
           sceneId,
@@ -503,6 +529,9 @@ export function ChapterReader({
           startOffset,
           endOffset,
           quote: trimmed.slice(0, 1200),
+          anchorTop,
+          anchorLeft,
+          anchorCentered: !isDesktop,
         });
       } catch {
         setPendingSelection(null);
@@ -514,13 +543,47 @@ export function ChapterReader({
       timer = window.setTimeout(() => {
         timer = null;
         captureSelection();
-      }, 100);
+      }, 60);
     };
 
+    const onReposition = () => {
+      if (!window.getSelection?.()?.isCollapsed) {
+        captureSelection();
+      }
+    };
+
+    const onShortcut = (ev: KeyboardEvent) => {
+      if ((ev.metaKey || ev.ctrlKey) && ev.altKey && ev.key.toLowerCase() === "m") {
+        if (!window.getSelection?.()?.isCollapsed) {
+          ev.preventDefault();
+          captureSelection();
+          setPendingSelection((current) => {
+            if (current) {
+              setDraftSelection(current);
+              setCommentBody("");
+              setCommentError(null);
+              setCommentFilter("open");
+              setCommentsRailOpen(true);
+            }
+            return current;
+          });
+        }
+      }
+    };
+
+    const scrollEl = scrollContainerRef.current;
     document.addEventListener("selectionchange", onSelectionChange);
+    window.addEventListener("scroll", onReposition, { passive: true });
+    scrollEl?.addEventListener("scroll", onReposition, { passive: true });
+    window.addEventListener("resize", onReposition, { passive: true });
+    window.addEventListener("keydown", onShortcut);
     return () => {
       if (timer !== null) window.clearTimeout(timer);
       document.removeEventListener("selectionchange", onSelectionChange);
+      window.removeEventListener("scroll", onReposition);
+      scrollEl?.removeEventListener("scroll", onReposition);
+      window.removeEventListener("resize", onReposition);
+      window.removeEventListener("keydown", onShortcut);
     };
   }, [commentsEnabled, onCreateComment]);
 
@@ -1159,26 +1222,28 @@ export function ChapterReader({
 
   return (
     <div className={`chapter-workspace${focusMode ? " chapter-workspace-focused" : ""}`}>
-      {/* Compact highlight trigger button (Debug Mode & Focused Reading Mode) */}
+      {/* Selection-anchored Comment trigger (right edge of line on desktop, directly below highlight on mobile) */}
       {commentsEnabled && pendingSelection && !draftSelection && onCreateComment && (
-        <div className="comment-selection-bar" role="region" aria-label="Comment on highlighted text">
+        <div
+          className={`comment-selection-bar${
+            pendingSelection.anchorCentered ? " comment-selection-bar-centered" : ""
+          }`}
+          style={{
+            top: `${pendingSelection.anchorTop}px`,
+            left: `${pendingSelection.anchorLeft}px`,
+          }}
+          role="region"
+          aria-label="Comment on highlighted text"
+        >
           <button
             type="button"
             className="btn btn-primary comment-selection-cta"
+            onPointerDown={(ev) => ev.preventDefault()}
+            onMouseDown={(ev) => ev.preventDefault()}
             onClick={startCommentDraft}
           >
-            + Comment
-          </button>
-          <button
-            type="button"
-            className="icon-btn icon-btn-sm"
-            aria-label="Clear highlight selection"
-            onClick={() => {
-              setPendingSelection(null);
-              window.getSelection?.()?.removeAllRanges();
-            }}
-          >
-            {icons.close}
+            <IconComment />
+            <span>Comment</span>
           </button>
         </div>
       )}

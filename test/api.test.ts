@@ -1425,3 +1425,97 @@ test("series CRUD, public reads, cross-book context continuity, and safe unlink 
   assert.equal(b1AfterDel.book.seriesPosition, null);
   assert.equal(b1AfterDel.book.chapters.length, 1);
 });
+
+test("debug highlight comments: public create/list/resolve, included in read bundle, auth-gated delete", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "resonare-comments-test-"));
+  const provider = new MockGeminiProvider();
+  const resonare = createApp({
+    config: { dataDir: dir, appPassword: "purple phoenix", geminiApiKey: "mock-key" },
+    provider,
+  });
+
+  t.after(() => {
+    resonare.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const bearerHeaders = {
+    Authorization: "Bearer purple phoenix",
+    "Content-Type": "application/json",
+  };
+
+  const bookRes = await resonare.app.request("/api/books", {
+    method: "POST",
+    headers: bearerHeaders,
+    body: JSON.stringify({ title: "The Ferryman" }),
+  });
+  const { book } = (await bookRes.json()) as { book: { id: string } };
+
+  const chRes = await resonare.app.request(`/api/books/${book.id}/chapters`, {
+    method: "POST",
+    headers: bearerHeaders,
+    body: JSON.stringify({
+      title: "Prologue: The Great Silence",
+      text: "The hum in the floor vanished.\n\nEvery blue spark went black.",
+      autoProduce: false,
+    }),
+  });
+  assert.equal(chRes.status, 201);
+  const { chapter } = (await chRes.json()) as { chapter: { id: string } };
+
+  // Unauthenticated shared reviewer (e.g. via ?debug=1 link) can post a highlighted comment
+  const createRes = await resonare.app.request(`/api/books/${book.id}/comments`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      chapterId: chapter.id,
+      paragraphIndex: 0,
+      startOffset: 4,
+      endOffset: 29,
+      quote: "hum in the floor vanished",
+      body: "Love how abrupt this beat feels.",
+      authorName: "Alex",
+    }),
+  });
+  assert.equal(createRes.status, 201);
+  const { comment } = (await createRes.json()) as {
+    comment: { id: string; quote: string; body: string; authorName: string; resolved: boolean };
+  };
+  assert.equal(comment.quote, "hum in the floor vanished");
+  assert.equal(comment.authorName, "Alex");
+  assert.equal(comment.resolved, false);
+
+  // Comments are included in GET /api/books/:id/read and GET /api/books/:id/comments
+  const readRes = await resonare.app.request(`/api/books/${book.id}/read`);
+  assert.equal(readRes.status, 200);
+  const bundle = (await readRes.json()) as { comments: Array<{ id: string }> };
+  assert.equal(bundle.comments.length, 1);
+  assert.equal(bundle.comments[0].id, comment.id);
+
+  // Shared reviewer can resolve/reopen comments
+  const resolveRes = await resonare.app.request(`/api/book-comments/${comment.id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ resolved: true }),
+  });
+  assert.equal(resolveRes.status, 200);
+  const { comment: resolved } = (await resolveRes.json()) as { comment: { resolved: boolean } };
+  assert.equal(resolved.resolved, true);
+
+  // Unauthenticated DELETE is rejected (401); authenticated DELETE succeeds
+  const unauthDel = await resonare.app.request(`/api/book-comments/${comment.id}`, {
+    method: "DELETE",
+  });
+  assert.equal(unauthDel.status, 401);
+
+  const authDel = await resonare.app.request(`/api/book-comments/${comment.id}`, {
+    method: "DELETE",
+    headers: bearerHeaders,
+  });
+  assert.equal(authDel.status, 200);
+
+  const listAfter = (await (
+    await resonare.app.request(`/api/books/${book.id}/comments`)
+  ).json()) as { comments: unknown[] };
+  assert.equal(listAfter.comments.length, 0);
+});

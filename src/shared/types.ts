@@ -441,9 +441,26 @@ export interface SeriesPriorBookDigest {
   lastSceneInstrumentation?: string;
 }
 
+export interface BookComment {
+  id: string;
+  bookId: string;
+  chapterId: string;
+  sceneId: string | null;
+  paragraphIndex: number;
+  startOffset: number;
+  endOffset: number;
+  quote: string;
+  body: string;
+  authorName: string;
+  resolved: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface BookReadBundle {
   book: Book;
   chapters: Chapter[];
+  comments?: BookComment[];
   series?: {
     id: string;
     title: string;

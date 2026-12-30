@@ -9,6 +9,7 @@ import {
   type Book,
   type BookCategory,
   type BookCharacter,
+  type BookComment,
   type BookReadBundle,
   type BookSummary,
   type Chapter,
@@ -149,6 +150,38 @@ interface ImageTakeRow {
   estimated_cost_usd: number;
   cost_usd: number;
   created_at: string;
+}
+
+interface BookCommentRow {
+  id: string;
+  book_id: string;
+  chapter_id: string;
+  scene_id: string | null;
+  paragraph_index: number;
+  start_offset: number;
+  end_offset: number;
+  quote: string;
+  body: string;
+  author_name: string;
+  resolved: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CreateBookCommentInput {
+  chapterId: string;
+  sceneId?: string | null;
+  paragraphIndex?: number;
+  startOffset?: number;
+  endOffset?: number;
+  quote: string;
+  body: string;
+  authorName?: string;
+}
+
+export interface UpdateBookCommentInput {
+  body?: string;
+  resolved?: boolean;
 }
 
 export interface CreateSeriesInput {
@@ -390,6 +423,24 @@ function rowToImageTake(row: ImageTakeRow): ChapterImageTake {
   };
 }
 
+function rowToBookComment(row: BookCommentRow): BookComment {
+  return {
+    id: row.id,
+    bookId: row.book_id,
+    chapterId: row.chapter_id,
+    sceneId: row.scene_id ?? null,
+    paragraphIndex: Math.max(0, Number(row.paragraph_index ?? 0)),
+    startOffset: Math.max(0, Number(row.start_offset ?? 0)),
+    endOffset: Math.max(0, Number(row.end_offset ?? 0)),
+    quote: row.quote,
+    body: row.body,
+    authorName: row.author_name || "Reader",
+    resolved: Number(row.resolved) === 1,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
 export class BooksStore {
   private readonly db: DatabaseSync;
 
@@ -523,12 +574,29 @@ export class BooksStore {
         UNIQUE(chapter_scene_id, version)
       );
 
+      CREATE TABLE IF NOT EXISTS book_comments (
+        id TEXT PRIMARY KEY,
+        book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+        chapter_id TEXT NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+        scene_id TEXT REFERENCES chapter_scenes(id) ON DELETE SET NULL,
+        paragraph_index INTEGER NOT NULL DEFAULT 0,
+        start_offset INTEGER NOT NULL DEFAULT 0,
+        end_offset INTEGER NOT NULL DEFAULT 0,
+        quote TEXT NOT NULL,
+        body TEXT NOT NULL,
+        author_name TEXT NOT NULL DEFAULT 'Reader',
+        resolved INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
       CREATE INDEX IF NOT EXISTS idx_chapters_book_id ON chapters(book_id, position);
       CREATE INDEX IF NOT EXISTS idx_book_characters_book_id ON book_characters(book_id, name);
       CREATE INDEX IF NOT EXISTS idx_book_character_states_char ON book_character_states(character_id, chapter_position, scene_position);
       CREATE INDEX IF NOT EXISTS idx_chapter_scenes_chapter_id ON chapter_scenes(chapter_id, position);
       CREATE INDEX IF NOT EXISTS idx_scene_audio_takes_scene ON scene_audio_takes(chapter_scene_id, version);
       CREATE INDEX IF NOT EXISTS idx_scene_image_takes_scene ON scene_image_takes(chapter_scene_id, version);
+      CREATE INDEX IF NOT EXISTS idx_book_comments_book ON book_comments(book_id, chapter_id, created_at);
     `);
 
     this.ensureMigrations();
@@ -1243,7 +1311,94 @@ export class BooksStore {
       }
     }
 
-    return { book, chapters, series: seriesInfo };
+    return { book, chapters, comments: this.listBookComments(book.id), series: seriesInfo };
+  }
+
+  listBookComments(bookId: string): BookComment[] {
+    const rows = this.db
+      .prepare(`
+        SELECT * FROM book_comments
+        WHERE book_id = ?
+        ORDER BY created_at ASC
+      `)
+      .all(bookId) as unknown as BookCommentRow[];
+    return rows.map(rowToBookComment);
+  }
+
+  getBookComment(commentId: string): BookComment | null {
+    const row = this.db
+      .prepare(`SELECT * FROM book_comments WHERE id = ?`)
+      .get(commentId) as unknown as BookCommentRow | undefined;
+    return row ? rowToBookComment(row) : null;
+  }
+
+  createBookComment(bookId: string, input: CreateBookCommentInput): BookComment | null {
+    const ch = this.db
+      .prepare(`SELECT id, book_id FROM chapters WHERE id = ? AND book_id = ?`)
+      .get(input.chapterId, bookId) as unknown as { id: string; book_id: string } | undefined;
+    if (!ch) return null;
+
+    let validSceneId: string | null = null;
+    if (input.sceneId) {
+      const sc = this.db
+        .prepare(`SELECT id FROM chapter_scenes WHERE id = ? AND chapter_id = ?`)
+        .get(input.sceneId, input.chapterId) as unknown as { id: string } | undefined;
+      if (sc) validSceneId = sc.id;
+    }
+
+    const id = makeId("cmt");
+    const now = new Date().toISOString();
+    const quote = input.quote.trim().slice(0, 1200);
+    const body = input.body.trim().slice(0, 2000);
+    const authorName = (input.authorName ?? "").trim().slice(0, 60) || "Reader";
+    const paragraphIndex = Math.max(0, Math.round(Number(input.paragraphIndex ?? 0) || 0));
+    const startOffset = Math.max(0, Math.round(Number(input.startOffset ?? 0) || 0));
+    const endOffset = Math.max(startOffset, Math.round(Number(input.endOffset ?? startOffset) || startOffset));
+
+    this.db
+      .prepare(`
+        INSERT INTO book_comments (
+          id, book_id, chapter_id, scene_id, paragraph_index,
+          start_offset, end_offset, quote, body, author_name,
+          resolved, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+      `)
+      .run(
+        id,
+        bookId,
+        input.chapterId,
+        validSceneId,
+        paragraphIndex,
+        startOffset,
+        endOffset,
+        quote,
+        body,
+        authorName,
+        now,
+        now,
+      );
+
+    return this.getBookComment(id);
+  }
+
+  updateBookComment(commentId: string, patch: UpdateBookCommentInput): BookComment | null {
+    const existing = this.getBookComment(commentId);
+    if (!existing) return null;
+    const now = new Date().toISOString();
+    const body =
+      patch.body !== undefined ? patch.body.trim().slice(0, 2000) || existing.body : existing.body;
+    const resolved = patch.resolved !== undefined ? (patch.resolved ? 1 : 0) : existing.resolved ? 1 : 0;
+
+    this.db
+      .prepare(`UPDATE book_comments SET body = ?, resolved = ?, updated_at = ? WHERE id = ?`)
+      .run(body, resolved, now, commentId);
+
+    return this.getBookComment(commentId);
+  }
+
+  deleteBookComment(commentId: string): boolean {
+    const res = this.db.prepare(`DELETE FROM book_comments WHERE id = ?`).run(commentId);
+    return Number(res.changes) > 0;
   }
 
   findBookByTitle(title: string): Book | null {

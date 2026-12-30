@@ -15,6 +15,7 @@ import {
   formatUsd,
   type AuthStatus,
   type BookCategory,
+  type BookComment,
   type BookReadBundle,
   type BookSummary,
   type Chapter,
@@ -669,6 +670,9 @@ export function App() {
 
 function getInitialDebugMode(): boolean {
   try {
+    const param = new URLSearchParams(window.location.search).get("debug");
+    if (param === "1" || param === "true") return true;
+    if (param === "0" || param === "false") return false;
     return localStorage.getItem("resonare-debug-mode") === "1";
   } catch {
     return false;
@@ -755,17 +759,39 @@ function BookApp() {
 
   const activeBookBundleRef = useRef<BookReadBundle | null>(null);
   activeBookBundleRef.current = activeBookBundle;
+  const debugModeRef = useRef<boolean>(debugMode);
+  debugModeRef.current = debugMode;
   const bootedRef = useRef(false);
 
-  const syncUrlParams = useCallback((bookId: string, chapterId?: string | null) => {
-    const params = new URLSearchParams();
-    params.set("book", bookId);
-    if (chapterId) params.set("chapter", chapterId);
-    const nextUrl = `/?${params.toString()}`;
+  const syncUrlParams = useCallback(
+    (bookId: string, chapterId?: string | null, debugOverride?: boolean) => {
+      const params = new URLSearchParams();
+      params.set("book", bookId);
+      if (chapterId) params.set("chapter", chapterId);
+      const isDebug = debugOverride ?? debugModeRef.current;
+      if (isDebug) params.set("debug", "1");
+      const nextUrl = `/?${params.toString()}`;
+      if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+        window.history.replaceState(null, "", nextUrl);
+      }
+    },
+    [],
+  );
+
+  // Keep `?debug=1` synced in the URL whenever Debug Mode is toggled so shared links open in the same mode
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (debugMode) {
+      params.set("debug", "1");
+    } else {
+      params.delete("debug");
+    }
+    const qs = params.toString();
+    const nextUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
     if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
       window.history.replaceState(null, "", nextUrl);
     }
-  }, []);
+  }, [debugMode]);
 
   const openBookAtChapter = useCallback(
     async (
@@ -1246,6 +1272,54 @@ function BookApp() {
     }
   };
 
+  const handleCreateBookComment = async (payload: {
+    chapterId: string;
+    sceneId?: string | null;
+    paragraphIndex: number;
+    startOffset: number;
+    endOffset: number;
+    quote: string;
+    body: string;
+    authorName?: string;
+  }): Promise<BookComment> => {
+    if (!activeBookBundle) {
+      throw new Error("No active book.");
+    }
+    const { comment } = await api.createBookComment(activeBookBundle.book.id, payload);
+    setActiveBookBundle((prev) =>
+      prev && prev.book.id === comment.bookId
+        ? { ...prev, comments: [...(prev.comments ?? []), comment] }
+        : prev,
+    );
+    return comment;
+  };
+
+  const handleToggleCommentResolved = async (comment: BookComment): Promise<void> => {
+    const { comment: updated } = await api.updateBookComment(comment.id, {
+      resolved: !comment.resolved,
+    });
+    setActiveBookBundle((prev) =>
+      prev
+        ? {
+            ...prev,
+            comments: (prev.comments ?? []).map((c) => (c.id === updated.id ? updated : c)),
+          }
+        : prev,
+    );
+  };
+
+  const handleDeleteBookComment = async (commentId: string): Promise<void> => {
+    await api.deleteBookComment(commentId);
+    setActiveBookBundle((prev) =>
+      prev
+        ? {
+            ...prev,
+            comments: (prev.comments ?? []).filter((c) => c.id !== commentId),
+          }
+        : prev,
+    );
+  };
+
   const openSamplesModal = async () => {
     drawerDialogRef.current?.close();
     try {
@@ -1654,6 +1728,7 @@ function BookApp() {
             <ChapterReader
               book={activeBookBundle.book}
               chapters={activeBookBundle.chapters}
+              comments={activeBookBundle.comments ?? []}
               series={activeBookBundle.series ?? null}
               allSeries={seriesList}
               focusChapterId={scrollRequest.chapterId || null}
@@ -1673,6 +1748,9 @@ function BookApp() {
               }}
               onAssignBookSeries={handleAssignBookSeries}
               onResetSeriesContext={handleResetSeriesContext}
+              onCreateComment={handleCreateBookComment}
+              onToggleCommentResolved={handleToggleCommentResolved}
+              onDeleteComment={handleDeleteBookComment}
               onSaveWpm={handleSaveWpm}
               onOpenAddScene={(chId) => {
                 setAppendTargetChapterId(chId);

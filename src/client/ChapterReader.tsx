@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   computeAdaptiveCrossfadeMs,
   computeLiveWpm,
   formatDuration,
   formatUsd,
   type Book,
+  type BookComment,
   type BookReadBundle,
   type Chapter,
   type ChapterScene,
@@ -17,6 +18,7 @@ import { CrossfadeAudioEngine, type CrossfadeState } from "./crossfade";
 interface ChapterReaderProps {
   book: Book;
   chapters: Chapter[];
+  comments?: BookComment[];
   series?: BookReadBundle["series"];
   allSeries?: SeriesSummary[];
   focusChapterId: string | null;
@@ -32,6 +34,18 @@ interface ChapterReaderProps {
     seriesPosition?: number | null,
   ) => Promise<void>;
   onResetSeriesContext?: (seriesId: string, includeBooks: boolean) => Promise<void>;
+  onCreateComment?: (payload: {
+    chapterId: string;
+    sceneId?: string | null;
+    paragraphIndex: number;
+    startOffset: number;
+    endOffset: number;
+    quote: string;
+    body: string;
+    authorName?: string;
+  }) => Promise<BookComment>;
+  onToggleCommentResolved?: (comment: BookComment) => Promise<void>;
+  onDeleteComment?: (commentId: string) => Promise<void>;
   onSaveWpm: (wpm: number) => Promise<void>;
   onOpenAddScene: (chapterId: string) => void;
   onDeleteChapter: (chapter: Chapter) => void;
@@ -112,6 +126,125 @@ function IconCheckSmall() {
   );
 }
 
+function IconComment() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M3.5 4.5h13v9.5H8l-3.5 3v-3h-1v-9.5Z"
+        stroke="currentColor"
+        strokeWidth="1.6"
+      />
+    </svg>
+  );
+}
+
+interface PendingTextSelection {
+  chapterId: string;
+  sceneId: string | null;
+  paragraphIndex: number;
+  startOffset: number;
+  endOffset: number;
+  quote: string;
+}
+
+type CommentFilter = "open" | "resolved" | "all";
+
+function loadCommenterName(): string {
+  try {
+    return localStorage.getItem("resonare-commenter-name") ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function saveCommenterName(name: string): void {
+  try {
+    localStorage.setItem("resonare-commenter-name", name);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function formatCommentTimestamp(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function resolveCommentSpan(
+  paragraphText: string,
+  comment: BookComment,
+): { start: number; end: number } | null {
+  if (
+    comment.endOffset > comment.startOffset &&
+    comment.endOffset <= paragraphText.length &&
+    paragraphText.slice(comment.startOffset, comment.endOffset) === comment.quote
+  ) {
+    return { start: comment.startOffset, end: comment.endOffset };
+  }
+  if (!comment.quote) return null;
+  const idx = paragraphText.indexOf(comment.quote);
+  if (idx >= 0) {
+    return { start: idx, end: idx + comment.quote.length };
+  }
+  return null;
+}
+
+function renderParagraphWithComments(
+  text: string,
+  paraComments: BookComment[],
+  onSelectComment: (comment: BookComment) => void,
+): ReactNode {
+  if (paraComments.length === 0) return text;
+  const spans = paraComments
+    .map((comment) => {
+      const range = resolveCommentSpan(text, comment);
+      return range ? { ...range, comment } : null;
+    })
+    .filter((item): item is { start: number; end: number; comment: BookComment } => item !== null)
+    .sort((a, b) => a.start - b.start || (a.comment.resolved ? 1 : 0) - (b.comment.resolved ? 1 : 0));
+
+  if (spans.length === 0) return text;
+
+  const nodes: ReactNode[] = [];
+  let cursor = 0;
+  for (const span of spans) {
+    const start = Math.max(cursor, span.start);
+    const end = Math.min(text.length, span.end);
+    if (end <= start) continue;
+    if (start > cursor) {
+      nodes.push(text.slice(cursor, start));
+    }
+    nodes.push(
+      <mark
+        key={span.comment.id}
+        className={`debug-highlight${span.comment.resolved ? " debug-highlight-resolved" : ""}`}
+        data-comment-id={span.comment.id}
+        role="button"
+        tabIndex={0}
+        title={`${span.comment.authorName}: ${span.comment.body}`}
+        onClick={(ev) => {
+          ev.stopPropagation();
+          onSelectComment(span.comment);
+        }}
+        onKeyDown={(ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            onSelectComment(span.comment);
+          }
+        }}
+      >
+        {text.slice(start, end)}
+      </mark>,
+    );
+    cursor = end;
+  }
+  if (cursor < text.length) {
+    nodes.push(text.slice(cursor));
+  }
+  return nodes;
+}
+
 async function copyPromptText(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard?.writeText) {
@@ -164,6 +297,7 @@ function splitParagraphs(text: string): string[] {
 export function ChapterReader({
   book,
   chapters,
+  comments = [],
   series = null,
   allSeries = [],
   focusChapterId,
@@ -175,6 +309,9 @@ export function ChapterReader({
   onSelectBook,
   onAssignBookSeries,
   onResetSeriesContext,
+  onCreateComment,
+  onToggleCommentResolved,
+  onDeleteComment,
   onSaveWpm,
   onOpenAddScene,
   onDeleteChapter,
@@ -216,11 +353,21 @@ export function ChapterReader({
     imageTakeId: string | null;
   } | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [pendingSelection, setPendingSelection] = useState<PendingTextSelection | null>(null);
+  const [draftSelection, setDraftSelection] = useState<PendingTextSelection | null>(null);
+  const [commentAuthor, setCommentAuthor] = useState<string>(loadCommenterName);
+  const [commentBody, setCommentBody] = useState("");
+  const [submittingComment, setSubmittingComment] = useState(false);
+  const [commentError, setCommentError] = useState<string | null>(null);
+  const [commentFilter, setCommentFilter] = useState<CommentFilter>("open");
+  const [focusedCommentId, setFocusedCommentId] = useState<string | null>(null);
 
   const engineRef = useRef<CrossfadeAudioEngine | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const infoDialogRef = useRef<HTMLDialogElement | null>(null);
   const promptDialogRef = useRef<HTMLDialogElement | null>(null);
+  const addCommentDialogRef = useRef<HTMLDialogElement | null>(null);
+  const commentsDialogRef = useRef<HTMLDialogElement | null>(null);
   const sceneRefs = useRef<Map<string, HTMLElement>>(new Map());
   const chapterRefs = useRef<Map<string, HTMLElement>>(new Map());
 
@@ -263,13 +410,111 @@ export function ChapterReader({
   activeAudioUrlRef.current = activeAudioUrl;
   hasAnyAudioRef.current = hasAnyAudio;
 
-  // Close director notes & prompt modals if leaving debug mode
+  // Close director notes, prompt, and comment modals if leaving debug mode
   useEffect(() => {
     if (!debugMode) {
+      setPendingSelection(null);
+      setFocusedCommentId(null);
       if (infoDialogRef.current?.open) infoDialogRef.current.close();
       if (promptDialogRef.current?.open) promptDialogRef.current.close();
+      if (addCommentDialogRef.current?.open) addCommentDialogRef.current.close();
+      if (commentsDialogRef.current?.open) commentsDialogRef.current.close();
     }
   }, [debugMode]);
+
+  // Listen to prose text selection strictly in Debug Mode to show the highlight-to-comment bar
+  useEffect(() => {
+    if (!debugMode || !onCreateComment) {
+      setPendingSelection(null);
+      return;
+    }
+
+    let timer: number | null = null;
+    const captureSelection = () => {
+      if (document.querySelector("dialog[open]")) return;
+      const sel = window.getSelection?.();
+      if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+        setPendingSelection(null);
+        return;
+      }
+      const rawSelected = sel.toString();
+      if (!rawSelected.trim()) {
+        setPendingSelection(null);
+        return;
+      }
+
+      const range = sel.getRangeAt(0);
+      const startNode = range.startContainer;
+      const startEl =
+        startNode instanceof Element ? startNode : startNode.parentElement;
+      const paraEl = startEl?.closest<HTMLParagraphElement>("p[data-para-idx]");
+      if (!paraEl || !paraEl.closest(".chapter-prose")) {
+        setPendingSelection(null);
+        return;
+      }
+
+      const chapterId = paraEl.dataset.chapterId ?? "";
+      const sceneId = paraEl.dataset.sceneId || null;
+      const paragraphIndex = Number(paraEl.dataset.paraIdx ?? 0);
+      if (!chapterId) {
+        setPendingSelection(null);
+        return;
+      }
+
+      const paraText = paraEl.textContent ?? "";
+      try {
+        const preRange = document.createRange();
+        preRange.selectNodeContents(paraEl);
+        preRange.setEnd(range.startContainer, range.startOffset);
+        const rawStart = preRange.toString().length;
+
+        let rawEnd: number;
+        if (paraEl.contains(range.endContainer)) {
+          const endRange = document.createRange();
+          endRange.selectNodeContents(paraEl);
+          endRange.setEnd(range.endContainer, range.endOffset);
+          rawEnd = endRange.toString().length;
+        } else {
+          // Cross-paragraph selection: anchor cleanly to the remainder of the starting paragraph
+          rawEnd = paraText.length;
+        }
+
+        const slice = paraText.slice(rawStart, rawEnd);
+        const leadingTrim = slice.length - slice.trimStart().length;
+        const trimmed = slice.trim();
+        if (!trimmed) {
+          setPendingSelection(null);
+          return;
+        }
+        const startOffset = rawStart + leadingTrim;
+        const endOffset = startOffset + trimmed.length;
+        setPendingSelection({
+          chapterId,
+          sceneId,
+          paragraphIndex,
+          startOffset,
+          endOffset,
+          quote: trimmed.slice(0, 1200),
+        });
+      } catch {
+        setPendingSelection(null);
+      }
+    };
+
+    const onSelectionChange = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        captureSelection();
+      }, 100);
+    };
+
+    document.addEventListener("selectionchange", onSelectionChange);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      document.removeEventListener("selectionchange", onSelectionChange);
+    };
+  }, [debugMode, onCreateComment]);
 
   // Reset reader state only when switching to a different book
   useEffect(() => {
@@ -525,7 +770,7 @@ export function ChapterReader({
       target instanceof Element &&
       Boolean(
         target.closest(
-          ".reader-floating-dock, header, dialog, button, a, input, textarea, select",
+          ".reader-floating-dock, .comment-selection-bar, mark.debug-highlight, header, dialog, button, a, input, textarea, select",
         ),
       );
 
@@ -533,7 +778,7 @@ export function ChapterReader({
       target instanceof Element &&
       Boolean(target.closest(".chapter-prose")) &&
       !target.closest(
-        ".reader-floating-dock, header, dialog, button, a, input, textarea, select",
+        ".reader-floating-dock, .comment-selection-bar, mark.debug-highlight, header, dialog, button, a, input, textarea, select",
       );
 
     const handlePointerDown = (ev: PointerEvent) => {
@@ -803,14 +1048,159 @@ export function ChapterReader({
     );
   }, [promptModalEntry, promptTarget]);
 
+  const openCommentsDrawer = (comment?: BookComment | null) => {
+    if (comment) {
+      setFocusedCommentId(comment.id);
+      setCommentFilter(comment.resolved ? "all" : "open");
+    } else {
+      setFocusedCommentId(null);
+    }
+    if (infoDialogRef.current?.open) infoDialogRef.current.close();
+    if (promptDialogRef.current?.open) promptDialogRef.current.close();
+    commentsDialogRef.current?.showModal();
+  };
+
+  const openAddCommentModal = () => {
+    if (!pendingSelection) return;
+    setDraftSelection(pendingSelection);
+    setCommentBody("");
+    setCommentError(null);
+    addCommentDialogRef.current?.showModal();
+  };
+
+  const handleSubmitComment = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!draftSelection || !commentBody.trim() || !onCreateComment || submittingComment) return;
+    setSubmittingComment(true);
+    setCommentError(null);
+    try {
+      const cleanAuthor = commentAuthor.trim();
+      saveCommenterName(cleanAuthor);
+      await onCreateComment({
+        chapterId: draftSelection.chapterId,
+        sceneId: draftSelection.sceneId,
+        paragraphIndex: draftSelection.paragraphIndex,
+        startOffset: draftSelection.startOffset,
+        endOffset: draftSelection.endOffset,
+        quote: draftSelection.quote,
+        body: commentBody.trim(),
+        authorName: cleanAuthor || undefined,
+      });
+      setCommentBody("");
+      setDraftSelection(null);
+      setPendingSelection(null);
+      window.getSelection?.()?.removeAllRanges();
+      addCommentDialogRef.current?.close();
+    } catch (err) {
+      setCommentError(err instanceof Error ? err.message : "Failed to save comment.");
+    } finally {
+      setSubmittingComment(false);
+    }
+  };
+
+  const jumpToComment = (comment: BookComment) => {
+    commentsDialogRef.current?.close();
+    const selector = `p[data-chapter-id="${CSS.escape(comment.chapterId)}"][data-scene-id="${CSS.escape(
+      comment.sceneId ?? "",
+    )}"][data-para-idx="${comment.paragraphIndex}"]`;
+    const el = document.querySelector(selector);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    if (comment.sceneId) {
+      sceneRefs.current.get(comment.sceneId)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    } else {
+      chapterRefs.current.get(comment.chapterId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
+
+  const commentsByParagraph = useMemo(() => {
+    const map = new Map<string, BookComment[]>();
+    if (!debugMode) return map;
+    for (const c of comments) {
+      const key = `${c.chapterId}|${c.sceneId ?? ""}|${c.paragraphIndex}`;
+      const list = map.get(key) ?? [];
+      list.push(c);
+      map.set(key, list);
+    }
+    return map;
+  }, [comments, debugMode]);
+
+  const openCommentCount = useMemo(
+    () => comments.filter((c) => !c.resolved).length,
+    [comments],
+  );
+
+  const visibleComments = useMemo(() => {
+    if (focusedCommentId) {
+      const hit = comments.find((c) => c.id === focusedCommentId);
+      if (hit) return [hit];
+    }
+    if (commentFilter === "open") return comments.filter((c) => !c.resolved);
+    if (commentFilter === "resolved") return comments.filter((c) => c.resolved);
+    return comments;
+  }, [comments, commentFilter, focusedCommentId]);
+
   return (
     <div className="chapter-workspace">
+      {/* Debug-only highlight-to-comment action bar (anchored cleanly above bottom edge) */}
+      {debugMode && pendingSelection && onCreateComment && (
+        <div className="comment-selection-bar" role="region" aria-label="Comment on highlighted text">
+          <span className="comment-selection-quote">
+            “
+            {pendingSelection.quote.length > 64
+              ? `${pendingSelection.quote.slice(0, 61)}...`
+              : pendingSelection.quote}
+            ”
+          </span>
+          <div className="comment-selection-actions">
+            <button
+              type="button"
+              className="btn btn-primary comment-selection-cta"
+              onClick={openAddCommentModal}
+            >
+              Comment
+            </button>
+            <button
+              type="button"
+              className="icon-btn icon-btn-sm"
+              aria-label="Clear highlight selection"
+              onClick={() => {
+                setPendingSelection(null);
+                window.getSelection?.()?.removeAllRanges();
+              }}
+            >
+              {icons.close}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Auto-hiding Floating Play/Pause Control (anchored rightmost so Play/Pause never shifts in Debug Mode) */}
       {(hasAnyAudio || debugMode) && (
         <div
           className={`reader-floating-dock${dockVisible ? "" : " reader-floating-dock-hidden"}`}
           aria-hidden={!dockVisible}
         >
+          {debugMode && (
+            <button
+              type="button"
+              className="icon-btn reader-fab reader-fab-comments"
+              aria-label={`Open review comments (${openCommentCount} open)`}
+              title={`Review comments (${openCommentCount} open)`}
+              tabIndex={dockVisible ? 0 : -1}
+              onClick={() => openCommentsDrawer(null)}
+            >
+              <IconComment />
+              {openCommentCount > 0 && (
+                <span className="fab-badge tabular" aria-hidden="true">
+                  {openCommentCount}
+                </span>
+              )}
+            </button>
+          )}
+
           {debugMode && (
             <button
               type="button"
@@ -990,9 +1380,23 @@ export function ChapterReader({
 
                 {ch.scenes.length === 0 ? (
                   <div className="chapter-prose">
-                    {splitParagraphs(ch.rawText).map((p, idx) => (
-                      <p key={idx}>{p}</p>
-                    ))}
+                    {splitParagraphs(ch.rawText).map((p, idx) => {
+                      const paraComments = debugMode
+                        ? commentsByParagraph.get(`${ch.id}||${idx}`) ?? []
+                        : [];
+                      return (
+                        <p
+                          key={idx}
+                          data-chapter-id={ch.id}
+                          data-scene-id=""
+                          data-para-idx={idx}
+                        >
+                          {debugMode && paraComments.length > 0
+                            ? renderParagraphWithComments(p, paraComments, openCommentsDrawer)
+                            : p}
+                        </p>
+                      );
+                    })}
                   </div>
                 ) : (
                   <div className="chapter-scenes-flow">
@@ -1040,9 +1444,27 @@ export function ChapterReader({
                           )}
 
                           <div className="chapter-prose">
-                            {paragraphs.map((p, pIdx) => (
-                              <p key={pIdx}>{p}</p>
-                            ))}
+                            {paragraphs.map((p, pIdx) => {
+                              const paraComments = debugMode
+                                ? commentsByParagraph.get(`${ch.id}|${scene.id}|${pIdx}`) ?? []
+                                : [];
+                              return (
+                                <p
+                                  key={pIdx}
+                                  data-chapter-id={ch.id}
+                                  data-scene-id={scene.id}
+                                  data-para-idx={pIdx}
+                                >
+                                  {debugMode && paraComments.length > 0
+                                    ? renderParagraphWithComments(
+                                        p,
+                                        paraComments,
+                                        openCommentsDrawer,
+                                      )
+                                    : p}
+                                </p>
+                              );
+                            })}
                           </div>
 
                           {scene.needsImage && scene.imageTake && (
@@ -2030,6 +2452,182 @@ export function ChapterReader({
             </div>
           </>
         )}
+      </dialog>
+
+      {/* Add Highlight Comment Modal (Debug Mode only) */}
+      <dialog
+        ref={addCommentDialogRef}
+        aria-labelledby="add-comment-modal-title"
+        {...({ closedby: "any" } as Record<string, string>)}
+      >
+        <form className="dialog-body" onSubmit={handleSubmitComment}>
+          <div className="section-header">
+            <h1 id="add-comment-modal-title">Add Comment</h1>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Close"
+              onClick={() => addCommentDialogRef.current?.close()}
+            >
+              {icons.close}
+            </button>
+          </div>
+          {draftSelection && (
+            <blockquote className="comment-quote-block">“{draftSelection.quote}”</blockquote>
+          )}
+          <div className="field">
+            <label htmlFor="comment-author-input">Name (optional)</label>
+            <input
+              id="comment-author-input"
+              type="text"
+              className="input"
+              placeholder="Reader"
+              maxLength={60}
+              value={commentAuthor}
+              onChange={(e) => setCommentAuthor(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="comment-body-input">Comment</label>
+            <textarea
+              id="comment-body-input"
+              className="textarea"
+              rows={4}
+              required
+              placeholder="Note what works, feels off, or should change..."
+              value={commentBody}
+              onChange={(e) => setCommentBody(e.target.value)}
+            />
+          </div>
+          {commentError && (
+            <p className="error-text" role="alert">
+              {commentError}
+            </p>
+          )}
+          <div className="dialog-actions">
+            <button type="submit" className="btn btn-primary" disabled={submittingComment}>
+              {submittingComment ? "Saving..." : "Post Comment"}
+            </button>
+          </div>
+        </form>
+      </dialog>
+
+      {/* Review Comments Modal (Debug Mode only) */}
+      <dialog
+        ref={commentsDialogRef}
+        className="cost-dialog"
+        aria-labelledby="comments-modal-title"
+        {...({ closedby: "any" } as Record<string, string>)}
+      >
+        <div className="cost-dialog-head">
+          <h1 id="comments-modal-title">
+            {focusedCommentId ? "Highlight Note" : `Comments (${comments.length})`}
+          </h1>
+          <div className="cost-dialog-actions">
+            {focusedCommentId && (
+              <button
+                type="button"
+                className="btn-quiet book-cat-btn"
+                onClick={() => setFocusedCommentId(null)}
+              >
+                All ({comments.length})
+              </button>
+            )}
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Close comments"
+              onClick={() => commentsDialogRef.current?.close()}
+            >
+              {icons.close}
+            </button>
+          </div>
+        </div>
+
+        {!focusedCommentId && (
+          <div className="inspector-tablist" role="tablist" aria-label="Comment filter">
+            {(
+              [
+                { id: "open", label: `Open (${openCommentCount})` },
+                { id: "resolved", label: `Resolved (${comments.length - openCommentCount})` },
+                { id: "all", label: `All (${comments.length})` },
+              ] as Array<{ id: CommentFilter; label: string }>
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                className="inspector-tab"
+                aria-selected={commentFilter === tab.id}
+                onClick={() => setCommentFilter(tab.id)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="cost-dialog-content">
+          {visibleComments.length === 0 ? (
+            <p className="director-note-copy">
+              {comments.length === 0
+                ? "Highlight any passage in the text to leave a debug comment."
+                : "No comments in this view."}
+            </p>
+          ) : (
+            <div className="comment-list">
+              {visibleComments.map((cmt) => {
+                const ch = chapters.find((c) => c.id === cmt.chapterId);
+                return (
+                  <article
+                    key={cmt.id}
+                    className={`comment-card${cmt.resolved ? " comment-card-resolved" : ""}`}
+                  >
+                    <div className="comment-card-head tabular">
+                      <strong>{cmt.authorName}</strong>
+                      <span>
+                        {ch ? `Ch.${ch.position}` : ""}
+                        {cmt.createdAt ? ` · ${formatCommentTimestamp(cmt.createdAt)}` : ""}
+                        {cmt.resolved ? " · Resolved" : ""}
+                      </span>
+                    </div>
+                    <blockquote className="comment-quote-block">“{cmt.quote}”</blockquote>
+                    <p className="comment-card-body">{cmt.body}</p>
+                    <div className="comment-card-actions">
+                      <button
+                        type="button"
+                        className="btn-quiet book-cat-btn"
+                        onClick={() => jumpToComment(cmt)}
+                      >
+                        Jump
+                      </button>
+                      {onToggleCommentResolved && (
+                        <button
+                          type="button"
+                          className="btn-quiet book-cat-btn"
+                          onClick={() => void onToggleCommentResolved(cmt)}
+                        >
+                          {cmt.resolved ? "Reopen" : "Resolve"}
+                        </button>
+                      )}
+                      {canEdit && onDeleteComment && (
+                        <button
+                          type="button"
+                          className="icon-btn icon-btn-sm icon-btn-danger"
+                          aria-label="Delete comment"
+                          title="Delete comment"
+                          onClick={() => void onDeleteComment(cmt.id)}
+                        >
+                          {icons.trash}
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </dialog>
     </div>
   );

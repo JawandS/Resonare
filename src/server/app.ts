@@ -1061,6 +1061,66 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
     return c.json(bundle);
   });
 
+  app.get("/api/books/:bookId/comments", (c) => {
+    const book = books.getBook(c.req.param("bookId"));
+    if (!book) return c.json({ error: "Book not found." }, 404);
+    return c.json({ comments: books.listBookComments(book.id) });
+  });
+
+  app.post("/api/books/:bookId/comments", async (c) => {
+    const bookId = c.req.param("bookId");
+    const book = books.getBook(bookId);
+    if (!book) return c.json({ error: "Book not found." }, 404);
+    const body = (await c.req.json().catch(() => ({}))) as {
+      chapterId?: string;
+      sceneId?: string | null;
+      paragraphIndex?: number;
+      startOffset?: number;
+      endOffset?: number;
+      quote?: string;
+      body?: string;
+      authorName?: string;
+    };
+    const chapterId = typeof body.chapterId === "string" ? body.chapterId.trim() : "";
+    const quote = typeof body.quote === "string" ? body.quote.trim() : "";
+    const commentText = typeof body.body === "string" ? body.body.trim() : "";
+    if (!chapterId) return c.json({ error: "chapterId is required." }, 400);
+    if (!quote) return c.json({ error: "Highlighted quote is required." }, 400);
+    if (!commentText) return c.json({ error: "Comment text is required." }, 400);
+
+    const created = books.createBookComment(bookId, {
+      chapterId,
+      sceneId: typeof body.sceneId === "string" && body.sceneId.trim() ? body.sceneId.trim() : null,
+      paragraphIndex: typeof body.paragraphIndex === "number" ? body.paragraphIndex : 0,
+      startOffset: typeof body.startOffset === "number" ? body.startOffset : 0,
+      endOffset: typeof body.endOffset === "number" ? body.endOffset : quote.length,
+      quote,
+      body: commentText,
+      authorName: typeof body.authorName === "string" ? body.authorName : undefined,
+    });
+    if (!created) return c.json({ error: "Chapter not found in this book." }, 404);
+    return c.json({ comment: created }, 201);
+  });
+
+  app.patch("/api/book-comments/:commentId", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      body?: string;
+      resolved?: boolean;
+    };
+    const updated = books.updateBookComment(c.req.param("commentId"), {
+      ...(typeof body.body === "string" ? { body: body.body } : {}),
+      ...(typeof body.resolved === "boolean" ? { resolved: body.resolved } : {}),
+    });
+    if (!updated) return c.json({ error: "Comment not found." }, 404);
+    return c.json({ comment: updated });
+  });
+
+  app.delete("/api/book-comments/:commentId", (c) => {
+    const ok = books.deleteBookComment(c.req.param("commentId"));
+    if (!ok) return c.json({ error: "Comment not found." }, 404);
+    return c.json({ deleted: true });
+  });
+
   app.post("/api/books/:bookId/reset-context", async (c) => {
     const bookId = c.req.param("bookId");
     const body = (await c.req.json().catch(() => ({}))) as { reproduce?: boolean };

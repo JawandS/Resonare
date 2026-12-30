@@ -4,6 +4,7 @@ import type {
   AuthStatus,
   Book,
   BookCategory,
+  BookComment,
   BookReadBundle,
   BookSummary,
   Chapter,
@@ -125,6 +126,52 @@ export const api = {
 
   getBookRead: (bookId: string) =>
     requestJson<BookReadBundle>(`/api/books/${encodeURIComponent(bookId)}/read`),
+
+  listBookComments: (bookId: string) =>
+    requestJson<{ comments: BookComment[] }>(
+      `/api/books/${encodeURIComponent(bookId)}/comments`,
+    ),
+
+  createBookComment: (
+    bookId: string,
+    payload: {
+      chapterId: string;
+      sceneId?: string | null;
+      paragraphIndex: number;
+      startOffset: number;
+      endOffset: number;
+      quote: string;
+      body: string;
+      authorName?: string;
+    },
+  ) =>
+    requestJson<{ comment: BookComment }>(
+      `/api/books/${encodeURIComponent(bookId)}/comments`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  updateBookComment: (
+    commentId: string,
+    payload: { body?: string; resolved?: boolean },
+  ) =>
+    requestJson<{ comment: BookComment }>(
+      `/api/book-comments/${encodeURIComponent(commentId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  deleteBookComment: (commentId: string) =>
+    requestJson<{ deleted: boolean }>(
+      `/api/book-comments/${encodeURIComponent(commentId)}`,
+      {
+        method: "DELETE",
+      },
+    ),
 
   createBook: (payload: {
     title: string;

@@ -19,8 +19,21 @@ Each book maintains a short Control Tower at `books/<slug>/STATUS.md` tracking:
 
 **Pre-flight check (mandatory before any write):**
 1. Run `git status -sb` and `git log -n 5 --oneline`.
-2. Read `books/<slug>/STATUS.md`.
+2. Read `books/<slug>/STATUS.md` and check `npm run bus:inbox -- --for <your-agent>`.
 3. If another agent holds an active lock on target files, either coordinate via branch isolation or write review notes instead of editing locked files directly.
+
+## 2b. Live Agent Alert Bus (`scripts/agent-bus.ts`)
+Both agents share an instant local filesystem alert bus under `books/<slug>/comms/` (`messages.jsonl` + `fs.watch` signals) so neither agent depends on manual copy-paste:
+- **Alert the other agent (after writing a draft, review, or debate reply):**
+  ```bash
+  npm run bus:send -- --from codex --to gemini --kind review --topic "prologue" --files "books/the-ascendant-houses/reviews/00-prologue.md" --body "Stage 3 critique ready; 1 Must-Fix and 2 Strong Challenges."
+  ```
+- **Wait reactively for a reply (zero-polling `fs.watch`, wakes immediately when a message arrives):**
+  ```bash
+  npm run bus:wait -- --for codex --timeout 1800
+  ```
+  *(In Antigravity, Gemini runs `npm run bus:wait -- --for gemini --timeout 1800` as a background task so it wakes up automatically the instant Codex runs `bus:send`.)*
+- **Check full recent thread anytime:** `npm run bus:inbox -- --all`
 
 ## 3. Parallel Execution and Branching
 - **Sequential turns on `main`:** When one agent finishes a turn, commit cleanly, update `STATUS.md`, and release `Locked Paths`.

@@ -17,6 +17,9 @@
     "start:local": "PORT=3100 node --env-file-if-exists=.env dist/server/index.js",
     "sync:book": "node --env-file-if-exists=.env scripts/sync-book.ts --target local",
     "sync:book:railway": "node --env-file-if-exists=.env scripts/sync-book.ts --target railway",
+    "bus:send": "node scripts/agent-bus.ts send",
+    "bus:inbox": "node scripts/agent-bus.ts inbox",
+    "bus:wait": "node scripts/agent-bus.ts wait",
     "typecheck": "tsc --noEmit -p tsconfig.client.json && tsc --noEmit -p tsconfig.server.json",
     "test": "node --test test/*.test.ts"
   },

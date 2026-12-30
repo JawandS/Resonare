@@ -199,6 +199,7 @@ const MIME_BY_EXT: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
   ".svg": "image/svg+xml",
   ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
   ".png": "image/png",
   ".ico": "image/x-icon",
   ".woff2": "font/woff2",
@@ -3083,7 +3084,13 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
 
     const mime = MIME_BY_EXT[ext] ?? "application/octet-stream";
     const headers = new Headers({ "Content-Type": mime });
-    if (candidate.includes(`${path.sep}assets${path.sep}`)) {
+    const baseName = path.basename(candidate);
+    if (baseName === "sw.js") {
+      headers.set("Cache-Control", "no-cache");
+      headers.set("Service-Worker-Allowed", "/");
+    } else if (baseName === "manifest.webmanifest") {
+      headers.set("Cache-Control", "no-cache");
+    } else if (candidate.includes(`${path.sep}assets${path.sep}`)) {
       headers.set("Cache-Control", "public, max-age=31536000, immutable");
     }
     const stream = Readable.toWeb(createReadStream(candidate)) as ReadableStream;

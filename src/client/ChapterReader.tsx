@@ -447,6 +447,7 @@ export function ChapterReader({
   const sceneEnterTimeRef = useRef<number>(Date.now());
   const sceneDebounceRef = useRef<number | null>(null);
   const lastScrollYRef = useRef<number>(0);
+  const scrollAnchorYRef = useRef<number>(0);
   const tapStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
 
   activeSceneIdRef.current = activeSceneId;
@@ -717,8 +718,15 @@ export function ChapterReader({
           window.scrollTo({ top: saved.scrollY, behavior: "auto" });
         }
         lastScrollYRef.current = saved.scrollY;
+        scrollAnchorYRef.current = saved.scrollY;
       } else if (saved.sceneId) {
         sceneRefs.current.get(saved.sceneId)?.scrollIntoView({ behavior: "auto", block: "start" });
+        const top = Math.max(
+          scrollContainerRef.current?.scrollTop ?? 0,
+          window.scrollY || document.documentElement.scrollTop || 0,
+        );
+        lastScrollYRef.current = top;
+        scrollAnchorYRef.current = top;
       }
     });
   }, [book.id, flatScenes.length, focusRequestSeq]);
@@ -747,32 +755,43 @@ export function ChapterReader({
     }
   }, [focusChapterId, focusRequestSeq, chapters]);
 
-  // Auto-hide floating audio control while scrolling down; reveal when scrolling back up or near top
+  // Auto-hide floating control dock on initial downward scroll; reveal when scrolling back up or at top
   useEffect(() => {
-    const getScrollTop = () => {
-      const desktopPane =
-        typeof window !== "undefined" &&
-        window.matchMedia("(min-width: 1024px)").matches &&
-        scrollContainerRef.current;
-      return desktopPane && scrollContainerRef.current
-        ? scrollContainerRef.current.scrollTop
-        : window.scrollY || document.documentElement.scrollTop || 0;
-    };
+    const getScrollTop = () =>
+      Math.max(
+        scrollContainerRef.current?.scrollTop ?? 0,
+        window.scrollY || document.documentElement.scrollTop || 0,
+      );
 
-    lastScrollYRef.current = getScrollTop();
+    const initialTop = getScrollTop();
+    lastScrollYRef.current = initialTop;
+    scrollAnchorYRef.current = initialTop;
+    let lastDir = 0;
 
     const handleScroll = () => {
       const current = getScrollTop();
-      const delta = current - lastScrollYRef.current;
-      if (current < 64) {
+      const step = current - lastScrollYRef.current;
+      if (step === 0) return;
+
+      const dir = step > 0 ? 1 : -1;
+      if (dir !== lastDir) {
+        scrollAnchorYRef.current = lastScrollYRef.current;
+        lastDir = dir;
+      }
+
+      const travel = current - scrollAnchorYRef.current;
+      if (current <= 4) {
         setControlsVisible(true);
         onControlsVisibleChange?.(true);
-      } else if (delta > 16) {
+        scrollAnchorYRef.current = current;
+      } else if (dir > 0 && travel >= 8) {
         setControlsVisible(false);
         onControlsVisibleChange?.(false);
-      } else if (delta < -12) {
+        scrollAnchorYRef.current = current;
+      } else if (dir < 0 && travel <= -24) {
         setControlsVisible(true);
         onControlsVisibleChange?.(true);
+        scrollAnchorYRef.current = current;
       }
       lastScrollYRef.current = current;
     };
@@ -1120,7 +1139,7 @@ export function ChapterReader({
     (ch) => ch.status === "analyzing" || ch.status === "producing",
   );
   const showAuthorTools = showDebugChrome && canEdit;
-  const dockVisible = controlsVisible || showDebugChrome;
+  const dockVisible = controlsVisible;
 
   const openContextInspector = (
     tab?: InspectorTab,

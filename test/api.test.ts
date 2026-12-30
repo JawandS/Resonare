@@ -1655,3 +1655,47 @@ test("debug highlight comments: public create/list/resolve, included in read bun
   ).json()) as { comments: unknown[] };
   assert.equal(listAfter.comments.length, 0);
 });
+
+test("PWA assets: manifest.webmanifest, sw.js headers, and Android icons are served cleanly", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "resonare-pwa-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const resonare = createApp({
+    config: {
+      dataDir: dir,
+      clientDistDir: path.resolve(process.cwd(), "public"),
+    },
+    provider: new MockGeminiProvider(),
+  });
+  t.after(() => resonare.close());
+
+  const manifestRes = await resonare.app.request("/manifest.webmanifest");
+  assert.equal(manifestRes.status, 200);
+  assert.match(manifestRes.headers.get("content-type") ?? "", /application\/manifest\+json/);
+  assert.equal(manifestRes.headers.get("cache-control"), "no-cache");
+  const manifest = (await manifestRes.json()) as {
+    name: string;
+    display: string;
+    start_url: string;
+    icons: Array<{ src: string; sizes: string; purpose?: string }>;
+    shortcuts: Array<{ name: string; url: string }>;
+  };
+  assert.equal(manifest.name, "Resonare");
+  assert.equal(manifest.display, "standalone");
+  assert.equal(manifest.start_url, "/?source=pwa");
+  assert.ok(manifest.icons.some((i) => i.sizes === "192x192" && i.purpose === "maskable"));
+  assert.ok(manifest.icons.some((i) => i.sizes === "512x512" && i.purpose === "maskable"));
+  assert.ok(manifest.shortcuts.length >= 2);
+
+  const swRes = await resonare.app.request("/sw.js");
+  assert.equal(swRes.status, 200);
+  assert.match(swRes.headers.get("content-type") ?? "", /javascript/);
+  assert.equal(swRes.headers.get("cache-control"), "no-cache");
+  assert.equal(swRes.headers.get("service-worker-allowed"), "/");
+
+  const iconRes = await resonare.app.request("/icons/icon-maskable-512.png");
+  assert.equal(iconRes.status, 200);
+  assert.equal(iconRes.headers.get("content-type"), "image/png");
+  const pngBytes = Buffer.from(await iconRes.arrayBuffer());
+  assert.equal(pngBytes.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+});

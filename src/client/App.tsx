@@ -69,6 +69,23 @@ function IconDownload() {
   );
 }
 
+function IconInstall() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path
+        d="M6 3.5h8a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1Z"
+        stroke="currentColor"
+        strokeWidth="1.5"
+      />
+      <path
+        d="M10 6.5v5m0 0-2-2m2 2 2-2M8 14h4"
+        stroke="currentColor"
+        strokeWidth="1.5"
+      />
+    </svg>
+  );
+}
+
 function IconLogout() {
   return (
     <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
@@ -503,6 +520,68 @@ function BroadsheetPlayer({
 
 type ThemeMode = "dark" | "light";
 
+interface BeforeInstallPromptEvent extends Event {
+  readonly platforms?: string[];
+  readonly userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
+  prompt(): Promise<void>;
+}
+
+function syncThemeColorMeta(theme: ThemeMode): void {
+  if (typeof document === "undefined") return;
+  const meta = document.getElementById("theme-color-meta");
+  if (meta) {
+    meta.setAttribute("content", theme === "light" ? "#f9f8f4" : "#0e0f0e");
+  }
+}
+
+function isRunningStandalone(): boolean {
+  if (typeof window === "undefined") return false;
+  if (window.matchMedia?.("(display-mode: standalone)").matches) return true;
+  return Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone);
+}
+
+function usePwaInstall() {
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [standalone, setStandalone] = useState<boolean>(isRunningStandalone);
+
+  useEffect(() => {
+    const media = window.matchMedia?.("(display-mode: standalone)");
+    const onDisplayModeChange = () => setStandalone(isRunningStandalone());
+    media?.addEventListener?.("change", onDisplayModeChange);
+
+    const onBeforeInstallPrompt = (event: Event) => {
+      event.preventDefault();
+      setDeferredPrompt(event as BeforeInstallPromptEvent);
+    };
+    const onAppInstalled = () => {
+      setDeferredPrompt(null);
+      setStandalone(true);
+    };
+
+    window.addEventListener("beforeinstallprompt", onBeforeInstallPrompt);
+    window.addEventListener("appinstalled", onAppInstalled);
+    return () => {
+      media?.removeEventListener?.("change", onDisplayModeChange);
+      window.removeEventListener("beforeinstallprompt", onBeforeInstallPrompt);
+      window.removeEventListener("appinstalled", onAppInstalled);
+    };
+  }, []);
+
+  const promptInstall = useCallback(async () => {
+    if (!deferredPrompt) return;
+    const promptEvent = deferredPrompt;
+    setDeferredPrompt(null);
+    try {
+      await promptEvent.prompt();
+      await promptEvent.userChoice;
+    } catch {
+      // Ignore dismissed or aborted browser install prompt
+    }
+  }, [deferredPrompt]);
+
+  return { canInstall: Boolean(deferredPrompt) && !standalone, promptInstall };
+}
+
 function getInitialTheme(): ThemeMode {
   if (typeof window !== "undefined") {
     try {
@@ -552,6 +631,7 @@ function SharedTakeView({ sceneId, takeId }: { sceneId: string; takeId: string }
     setTheme((prev) => {
       const next: ThemeMode = prev === "dark" ? "light" : "dark";
       document.documentElement.dataset.theme = next;
+      syncThemeColorMeta(next);
       try {
         localStorage.setItem("resonare-theme", next);
       } catch {
@@ -562,6 +642,7 @@ function SharedTakeView({ sceneId, takeId }: { sceneId: string; takeId: string }
   }, []);
 
   useEffect(() => {
+    syncThemeColorMeta(theme);
     const params = new URLSearchParams(window.location.search);
     params.set("theme", theme);
     const nextUrl = `${window.location.pathname}?${params.toString()}`;
@@ -1083,6 +1164,7 @@ function BookApp() {
     setTheme((prev) => {
       const next: ThemeMode = prev === "dark" ? "light" : "dark";
       document.documentElement.dataset.theme = next;
+      syncThemeColorMeta(next);
       try {
         localStorage.setItem("resonare-theme", next);
       } catch {
@@ -1093,6 +1175,7 @@ function BookApp() {
   }, []);
 
   useEffect(() => {
+    syncThemeColorMeta(theme);
     const params = new URLSearchParams(window.location.search);
     params.set("theme", theme);
     const nextUrl = `${window.location.pathname}?${params.toString()}`;
@@ -1100,6 +1183,8 @@ function BookApp() {
       window.history.replaceState(null, "", nextUrl);
     }
   }, [theme]);
+
+  const { canInstall, promptInstall } = usePwaInstall();
 
   const toggleDebugMode = useCallback(() => {
     setDebugMode((prev) => {
@@ -1871,6 +1956,17 @@ function BookApp() {
               onClick={toggleFocusMode}
             >
               <IconFocus />
+            </button>
+          )}
+          {canInstall && (
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Install Resonare app"
+              title="Install Resonare app"
+              onClick={() => void promptInstall()}
+            >
+              <IconInstall />
             </button>
           )}
           <button

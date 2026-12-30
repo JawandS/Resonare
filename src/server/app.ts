@@ -1189,6 +1189,27 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
     return c.json({ deleted: true });
   });
 
+  app.post("/api/book-comments/:commentId/replies", async (c) => {
+    const body = (await c.req.json().catch(() => ({}))) as {
+      body?: string;
+      authorName?: string;
+    };
+    const replyText = typeof body.body === "string" ? body.body.trim() : "";
+    if (!replyText) return c.json({ error: "Reply text is required." }, 400);
+    const created = books.createBookCommentReply(c.req.param("commentId"), {
+      body: replyText,
+      authorName: typeof body.authorName === "string" ? body.authorName : undefined,
+    });
+    if (!created) return c.json({ error: "Comment not found." }, 404);
+    return c.json(created, 201);
+  });
+
+  app.delete("/api/book-comment-replies/:replyId", (c) => {
+    const ok = books.deleteBookCommentReply(c.req.param("replyId"));
+    if (!ok) return c.json({ error: "Reply not found." }, 404);
+    return c.json({ deleted: true });
+  });
+
   app.post("/api/books/:bookId/reset-context", async (c) => {
     const bookId = c.req.param("bookId");
     const body = (await c.req.json().catch(() => ({}))) as { reproduce?: boolean };

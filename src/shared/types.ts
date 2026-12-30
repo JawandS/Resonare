@@ -477,6 +477,14 @@ export function normalizeCommentColor(raw: unknown): string | null | undefined {
   return undefined;
 }
 
+export interface BookCommentReply {
+  id: string;
+  commentId: string;
+  body: string;
+  authorName: string;
+  createdAt: string;
+}
+
 export interface BookComment {
   id: string;
   bookId: string;
@@ -490,6 +498,7 @@ export interface BookComment {
   authorName: string;
   color: string | null;
   resolved: boolean;
+  replies: BookCommentReply[];
   createdAt: string;
   updatedAt: string;
 }

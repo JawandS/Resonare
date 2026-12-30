@@ -1709,6 +1709,58 @@ input[type="range"] {
   font-size: 0.8125rem;
 }
 
+.gdocs-reply-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-block-start: 0.25rem;
+  padding-block-start: 0.5rem;
+  border-block-start: 1px solid var(--rs-rule);
+}
+
+.gdocs-reply-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.gdocs-reply-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.375rem;
+}
+
+.gdocs-reply-body {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--rs-body);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.gdocs-reply-del {
+  min-inline-size: 28px;
+  min-block-size: 28px;
+  border-color: transparent;
+}
+
+.gdocs-reply-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  margin-block-start: 0.25rem;
+  padding-block-start: 0.5rem;
+  border-block-start: 1px solid var(--rs-rule);
+}
+
+.gdocs-reply-input {
+  min-block-size: 52px;
+  font-size: 0.8125rem;
+  padding: 0.4375rem 0.5rem;
+}
+
 /* Focused Reading Mode: hides masthead, sidebar, and debug clutter while keeping comments active */
 .masthead-focused {
   display: none;

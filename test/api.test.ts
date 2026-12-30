@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { handleRpcRequest } from "../scripts/resonare-mcp.ts";
 import { createApp } from "../src/server/app.ts";
 import { ResonareStore } from "../src/server/db.ts";
 import type {
@@ -1526,6 +1527,95 @@ test("debug highlight comments: public create/list/resolve, included in read bun
   assert.equal(bundle.comments.length, 1);
   assert.equal(bundle.comments[0].id, comment.id);
   assert.equal(bundle.comments[0].color, "amber");
+
+  // Agent/reviewer can reply to a comment (public), and replies hydrate in read bundle & global list
+  const replyRes = await resonare.app.request(`/api/book-comments/${comment.id}/replies`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ body: "Tightened this beat in Draft 3.", authorName: "Gemini" }),
+  });
+  assert.equal(replyRes.status, 201);
+  const { reply, comment: withReply } = (await replyRes.json()) as {
+    reply: { id: string; body: string; authorName: string };
+    comment: { replies: Array<{ id: string; body: string; authorName: string }> };
+  };
+  assert.equal(reply.authorName, "Gemini");
+  assert.equal(withReply.replies.length, 1);
+  assert.equal(withReply.replies[0].body, "Tightened this beat in Draft 3.");
+
+  // Unauthenticated reply delete is rejected (401); authenticated delete succeeds
+  const unauthReplyDel = await resonare.app.request(`/api/book-comment-replies/${reply.id}`, {
+    method: "DELETE",
+  });
+  assert.equal(unauthReplyDel.status, 401);
+
+  // Resonare MCP server handles initialize, tools/list, list_comments, add_comment, reply_to_comment, update_comment, delete_reply, delete_comment
+  const mcpConfig = {
+    baseUrl: "http://resonare.test",
+    passphrase: "purple phoenix",
+    fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const parsed = new URL(url);
+      return resonare.app.request(`${parsed.pathname}${parsed.search}`, init);
+    }) as typeof fetch,
+  };
+
+  const initResp = await handleRpcRequest(
+    { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05" } },
+    mcpConfig,
+  );
+  assert.equal((initResp?.result as { serverInfo: { name: string } }).serverInfo.name, "resonare");
+
+  const toolsResp = await handleRpcRequest({ jsonrpc: "2.0", id: 2, method: "tools/list" }, mcpConfig);
+  const toolNames = ((toolsResp?.result as { tools: Array<{ name: string }> }).tools ?? []).map(
+    (t) => t.name,
+  );
+  assert.ok(toolNames.includes("list_comments"));
+  assert.ok(toolNames.includes("reply_to_comment"));
+
+  const mcpListResp = await handleRpcRequest(
+    {
+      jsonrpc: "2.0",
+      id: 3,
+      method: "tools/call",
+      params: { name: "list_comments", arguments: { status: "open", color: "amber" } },
+    },
+    mcpConfig,
+  );
+  const mcpListed = JSON.parse(
+    ((mcpListResp?.result as { content: Array<{ text: string }> }).content[0] ?? { text: "{}" }).text,
+  ) as { comments: Array<{ id: string; replies: Array<{ id: string }> }> };
+  assert.equal(mcpListed.comments.length, 1);
+  assert.equal(mcpListed.comments[0].replies.length, 1);
+
+  const mcpReplyResp = await handleRpcRequest(
+    {
+      jsonrpc: "2.0",
+      id: 4,
+      method: "tools/call",
+      params: {
+        name: "reply_to_comment",
+        arguments: { commentId: comment.id, body: "Verified via MCP.", authorName: "Codex" },
+      },
+    },
+    mcpConfig,
+  );
+  const mcpReplied = JSON.parse(
+    ((mcpReplyResp?.result as { content: Array<{ text: string }> }).content[0] ?? { text: "{}" }).text,
+  ) as { reply: { id: string; authorName: string }; comment: { replies: unknown[] } };
+  assert.equal(mcpReplied.reply.authorName, "Codex");
+  assert.equal(mcpReplied.comment.replies.length, 2);
+
+  const mcpDelReplyResp = await handleRpcRequest(
+    {
+      jsonrpc: "2.0",
+      id: 5,
+      method: "tools/call",
+      params: { name: "delete_reply", arguments: { replyId: mcpReplied.reply.id } },
+    },
+    mcpConfig,
+  );
+  assert.equal((mcpDelReplyResp?.result as { isError?: boolean }).isError, undefined);
 
   // Agent/reviewer can edit comment body, recolor with custom hex, and resolve it
   const resolveRes = await resonare.app.request(`/api/book-comments/${comment.id}`, {

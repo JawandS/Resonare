@@ -1,6 +1,6 @@
 {
   "name": "resonare",
-  "version": "2.13.0",
+  "version": "2.14.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -15,6 +15,7 @@
     "build:server": "tsc -p tsconfig.server.json",
     "start": "node --env-file-if-exists=.env dist/server/index.js",
     "start:local": "PORT=3100 node --env-file-if-exists=.env dist/server/index.js",
+    "mcp:resonare": "node --env-file-if-exists=.env scripts/resonare-mcp.ts",
     "sync:book": "node --env-file-if-exists=.env scripts/sync-book.ts --target local",
     "sync:book:railway": "node --env-file-if-exists=.env scripts/sync-book.ts --target railway",
     "bus:send": "node scripts/agent-bus.ts send",

@@ -60,6 +60,8 @@ interface ChapterReaderProps {
   }) => Promise<BookComment>;
   onToggleCommentResolved?: (comment: BookComment) => Promise<void>;
   onDeleteComment?: (commentId: string) => Promise<void>;
+  onReplyToComment?: (commentId: string, body: string) => Promise<BookComment>;
+  onDeleteCommentReply?: (commentId: string, replyId: string) => Promise<void>;
   onSaveWpm: (wpm: number) => Promise<void>;
   onOpenAddScene: (chapterId: string) => void;
   onDeleteChapter: (chapter: Chapter) => void;
@@ -353,6 +355,8 @@ export function ChapterReader({
   onCreateComment,
   onToggleCommentResolved,
   onDeleteComment,
+  onReplyToComment,
+  onDeleteCommentReply,
   onSaveWpm,
   onOpenAddScene,
   onDeleteChapter,
@@ -399,6 +403,8 @@ export function ChapterReader({
   const [commentBody, setCommentBody] = useState("");
   const [submittingComment, setSubmittingComment] = useState(false);
   const [commentError, setCommentError] = useState<string | null>(null);
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [submittingReplyId, setSubmittingReplyId] = useState<string | null>(null);
   const [commentFilter, setCommentFilter] = useState<CommentFilter>("open");
   const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
   const [uncontrolledCommentsRailOpen, setUncontrolledCommentsRailOpen] = useState(false);
@@ -1254,6 +1260,22 @@ export function ChapterReader({
     await submitCommentDraft();
   };
 
+  const submitReply = async (commentId: string) => {
+    const text = (replyDrafts[commentId] ?? "").trim();
+    if (!text || !onReplyToComment || submittingReplyId === commentId) return;
+    setSubmittingReplyId(commentId);
+    try {
+      await onReplyToComment(commentId, text);
+      setReplyDrafts((prev) => {
+        const next = { ...prev };
+        delete next[commentId];
+        return next;
+      });
+    } finally {
+      setSubmittingReplyId(null);
+    }
+  };
+
   const jumpToComment = (comment: BookComment) => {
     setActiveCommentId(comment.id);
     const markEl = document.querySelector(`mark[data-comment-id="${CSS.escape(comment.id)}"]`);
@@ -2005,6 +2027,86 @@ export function ChapterReader({
                           </div>
                           <blockquote className="gdocs-quote">“{cmt.quote}”</blockquote>
                           <p className="gdocs-body">{cmt.body}</p>
+
+                          {cmt.replies && cmt.replies.length > 0 && (
+                            <div
+                              className="gdocs-reply-list"
+                              onClick={(ev) => ev.stopPropagation()}
+                            >
+                              {cmt.replies.map((reply) => (
+                                <div key={reply.id} className="gdocs-reply-item">
+                                  <div className="gdocs-reply-head">
+                                    <span className="gdocs-card-meta tabular">
+                                      {reply.authorName && reply.authorName !== "Anonymous"
+                                        ? `${reply.authorName} · `
+                                        : ""}
+                                      {formatCommentTimestamp(reply.createdAt)}
+                                    </span>
+                                    {canEdit && onDeleteCommentReply && (
+                                      <button
+                                        type="button"
+                                        className="icon-btn gdocs-reply-del icon-btn-danger"
+                                        aria-label="Delete reply"
+                                        title="Delete reply"
+                                        onClick={() => void onDeleteCommentReply(cmt.id, reply.id)}
+                                      >
+                                        {icons.trash}
+                                      </button>
+                                    )}
+                                  </div>
+                                  <p className="gdocs-reply-body">{reply.body}</p>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {isActive && onReplyToComment && (
+                            <form
+                              className="gdocs-reply-form"
+                              onClick={(ev) => ev.stopPropagation()}
+                              onSubmit={(ev) => {
+                                ev.preventDefault();
+                                void submitReply(cmt.id);
+                              }}
+                            >
+                              <textarea
+                                className="textarea gdocs-reply-input"
+                                rows={2}
+                                placeholder="Reply..."
+                                value={replyDrafts[cmt.id] ?? ""}
+                                onChange={(ev) =>
+                                  setReplyDrafts((prev) => ({
+                                    ...prev,
+                                    [cmt.id]: ev.target.value,
+                                  }))
+                                }
+                                onKeyDown={(ev) => {
+                                  if (
+                                    ev.key === "Enter" &&
+                                    !ev.shiftKey &&
+                                    !ev.nativeEvent.isComposing
+                                  ) {
+                                    ev.preventDefault();
+                                    void submitReply(cmt.id);
+                                  } else if (ev.key === "Escape") {
+                                    ev.preventDefault();
+                                    (ev.currentTarget as HTMLTextAreaElement).blur();
+                                  }
+                                }}
+                              />
+                              {(replyDrafts[cmt.id] ?? "").trim().length > 0 && (
+                                <div className="gdocs-composer-actions">
+                                  <button
+                                    type="submit"
+                                    className="btn btn-primary gdocs-submit-btn"
+                                    disabled={submittingReplyId === cmt.id}
+                                  >
+                                    {submittingReplyId === cmt.id ? "..." : "Reply"}
+                                  </button>
+                                </div>
+                              )}
+                            </form>
+                          )}
                         </article>
                       );
                     })}

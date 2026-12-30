@@ -11,6 +11,7 @@ import {
   type BookCategory,
   type BookCharacter,
   type BookComment,
+  type BookCommentReply,
   type BookCommentWithContext,
   type BookReadBundle,
   type BookSummary,
@@ -169,6 +170,19 @@ interface BookCommentRow {
   resolved: number;
   created_at: string;
   updated_at: string;
+}
+
+interface BookCommentReplyRow {
+  id: string;
+  comment_id: string;
+  body: string;
+  author_name: string;
+  created_at: string;
+}
+
+export interface CreateBookCommentReplyInput {
+  body: string;
+  authorName?: string;
 }
 
 export interface CreateBookCommentInput {
@@ -428,7 +442,17 @@ function rowToImageTake(row: ImageTakeRow): ChapterImageTake {
   };
 }
 
-function rowToBookComment(row: BookCommentRow): BookComment {
+function rowToBookCommentReply(row: BookCommentReplyRow): BookCommentReply {
+  return {
+    id: row.id,
+    commentId: row.comment_id,
+    body: row.body,
+    authorName: row.author_name || "Anonymous",
+    createdAt: row.created_at,
+  };
+}
+
+function rowToBookComment(row: BookCommentRow, replies: BookCommentReply[] = []): BookComment {
   const normalizedColor = normalizeCommentColor(row.color);
   return {
     id: row.id,
@@ -443,6 +467,7 @@ function rowToBookComment(row: BookCommentRow): BookComment {
     authorName: row.author_name || "Anonymous",
     color: normalizedColor ?? null,
     resolved: Number(row.resolved) === 1,
+    replies,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -598,6 +623,14 @@ export class BooksStore {
         updated_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS book_comment_replies (
+        id TEXT PRIMARY KEY,
+        comment_id TEXT NOT NULL REFERENCES book_comments(id) ON DELETE CASCADE,
+        body TEXT NOT NULL,
+        author_name TEXT NOT NULL DEFAULT 'Anonymous',
+        created_at TEXT NOT NULL
+      );
+
       CREATE INDEX IF NOT EXISTS idx_chapters_book_id ON chapters(book_id, position);
       CREATE INDEX IF NOT EXISTS idx_book_characters_book_id ON book_characters(book_id, name);
       CREATE INDEX IF NOT EXISTS idx_book_character_states_char ON book_character_states(character_id, chapter_position, scene_position);
@@ -605,6 +638,7 @@ export class BooksStore {
       CREATE INDEX IF NOT EXISTS idx_scene_audio_takes_scene ON scene_audio_takes(chapter_scene_id, version);
       CREATE INDEX IF NOT EXISTS idx_scene_image_takes_scene ON scene_image_takes(chapter_scene_id, version);
       CREATE INDEX IF NOT EXISTS idx_book_comments_book ON book_comments(book_id, chapter_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_book_comment_replies_comment ON book_comment_replies(comment_id, created_at);
     `);
 
     this.ensureMigrations();
@@ -1325,6 +1359,25 @@ export class BooksStore {
     return { book, chapters, comments: this.listBookComments(book.id), series: seriesInfo };
   }
 
+  private listRepliesByCommentIds(commentIds: string[]): Map<string, BookCommentReply[]> {
+    const map = new Map<string, BookCommentReply[]>();
+    if (commentIds.length === 0) return map;
+    const placeholders = commentIds.map(() => "?").join(", ");
+    const rows = this.db
+      .prepare(`
+        SELECT * FROM book_comment_replies
+        WHERE comment_id IN (${placeholders})
+        ORDER BY created_at ASC
+      `)
+      .all(...commentIds) as unknown as BookCommentReplyRow[];
+    for (const row of rows) {
+      const list = map.get(row.comment_id) ?? [];
+      list.push(rowToBookCommentReply(row));
+      map.set(row.comment_id, list);
+    }
+    return map;
+  }
+
   listBookComments(
     bookId: string,
     opts: { status?: "open" | "resolved" | "all"; chapterId?: string; color?: string } = {},
@@ -1351,7 +1404,8 @@ export class BooksStore {
         ORDER BY created_at ASC
       `)
       .all(...params) as unknown as BookCommentRow[];
-    return rows.map(rowToBookComment);
+    const replyMap = this.listRepliesByCommentIds(rows.map((r) => r.id));
+    return rows.map((row) => rowToBookComment(row, replyMap.get(row.id) ?? []));
   }
 
   listAllComments(
@@ -1398,8 +1452,9 @@ export class BooksStore {
         chapter_position: number;
       }
     >;
+    const replyMap = this.listRepliesByCommentIds(rows.map((r) => r.id));
     return rows.map((row) => ({
-      ...rowToBookComment(row),
+      ...rowToBookComment(row, replyMap.get(row.id) ?? []),
       bookTitle: row.book_title,
       chapterTitle: row.chapter_title,
       chapterPosition: Number(row.chapter_position ?? 1),
@@ -1410,7 +1465,9 @@ export class BooksStore {
     const row = this.db
       .prepare(`SELECT * FROM book_comments WHERE id = ?`)
       .get(commentId) as unknown as BookCommentRow | undefined;
-    return row ? rowToBookComment(row) : null;
+    if (!row) return null;
+    const replyMap = this.listRepliesByCommentIds([row.id]);
+    return rowToBookComment(row, replyMap.get(row.id) ?? []);
   }
 
   createBookComment(bookId: string, input: CreateBookCommentInput): BookComment | null {
@@ -1489,6 +1546,44 @@ export class BooksStore {
 
   deleteBookComment(commentId: string): boolean {
     const res = this.db.prepare(`DELETE FROM book_comments WHERE id = ?`).run(commentId);
+    return Number(res.changes) > 0;
+  }
+
+  createBookCommentReply(
+    commentId: string,
+    input: CreateBookCommentReplyInput,
+  ): { reply: BookCommentReply; comment: BookComment } | null {
+    const existing = this.getBookComment(commentId);
+    if (!existing) return null;
+    const id = makeId("cmr");
+    const now = new Date().toISOString();
+    const body = input.body.trim().slice(0, 2000);
+    const authorName = (input.authorName ?? "").trim().slice(0, 60) || "Anonymous";
+
+    this.db
+      .prepare(`
+        INSERT INTO book_comment_replies (id, comment_id, body, author_name, created_at)
+        VALUES (?, ?, ?, ?, ?)
+      `)
+      .run(id, commentId, body, authorName, now);
+
+    this.db
+      .prepare(`UPDATE book_comments SET updated_at = ? WHERE id = ?`)
+      .run(now, commentId);
+
+    const updatedComment = this.getBookComment(commentId)!;
+    const reply = updatedComment.replies.find((r) => r.id === id) ?? {
+      id,
+      commentId,
+      body,
+      authorName,
+      createdAt: now,
+    };
+    return { reply, comment: updatedComment };
+  }
+
+  deleteBookCommentReply(replyId: string): boolean {
+    const res = this.db.prepare(`DELETE FROM book_comment_replies WHERE id = ?`).run(replyId);
     return Number(res.changes) > 0;
   }
 

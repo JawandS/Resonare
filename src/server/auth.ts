@@ -109,6 +109,7 @@ export function isAuthenticated(c: Context, appPassword: string | null): boolean
 
 function isPublicReadPath(method: string, reqPath: string): boolean {
   if (method === "POST" && /^\/api\/books\/[^/]+\/comments$/.test(reqPath)) return true;
+  if (method === "POST" && /^\/api\/book-comments\/[^/]+\/replies$/.test(reqPath)) return true;
   if (method === "PATCH" && /^\/api\/book-comments\/[^/]+$/.test(reqPath)) return true;
   if (method !== "GET" && method !== "HEAD") return false;
   if (reqPath === "/api/health" || reqPath === "/api/flags") return true;

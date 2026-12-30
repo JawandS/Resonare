@@ -1464,6 +1464,38 @@ function BookApp() {
     );
   };
 
+  const handleReplyToComment = async (commentId: string, body: string): Promise<BookComment> => {
+    const { comment: updated } = await api.createBookCommentReply(commentId, { body });
+    setActiveBookBundle((prev) =>
+      prev
+        ? {
+            ...prev,
+            comments: (prev.comments ?? []).map((c) => (c.id === updated.id ? updated : c)),
+          }
+        : prev,
+    );
+    return updated;
+  };
+
+  const handleDeleteBookCommentReply = async (
+    commentId: string,
+    replyId: string,
+  ): Promise<void> => {
+    await api.deleteBookCommentReply(replyId);
+    setActiveBookBundle((prev) =>
+      prev
+        ? {
+            ...prev,
+            comments: (prev.comments ?? []).map((c) =>
+              c.id === commentId
+                ? { ...c, replies: (c.replies ?? []).filter((r) => r.id !== replyId) }
+                : c,
+            ),
+          }
+        : prev,
+    );
+  };
+
   const openSamplesModal = async () => {
     drawerDialogRef.current?.close();
     try {
@@ -1921,6 +1953,8 @@ function BookApp() {
               onCreateComment={handleCreateBookComment}
               onToggleCommentResolved={handleToggleCommentResolved}
               onDeleteComment={handleDeleteBookComment}
+              onReplyToComment={handleReplyToComment}
+              onDeleteCommentReply={handleDeleteBookCommentReply}
               onSaveWpm={handleSaveWpm}
               onOpenAddScene={(chId) => {
                 setAppendTargetChapterId(chId);

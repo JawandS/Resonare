@@ -5,6 +5,7 @@ import type {
   Book,
   BookCategory,
   BookComment,
+  BookCommentReply,
   BookReadBundle,
   BookSummary,
   Chapter,
@@ -168,6 +169,23 @@ export const api = {
   deleteBookComment: (commentId: string) =>
     requestJson<{ deleted: boolean }>(
       `/api/book-comments/${encodeURIComponent(commentId)}`,
+      {
+        method: "DELETE",
+      },
+    ),
+
+  createBookCommentReply: (commentId: string, payload: { body: string; authorName?: string }) =>
+    requestJson<{ reply: BookCommentReply; comment: BookComment }>(
+      `/api/book-comments/${encodeURIComponent(commentId)}/replies`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  deleteBookCommentReply: (replyId: string) =>
+    requestJson<{ deleted: boolean }>(
+      `/api/book-comment-replies/${encodeURIComponent(replyId)}`,
       {
         method: "DELETE",
       },

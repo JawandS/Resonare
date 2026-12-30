@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import {
   computeAdaptiveCrossfadeMs,
   computeLiveWpm,
@@ -153,6 +161,7 @@ interface PendingTextSelection {
   anchorTop: number;
   anchorLeft: number;
   anchorCentered: boolean;
+  paraOffsetY: number;
 }
 
 type CommentFilter = "open" | "resolved";
@@ -359,6 +368,11 @@ export function ChapterReader({
   const [commentFilter, setCommentFilter] = useState<CommentFilter>("open");
   const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
   const [uncontrolledCommentsRailOpen, setUncontrolledCommentsRailOpen] = useState(false);
+  const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.matchMedia("(min-width: 1024px)").matches : true,
+  );
+  const [anchoredPositions, setAnchoredPositions] = useState<Record<string, number>>({});
+  const [railMinHeight, setRailMinHeight] = useState<number>(0);
   const commentsRailOpen = controlledCommentsOpen ?? uncontrolledCommentsRailOpen;
   const setCommentsRailOpen = (next: boolean | ((prev: boolean) => boolean)) => {
     const resolved = typeof next === "function" ? next(commentsRailOpen) : next;
@@ -371,6 +385,9 @@ export function ChapterReader({
 
   const engineRef = useRef<CrossfadeAudioEngine | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const readingColumnRef = useRef<HTMLElement | null>(null);
+  const commentsRailRef = useRef<HTMLElement | null>(null);
+  const composerCardRef = useRef<HTMLFormElement | null>(null);
   const infoDialogRef = useRef<HTMLDialogElement | null>(null);
   const promptDialogRef = useRef<HTMLDialogElement | null>(null);
   const commentInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -437,11 +454,21 @@ export function ChapterReader({
     }
   }, [commentsEnabled]);
 
+  // Track desktop (>= 1024px) breakpoint for spatial Google Docs margin anchoring
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const onChange = () => setIsDesktopViewport(mq.matches);
+    onChange();
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
   // Auto-focus inline right-margin comment composer whenever a draft opens
   useEffect(() => {
     if (draftSelection) {
       window.requestAnimationFrame(() => {
-        commentInputRef.current?.focus();
+        commentInputRef.current?.focus({ preventScroll: true });
       });
     }
   }, [draftSelection]);
@@ -535,6 +562,9 @@ export function ChapterReader({
           ? Math.max(12, Math.min(vw - 140, Math.round(columnRect.right + 14)))
           : Math.max(76, Math.min(vw - 76, Math.round(rect.left + rect.width / 2)));
 
+        const paraRect = paraEl.getBoundingClientRect();
+        const paraOffsetY = Math.max(0, Math.round(rect.top - paraRect.top));
+
         setPendingSelection({
           chapterId,
           sceneId,
@@ -545,6 +575,7 @@ export function ChapterReader({
           anchorTop,
           anchorLeft,
           anchorCentered: !isDesktop,
+          paraOffsetY,
         });
       } catch {
         setPendingSelection(null);
@@ -1232,6 +1263,133 @@ export function ChapterReader({
   const showDesktopMargin =
     commentsEnabled && (openCommentCount > 0 || Boolean(draftSelection) || commentsRailOpen);
   const showMobileDrawer = commentsEnabled && (commentsRailOpen || Boolean(draftSelection));
+  const useAnchoredMargin = showDesktopMargin && isDesktopViewport && commentFilter === "open";
+
+  // Anchor each open comment card (and active draft composer) vertically next to its highlighted prose
+  useLayoutEffect(() => {
+    if (!useAnchoredMargin) {
+      setAnchoredPositions({});
+      setRailMinHeight(0);
+      return;
+    }
+
+    let rafId: number | null = null;
+
+    const computePositions = () => {
+      const railEl = commentsRailRef.current;
+      const colEl = readingColumnRef.current;
+      if (!railEl || !colEl) return;
+
+      const railRect = railEl.getBoundingClientRect();
+      const headEl = railEl.querySelector<HTMLElement>(".gdocs-rail-head");
+      const minTop = (headEl ? headEl.getBoundingClientRect().bottom - railRect.top : 44) + 12;
+
+      const findParagraphEl = (
+        chapterId: string,
+        sceneId: string | null,
+        paragraphIndex: number,
+      ): Element | null =>
+        colEl.querySelector(
+          `p[data-chapter-id="${CSS.escape(chapterId)}"][data-scene-id="${CSS.escape(
+            sceneId ?? "",
+          )}"][data-para-idx="${paragraphIndex}"]`,
+        );
+
+      const items: Array<{ key: string; targetY: number; height: number; priority: number }> = [];
+
+      if (draftSelection) {
+        let draftTop = minTop;
+        const paraEl = findParagraphEl(
+          draftSelection.chapterId,
+          draftSelection.sceneId,
+          draftSelection.paragraphIndex,
+        );
+        if (paraEl) {
+          draftTop = Math.max(
+            minTop,
+            Math.round(paraEl.getBoundingClientRect().top - railRect.top + draftSelection.paraOffsetY),
+          );
+        }
+        items.push({
+          key: "__draft__",
+          targetY: draftTop,
+          height: composerCardRef.current?.offsetHeight || 192,
+          priority: 0,
+        });
+      }
+
+      for (const cmt of openComments) {
+        const markEl = colEl.querySelector(`mark[data-comment-id="${CSS.escape(cmt.id)}"]`);
+        const anchorEl =
+          markEl ?? findParagraphEl(cmt.chapterId, cmt.sceneId, cmt.paragraphIndex);
+        const targetY = anchorEl
+          ? Math.max(minTop, Math.round(anchorEl.getBoundingClientRect().top - railRect.top))
+          : minTop;
+        items.push({
+          key: cmt.id,
+          targetY,
+          height: commentCardRefs.current.get(cmt.id)?.offsetHeight || 124,
+          priority: cmt.id === activeCommentId ? 1 : 2,
+        });
+      }
+
+      items.sort((a, b) => a.targetY - b.targetY || a.priority - b.priority);
+
+      let cursorY = minTop;
+      const nextPositions: Record<string, number> = {};
+      for (const item of items) {
+        const top = Math.max(item.targetY, cursorY);
+        nextPositions[item.key] = top;
+        cursorY = top + item.height + 12;
+      }
+
+      const nextMinHeight = Math.max(colEl.offsetHeight, cursorY + 48);
+      setRailMinHeight((prev) => (prev === nextMinHeight ? prev : nextMinHeight));
+      setAnchoredPositions((prev) => {
+        const prevKeys = Object.keys(prev);
+        const nextKeys = Object.keys(nextPositions);
+        if (
+          prevKeys.length === nextKeys.length &&
+          nextKeys.every((k) => prev[k] === nextPositions[k])
+        ) {
+          return prev;
+        }
+        return nextPositions;
+      });
+    };
+
+    const scheduleCompute = () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        computePositions();
+      });
+    };
+
+    computePositions();
+    // Run a second pass after initial cards mount & measure their real rendered heights
+    scheduleCompute();
+
+    const ro =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(scheduleCompute) : null;
+    if (ro && readingColumnRef.current) ro.observe(readingColumnRef.current);
+    if (ro && commentsRailRef.current) ro.observe(commentsRailRef.current);
+    window.addEventListener("resize", scheduleCompute, { passive: true });
+
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      window.removeEventListener("resize", scheduleCompute);
+    };
+  }, [
+    useAnchoredMargin,
+    openComments,
+    draftSelection,
+    activeCommentId,
+    chapters,
+    debugMode,
+    focusMode,
+  ]);
 
   return (
     <div className={`chapter-workspace${focusMode ? " chapter-workspace-focused" : ""}`}>
@@ -1392,7 +1550,7 @@ export function ChapterReader({
             showDesktopMargin ? " chapter-reading-stage-with-margin" : ""
           }`}
         >
-          <article className="chapter-reading-column">
+          <article className="chapter-reading-column" ref={readingColumnRef}>
           {chapters.map((ch, chapterIdx) => {
             const chProducing = ch.status === "analyzing" || ch.status === "producing";
             return (
@@ -1645,9 +1803,15 @@ export function ChapterReader({
                 />
               )}
               <aside
+                ref={commentsRailRef}
                 className={`gdocs-comments-rail${
                   showMobileDrawer ? " gdocs-comments-rail-open" : ""
-                }`}
+                }${useAnchoredMargin ? " gdocs-comments-rail-anchored" : ""}`}
+                style={
+                  useAnchoredMargin && railMinHeight > 0
+                    ? { minBlockSize: `${railMinHeight}px` }
+                    : undefined
+                }
                 aria-label="Comments"
               >
                 <div className="gdocs-rail-head">
@@ -1687,7 +1851,16 @@ export function ChapterReader({
                 </div>
 
                 {draftSelection && onCreateComment && (
-                  <form className="gdocs-card gdocs-card-composer" onSubmit={handleSubmitComment}>
+                  <form
+                    ref={composerCardRef}
+                    className="gdocs-card gdocs-card-composer"
+                    style={
+                      useAnchoredMargin && anchoredPositions["__draft__"] !== undefined
+                        ? { top: `${anchoredPositions["__draft__"]}px` }
+                        : undefined
+                    }
+                    onSubmit={handleSubmitComment}
+                  >
                     <blockquote className="gdocs-quote">“{draftSelection.quote}”</blockquote>
                     <textarea
                       ref={commentInputRef}
@@ -1748,6 +1921,11 @@ export function ChapterReader({
                           className={`gdocs-card${isActive ? " gdocs-card-active" : ""}${
                             cmt.resolved ? " gdocs-card-resolved" : ""
                           }`}
+                          style={
+                            useAnchoredMargin && anchoredPositions[cmt.id] !== undefined
+                              ? { top: `${anchoredPositions[cmt.id]}px` }
+                              : undefined
+                          }
                           onClick={() => jumpToComment(cmt)}
                         >
                           <div className="gdocs-card-head">

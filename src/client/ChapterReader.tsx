@@ -25,6 +25,8 @@ interface ChapterReaderProps {
   focusRequestSeq: number;
   debugMode: boolean;
   focusMode?: boolean;
+  commentsOpen?: boolean;
+  onCommentsOpenChange?: (open: boolean) => void;
   onExitFocusMode?: () => void;
   canEdit: boolean;
   onControlsVisibleChange?: (visible: boolean) => void;
@@ -296,6 +298,8 @@ export function ChapterReader({
   focusRequestSeq,
   debugMode,
   focusMode = false,
+  commentsOpen: controlledCommentsOpen,
+  onCommentsOpenChange,
   onExitFocusMode,
   canEdit,
   onControlsVisibleChange,
@@ -354,7 +358,16 @@ export function ChapterReader({
   const [commentError, setCommentError] = useState<string | null>(null);
   const [commentFilter, setCommentFilter] = useState<CommentFilter>("open");
   const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
-  const [commentsRailOpen, setCommentsRailOpen] = useState(false);
+  const [uncontrolledCommentsRailOpen, setUncontrolledCommentsRailOpen] = useState(false);
+  const commentsRailOpen = controlledCommentsOpen ?? uncontrolledCommentsRailOpen;
+  const setCommentsRailOpen = (next: boolean | ((prev: boolean) => boolean)) => {
+    const resolved = typeof next === "function" ? next(commentsRailOpen) : next;
+    if (onCommentsOpenChange) {
+      onCommentsOpenChange(resolved);
+    } else {
+      setUncontrolledCommentsRailOpen(resolved);
+    }
+  };
 
   const engineRef = useRef<CrossfadeAudioEngine | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);

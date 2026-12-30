@@ -504,6 +504,14 @@ function BroadsheetPlayer({
 type ThemeMode = "dark" | "light";
 
 function getInitialTheme(): ThemeMode {
+  if (typeof window !== "undefined") {
+    try {
+      const param = new URLSearchParams(window.location.search).get("theme");
+      if (param === "light" || param === "dark") return param;
+    } catch {
+      // Ignore
+    }
+  }
   if (typeof document !== "undefined" && document.documentElement.dataset.theme === "light") {
     return "light";
   }
@@ -552,6 +560,15 @@ function SharedTakeView({ sceneId, takeId }: { sceneId: string; takeId: string }
       return next;
     });
   }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    params.set("theme", theme);
+    const nextUrl = `${window.location.pathname}?${params.toString()}`;
+    if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+      window.history.replaceState(null, "", nextUrl);
+    }
+  }, [theme]);
 
   const handleCopy = async () => {
     const ok = await copyTextToClipboard(window.location.href);
@@ -714,10 +731,20 @@ function getInitialFocusMode(): boolean {
   }
 }
 
+function getInitialCommentsOpen(): boolean {
+  try {
+    const param = new URLSearchParams(window.location.search).get("comments");
+    return param === "1" || param === "true";
+  } catch {
+    return false;
+  }
+}
+
 function BookApp() {
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [debugMode, setDebugMode] = useState<boolean>(getInitialDebugMode);
   const [focusMode, setFocusMode] = useState<boolean>(getInitialFocusMode);
+  const [commentsOpen, setCommentsOpen] = useState<boolean>(getInitialCommentsOpen);
   const [chromeVisible, setChromeVisible] = useState<boolean>(true);
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [flags, setFlags] = useState<FeatureFlags>(DEFAULT_FEATURE_FLAGS);
@@ -795,21 +822,32 @@ function BookApp() {
 
   const activeBookBundleRef = useRef<BookReadBundle | null>(null);
   activeBookBundleRef.current = activeBookBundle;
+  const themeRef = useRef<ThemeMode>(theme);
+  themeRef.current = theme;
   const debugModeRef = useRef<boolean>(debugMode);
   debugModeRef.current = debugMode;
   const focusModeRef = useRef<boolean>(focusMode);
   focusModeRef.current = focusMode;
+  const commentsOpenRef = useRef<boolean>(commentsOpen);
+  commentsOpenRef.current = commentsOpen;
   const bootedRef = useRef(false);
 
   const syncUrlParams = useCallback(
-    (bookId: string, chapterId?: string | null, debugOverride?: boolean, focusOverride?: boolean) => {
+    (
+      bookId: string,
+      chapterId?: string | null,
+      debugOverride?: boolean,
+      focusOverride?: boolean,
+    ) => {
       const params = new URLSearchParams();
       params.set("book", bookId);
       if (chapterId) params.set("chapter", chapterId);
+      params.set("theme", themeRef.current);
       const isDebug = debugOverride ?? debugModeRef.current;
       const isFocus = focusOverride ?? focusModeRef.current;
       if (isDebug) params.set("debug", "1");
       if (isFocus) params.set("focus", "1");
+      if ((isDebug || isFocus) && commentsOpenRef.current) params.set("comments", "1");
       const nextUrl = `/?${params.toString()}`;
       if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
         window.history.replaceState(null, "", nextUrl);
@@ -818,9 +856,10 @@ function BookApp() {
     [],
   );
 
-  // Keep `?debug=1` and `?focus=1` synced in the URL so shared links preserve the active reading mode
+  // Keep theme, debug, focus, and comments toggles synced in the URL for shareable links
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    params.set("theme", theme);
     if (debugMode) {
       params.set("debug", "1");
     } else {
@@ -831,12 +870,17 @@ function BookApp() {
     } else {
       params.delete("focus");
     }
+    if ((debugMode || focusMode) && commentsOpen) {
+      params.set("comments", "1");
+    } else {
+      params.delete("comments");
+    }
     const qs = params.toString();
     const nextUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
     if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
       window.history.replaceState(null, "", nextUrl);
     }
-  }, [debugMode, focusMode]);
+  }, [theme, debugMode, focusMode, commentsOpen]);
 
   // Press Escape (outside inputs/dialogs) to exit Focused Reading Mode
   useEffect(() => {
@@ -1047,6 +1091,15 @@ function BookApp() {
       return next;
     });
   }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    params.set("theme", theme);
+    const nextUrl = `${window.location.pathname}?${params.toString()}`;
+    if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+      window.history.replaceState(null, "", nextUrl);
+    }
+  }, [theme]);
 
   const toggleDebugMode = useCallback(() => {
     setDebugMode((prev) => {
@@ -1848,6 +1901,8 @@ function BookApp() {
               focusRequestSeq={scrollRequest.seq}
               debugMode={debugMode}
               focusMode={focusMode}
+              commentsOpen={commentsOpen}
+              onCommentsOpenChange={setCommentsOpen}
               onExitFocusMode={exitFocusMode}
               canEdit={canEdit}
               onControlsVisibleChange={setChromeVisible}

@@ -9,8 +9,14 @@
     <script>
       (function () {
         try {
+          var param = new URLSearchParams(window.location.search).get("theme");
           var saved = localStorage.getItem("resonare-theme");
-          var theme = saved === "light" || saved === "dark" ? saved : "dark";
+          var theme =
+            param === "light" || param === "dark"
+              ? param
+              : saved === "light" || saved === "dark"
+                ? saved
+                : "dark";
           document.documentElement.dataset.theme = theme;
         } catch (e) {}
       })();

@@ -10,6 +10,7 @@ import {
   type BookCategory,
   type BookCharacter,
   type BookComment,
+  type BookCommentWithContext,
   type BookReadBundle,
   type BookSummary,
   type Chapter,
@@ -434,7 +435,7 @@ function rowToBookComment(row: BookCommentRow): BookComment {
     endOffset: Math.max(0, Number(row.end_offset ?? 0)),
     quote: row.quote,
     body: row.body,
-    authorName: row.author_name || "Reader",
+    authorName: row.author_name || "Anonymous",
     resolved: Number(row.resolved) === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -1314,15 +1315,72 @@ export class BooksStore {
     return { book, chapters, comments: this.listBookComments(book.id), series: seriesInfo };
   }
 
-  listBookComments(bookId: string): BookComment[] {
+  listBookComments(
+    bookId: string,
+    opts: { status?: "open" | "resolved" | "all"; chapterId?: string } = {},
+  ): BookComment[] {
+    const clauses = ["book_id = ?"];
+    const params: Array<string | number> = [bookId];
+    if (opts.status === "open") {
+      clauses.push("resolved = 0");
+    } else if (opts.status === "resolved") {
+      clauses.push("resolved = 1");
+    }
+    if (opts.chapterId) {
+      clauses.push("chapter_id = ?");
+      params.push(opts.chapterId);
+    }
     const rows = this.db
       .prepare(`
         SELECT * FROM book_comments
-        WHERE book_id = ?
+        WHERE ${clauses.join(" AND ")}
         ORDER BY created_at ASC
       `)
-      .all(bookId) as unknown as BookCommentRow[];
+      .all(...params) as unknown as BookCommentRow[];
     return rows.map(rowToBookComment);
+  }
+
+  listAllComments(
+    opts: { status?: "open" | "resolved" | "all"; bookId?: string; chapterId?: string } = {},
+  ): BookCommentWithContext[] {
+    const clauses: string[] = [];
+    const params: Array<string | number> = [];
+    if (opts.status === "open") {
+      clauses.push("bc.resolved = 0");
+    } else if (opts.status === "resolved") {
+      clauses.push("bc.resolved = 1");
+    }
+    if (opts.bookId) {
+      clauses.push("bc.book_id = ?");
+      params.push(opts.bookId);
+    }
+    if (opts.chapterId) {
+      clauses.push("bc.chapter_id = ?");
+      params.push(opts.chapterId);
+    }
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const rows = this.db
+      .prepare(`
+        SELECT bc.*, b.title AS book_title, c.title AS chapter_title, c.position AS chapter_position
+        FROM book_comments bc
+        JOIN books b ON b.id = bc.book_id
+        JOIN chapters c ON c.id = bc.chapter_id
+        ${whereSql}
+        ORDER BY bc.created_at ASC
+      `)
+      .all(...params) as unknown as Array<
+      BookCommentRow & {
+        book_title: string;
+        chapter_title: string;
+        chapter_position: number;
+      }
+    >;
+    return rows.map((row) => ({
+      ...rowToBookComment(row),
+      bookTitle: row.book_title,
+      chapterTitle: row.chapter_title,
+      chapterPosition: Number(row.chapter_position ?? 1),
+    }));
   }
 
   getBookComment(commentId: string): BookComment | null {
@@ -1350,7 +1408,7 @@ export class BooksStore {
     const now = new Date().toISOString();
     const quote = input.quote.trim().slice(0, 1200);
     const body = input.body.trim().slice(0, 2000);
-    const authorName = (input.authorName ?? "").trim().slice(0, 60) || "Reader";
+    const authorName = (input.authorName ?? "").trim().slice(0, 60) || "Anonymous";
     const paragraphIndex = Math.max(0, Math.round(Number(input.paragraphIndex ?? 0) || 0));
     const startOffset = Math.max(0, Math.round(Number(input.startOffset ?? 0) || 0));
     const endOffset = Math.max(startOffset, Math.round(Number(input.endOffset ?? startOffset) || startOffset));

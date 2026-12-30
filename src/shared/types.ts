@@ -457,6 +457,12 @@ export interface BookComment {
   updatedAt: string;
 }
 
+export interface BookCommentWithContext extends BookComment {
+  bookTitle: string;
+  chapterTitle: string;
+  chapterPosition: number;
+}
+
 export interface BookReadBundle {
   book: Book;
   chapters: Chapter[];

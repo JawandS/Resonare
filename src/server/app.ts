@@ -1061,10 +1061,43 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
     return c.json(bundle);
   });
 
+  app.get("/api/comments", (c) => {
+    const rawStatus = c.req.query("status");
+    const status =
+      rawStatus === "open" || rawStatus === "resolved" ? rawStatus : "all";
+    const bookId = c.req.query("bookId")?.trim() || undefined;
+    const chapterId = c.req.query("chapterId")?.trim() || undefined;
+    const allMatchingScope = books.listAllComments({ status: "all", bookId, chapterId });
+    const comments =
+      status === "all"
+        ? allMatchingScope
+        : allMatchingScope.filter((item) => (status === "open" ? !item.resolved : item.resolved));
+    const openCount = allMatchingScope.filter((item) => !item.resolved).length;
+    return c.json({
+      comments,
+      openCount,
+      resolvedCount: allMatchingScope.length - openCount,
+    });
+  });
+
   app.get("/api/books/:bookId/comments", (c) => {
     const book = books.getBook(c.req.param("bookId"));
     if (!book) return c.json({ error: "Book not found." }, 404);
-    return c.json({ comments: books.listBookComments(book.id) });
+    const rawStatus = c.req.query("status");
+    const status =
+      rawStatus === "open" || rawStatus === "resolved" ? rawStatus : "all";
+    const chapterId = c.req.query("chapterId")?.trim() || undefined;
+    const all = books.listBookComments(book.id, { status: "all", chapterId });
+    const comments =
+      status === "all"
+        ? all
+        : all.filter((item) => (status === "open" ? !item.resolved : item.resolved));
+    const openCount = all.filter((item) => !item.resolved).length;
+    return c.json({
+      comments,
+      openCount,
+      resolvedCount: all.length - openCount,
+    });
   });
 
   app.post("/api/books/:bookId/comments", async (c) => {

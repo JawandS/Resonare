@@ -147,23 +147,7 @@ interface PendingTextSelection {
   quote: string;
 }
 
-type CommentFilter = "open" | "resolved" | "all";
-
-function loadCommenterName(): string {
-  try {
-    return localStorage.getItem("resonare-commenter-name") ?? "";
-  } catch {
-    return "";
-  }
-}
-
-function saveCommenterName(name: string): void {
-  try {
-    localStorage.setItem("resonare-commenter-name", name);
-  } catch {
-    // Ignore storage errors
-  }
-}
+type CommentFilter = "open" | "resolved";
 
 function formatCommentTimestamp(iso: string): string {
   const date = new Date(iso);
@@ -193,6 +177,7 @@ function resolveCommentSpan(
 function renderParagraphWithComments(
   text: string,
   paraComments: BookComment[],
+  activeCommentId: string | null,
   onSelectComment: (comment: BookComment) => void,
 ): ReactNode {
   if (paraComments.length === 0) return text;
@@ -202,7 +187,7 @@ function renderParagraphWithComments(
       return range ? { ...range, comment } : null;
     })
     .filter((item): item is { start: number; end: number; comment: BookComment } => item !== null)
-    .sort((a, b) => a.start - b.start || (a.comment.resolved ? 1 : 0) - (b.comment.resolved ? 1 : 0));
+    .sort((a, b) => a.start - b.start);
 
   if (spans.length === 0) return text;
 
@@ -215,14 +200,15 @@ function renderParagraphWithComments(
     if (start > cursor) {
       nodes.push(text.slice(cursor, start));
     }
+    const isActive = activeCommentId === span.comment.id;
     nodes.push(
       <mark
         key={span.comment.id}
-        className={`debug-highlight${span.comment.resolved ? " debug-highlight-resolved" : ""}`}
+        className={`debug-highlight${isActive ? " debug-highlight-active" : ""}`}
         data-comment-id={span.comment.id}
         role="button"
         tabIndex={0}
-        title={`${span.comment.authorName}: ${span.comment.body}`}
+        title={span.comment.body}
         onClick={(ev) => {
           ev.stopPropagation();
           onSelectComment(span.comment);
@@ -355,19 +341,19 @@ export function ChapterReader({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [pendingSelection, setPendingSelection] = useState<PendingTextSelection | null>(null);
   const [draftSelection, setDraftSelection] = useState<PendingTextSelection | null>(null);
-  const [commentAuthor, setCommentAuthor] = useState<string>(loadCommenterName);
   const [commentBody, setCommentBody] = useState("");
   const [submittingComment, setSubmittingComment] = useState(false);
   const [commentError, setCommentError] = useState<string | null>(null);
   const [commentFilter, setCommentFilter] = useState<CommentFilter>("open");
-  const [focusedCommentId, setFocusedCommentId] = useState<string | null>(null);
+  const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
+  const [commentsRailOpen, setCommentsRailOpen] = useState(false);
 
   const engineRef = useRef<CrossfadeAudioEngine | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const infoDialogRef = useRef<HTMLDialogElement | null>(null);
   const promptDialogRef = useRef<HTMLDialogElement | null>(null);
-  const addCommentDialogRef = useRef<HTMLDialogElement | null>(null);
-  const commentsDialogRef = useRef<HTMLDialogElement | null>(null);
+  const commentInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const commentCardRefs = useRef<Map<string, HTMLElement>>(new Map());
   const sceneRefs = useRef<Map<string, HTMLElement>>(new Map());
   const chapterRefs = useRef<Map<string, HTMLElement>>(new Map());
 
@@ -410,17 +396,26 @@ export function ChapterReader({
   activeAudioUrlRef.current = activeAudioUrl;
   hasAnyAudioRef.current = hasAnyAudio;
 
-  // Close director notes, prompt, and comment modals if leaving debug mode
+  // Close director notes, prompt, and comment rail if leaving debug mode
   useEffect(() => {
     if (!debugMode) {
       setPendingSelection(null);
-      setFocusedCommentId(null);
+      setDraftSelection(null);
+      setActiveCommentId(null);
+      setCommentsRailOpen(false);
       if (infoDialogRef.current?.open) infoDialogRef.current.close();
       if (promptDialogRef.current?.open) promptDialogRef.current.close();
-      if (addCommentDialogRef.current?.open) addCommentDialogRef.current.close();
-      if (commentsDialogRef.current?.open) commentsDialogRef.current.close();
     }
   }, [debugMode]);
+
+  // Auto-focus inline right-margin comment composer whenever a draft opens
+  useEffect(() => {
+    if (draftSelection) {
+      window.requestAnimationFrame(() => {
+        commentInputRef.current?.focus();
+      });
+    }
+  }, [draftSelection]);
 
   // Listen to prose text selection strictly in Debug Mode to show the highlight-to-comment bar
   useEffect(() => {
@@ -770,7 +765,7 @@ export function ChapterReader({
       target instanceof Element &&
       Boolean(
         target.closest(
-          ".reader-floating-dock, .comment-selection-bar, mark.debug-highlight, header, dialog, button, a, input, textarea, select",
+          ".reader-floating-dock, .comment-selection-bar, .gdocs-comments-rail, mark.debug-highlight, header, dialog, button, a, input, textarea, select",
         ),
       );
 
@@ -778,7 +773,7 @@ export function ChapterReader({
       target instanceof Element &&
       Boolean(target.closest(".chapter-prose")) &&
       !target.closest(
-        ".reader-floating-dock, .comment-selection-bar, mark.debug-highlight, header, dialog, button, a, input, textarea, select",
+        ".reader-floating-dock, .comment-selection-bar, .gdocs-comments-rail, mark.debug-highlight, header, dialog, button, a, input, textarea, select",
       );
 
     const handlePointerDown = (ev: PointerEvent) => {
@@ -1048,35 +1043,38 @@ export function ChapterReader({
     );
   }, [promptModalEntry, promptTarget]);
 
-  const openCommentsDrawer = (comment?: BookComment | null) => {
-    if (comment) {
-      setFocusedCommentId(comment.id);
-      setCommentFilter(comment.resolved ? "all" : "open");
-    } else {
-      setFocusedCommentId(null);
-    }
-    if (infoDialogRef.current?.open) infoDialogRef.current.close();
-    if (promptDialogRef.current?.open) promptDialogRef.current.close();
-    commentsDialogRef.current?.showModal();
+  const selectCommentInMargin = (comment: BookComment) => {
+    setActiveCommentId(comment.id);
+    setCommentFilter(comment.resolved ? "resolved" : "open");
+    setCommentsRailOpen(true);
+    window.requestAnimationFrame(() => {
+      commentCardRefs.current
+        .get(comment.id)
+        ?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
   };
 
-  const openAddCommentModal = () => {
+  const startCommentDraft = () => {
     if (!pendingSelection) return;
     setDraftSelection(pendingSelection);
     setCommentBody("");
     setCommentError(null);
-    addCommentDialogRef.current?.showModal();
+    setCommentFilter("open");
+    setCommentsRailOpen(true);
   };
 
-  const handleSubmitComment = async (e: FormEvent) => {
-    e.preventDefault();
+  const cancelCommentDraft = () => {
+    setDraftSelection(null);
+    setCommentBody("");
+    setCommentError(null);
+  };
+
+  const submitCommentDraft = async () => {
     if (!draftSelection || !commentBody.trim() || !onCreateComment || submittingComment) return;
     setSubmittingComment(true);
     setCommentError(null);
     try {
-      const cleanAuthor = commentAuthor.trim();
-      saveCommenterName(cleanAuthor);
-      await onCreateComment({
+      const created = await onCreateComment({
         chapterId: draftSelection.chapterId,
         sceneId: draftSelection.sceneId,
         paragraphIndex: draftSelection.paragraphIndex,
@@ -1084,13 +1082,12 @@ export function ChapterReader({
         endOffset: draftSelection.endOffset,
         quote: draftSelection.quote,
         body: commentBody.trim(),
-        authorName: cleanAuthor || undefined,
       });
       setCommentBody("");
       setDraftSelection(null);
       setPendingSelection(null);
+      setActiveCommentId(created.id);
       window.getSelection?.()?.removeAllRanges();
-      addCommentDialogRef.current?.close();
     } catch (err) {
       setCommentError(err instanceof Error ? err.message : "Failed to save comment.");
     } finally {
@@ -1098,8 +1095,18 @@ export function ChapterReader({
     }
   };
 
+  const handleSubmitComment = async (e: FormEvent) => {
+    e.preventDefault();
+    await submitCommentDraft();
+  };
+
   const jumpToComment = (comment: BookComment) => {
-    commentsDialogRef.current?.close();
+    setActiveCommentId(comment.id);
+    const markEl = document.querySelector(`mark[data-comment-id="${CSS.escape(comment.id)}"]`);
+    if (markEl) {
+      markEl.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
     const selector = `p[data-chapter-id="${CSS.escape(comment.chapterId)}"][data-scene-id="${CSS.escape(
       comment.sceneId ?? "",
     )}"][data-para-idx="${comment.paragraphIndex}"]`;
@@ -1115,65 +1122,51 @@ export function ChapterReader({
     }
   };
 
+  const openComments = useMemo(() => comments.filter((c) => !c.resolved), [comments]);
+  const resolvedComments = useMemo(() => comments.filter((c) => c.resolved), [comments]);
+  const openCommentCount = openComments.length;
+
+  // Google Docs behavior: only unresolved comments stay highlighted in the prose body
   const commentsByParagraph = useMemo(() => {
     const map = new Map<string, BookComment[]>();
     if (!debugMode) return map;
-    for (const c of comments) {
+    for (const c of openComments) {
       const key = `${c.chapterId}|${c.sceneId ?? ""}|${c.paragraphIndex}`;
       const list = map.get(key) ?? [];
       list.push(c);
       map.set(key, list);
     }
     return map;
-  }, [comments, debugMode]);
+  }, [openComments, debugMode]);
 
-  const openCommentCount = useMemo(
-    () => comments.filter((c) => !c.resolved).length,
-    [comments],
-  );
-
-  const visibleComments = useMemo(() => {
-    if (focusedCommentId) {
-      const hit = comments.find((c) => c.id === focusedCommentId);
-      if (hit) return [hit];
-    }
-    if (commentFilter === "open") return comments.filter((c) => !c.resolved);
-    if (commentFilter === "resolved") return comments.filter((c) => c.resolved);
-    return comments;
-  }, [comments, commentFilter, focusedCommentId]);
+  const railComments = commentFilter === "resolved" ? resolvedComments : openComments;
+  const showDesktopMargin =
+    debugMode && (openCommentCount > 0 || Boolean(draftSelection) || commentsRailOpen);
+  const showMobileDrawer = debugMode && (commentsRailOpen || Boolean(draftSelection));
 
   return (
     <div className="chapter-workspace">
-      {/* Debug-only highlight-to-comment action bar (anchored cleanly above bottom edge) */}
-      {debugMode && pendingSelection && onCreateComment && (
+      {/* Debug-only compact highlight trigger button */}
+      {debugMode && pendingSelection && !draftSelection && onCreateComment && (
         <div className="comment-selection-bar" role="region" aria-label="Comment on highlighted text">
-          <span className="comment-selection-quote">
-            “
-            {pendingSelection.quote.length > 64
-              ? `${pendingSelection.quote.slice(0, 61)}...`
-              : pendingSelection.quote}
-            ”
-          </span>
-          <div className="comment-selection-actions">
-            <button
-              type="button"
-              className="btn btn-primary comment-selection-cta"
-              onClick={openAddCommentModal}
-            >
-              Comment
-            </button>
-            <button
-              type="button"
-              className="icon-btn icon-btn-sm"
-              aria-label="Clear highlight selection"
-              onClick={() => {
-                setPendingSelection(null);
-                window.getSelection?.()?.removeAllRanges();
-              }}
-            >
-              {icons.close}
-            </button>
-          </div>
+          <button
+            type="button"
+            className="btn btn-primary comment-selection-cta"
+            onClick={startCommentDraft}
+          >
+            + Comment
+          </button>
+          <button
+            type="button"
+            className="icon-btn icon-btn-sm"
+            aria-label="Clear highlight selection"
+            onClick={() => {
+              setPendingSelection(null);
+              window.getSelection?.()?.removeAllRanges();
+            }}
+          >
+            {icons.close}
+          </button>
         </div>
       )}
 
@@ -1186,11 +1179,14 @@ export function ChapterReader({
           {debugMode && (
             <button
               type="button"
-              className="icon-btn reader-fab reader-fab-comments"
-              aria-label={`Open review comments (${openCommentCount} open)`}
-              title={`Review comments (${openCommentCount} open)`}
+              className={`icon-btn reader-fab reader-fab-comments${
+                commentsRailOpen ? " icon-btn-active" : ""
+              }`}
+              aria-label={`Toggle comments panel (${openCommentCount} open)`}
+              aria-pressed={commentsRailOpen}
+              title={`Comments (${openCommentCount} open)`}
               tabIndex={dockVisible ? 0 : -1}
-              onClick={() => openCommentsDrawer(null)}
+              onClick={() => setCommentsRailOpen((prev) => !prev)}
             >
               <IconComment />
               {openCommentCount > 0 && (
@@ -1284,7 +1280,12 @@ export function ChapterReader({
 
       {/* Continuous Infinite-Scroll Book Reading Surface */}
       <div className="chapter-scroll" ref={scrollContainerRef}>
-        <article className="chapter-reading-column">
+        <div
+          className={`chapter-reading-stage${
+            showDesktopMargin ? " chapter-reading-stage-with-margin" : ""
+          }`}
+        >
+          <article className="chapter-reading-column">
           {chapters.map((ch, chapterIdx) => {
             const chProducing = ch.status === "analyzing" || ch.status === "producing";
             return (
@@ -1392,7 +1393,12 @@ export function ChapterReader({
                           data-para-idx={idx}
                         >
                           {debugMode && paraComments.length > 0
-                            ? renderParagraphWithComments(p, paraComments, openCommentsDrawer)
+                            ? renderParagraphWithComments(
+                                p,
+                                paraComments,
+                                activeCommentId,
+                                selectCommentInMargin,
+                              )
                             : p}
                         </p>
                       );
@@ -1459,7 +1465,8 @@ export function ChapterReader({
                                     ? renderParagraphWithComments(
                                         p,
                                         paraComments,
-                                        openCommentsDrawer,
+                                        activeCommentId,
+                                        selectCommentInMargin,
                                       )
                                     : p}
                                 </p>
@@ -1517,6 +1524,174 @@ export function ChapterReader({
             </nav>
           )}
         </article>
+
+          {showDesktopMargin && (
+            <>
+              {showMobileDrawer && (
+                <div
+                  className="gdocs-rail-scrim"
+                  aria-hidden="true"
+                  onClick={() => {
+                    setCommentsRailOpen(false);
+                    setDraftSelection(null);
+                  }}
+                />
+              )}
+              <aside
+                className={`gdocs-comments-rail${
+                  showMobileDrawer ? " gdocs-comments-rail-open" : ""
+                }`}
+                aria-label="Comments"
+              >
+                <div className="gdocs-rail-head">
+                  <div className="gdocs-rail-tabs" role="tablist" aria-label="Comment status">
+                    <button
+                      type="button"
+                      role="tab"
+                      className="gdocs-rail-tab tabular"
+                      aria-selected={commentFilter === "open"}
+                      onClick={() => setCommentFilter("open")}
+                    >
+                      Open ({openCommentCount})
+                    </button>
+                    {resolvedComments.length > 0 && (
+                      <button
+                        type="button"
+                        role="tab"
+                        className="gdocs-rail-tab tabular"
+                        aria-selected={commentFilter === "resolved"}
+                        onClick={() => setCommentFilter("resolved")}
+                      >
+                        Resolved ({resolvedComments.length})
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn-sm gdocs-rail-close"
+                    aria-label="Close comments"
+                    onClick={() => {
+                      setCommentsRailOpen(false);
+                      setDraftSelection(null);
+                    }}
+                  >
+                    {icons.close}
+                  </button>
+                </div>
+
+                {draftSelection && onCreateComment && (
+                  <form className="gdocs-card gdocs-card-composer" onSubmit={handleSubmitComment}>
+                    <blockquote className="gdocs-quote">“{draftSelection.quote}”</blockquote>
+                    <textarea
+                      ref={commentInputRef}
+                      className="textarea gdocs-textarea"
+                      rows={3}
+                      required
+                      placeholder="Comment..."
+                      value={commentBody}
+                      onChange={(e) => setCommentBody(e.target.value)}
+                      onKeyDown={(e) => {
+                        if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                          e.preventDefault();
+                          void submitCommentDraft();
+                        } else if (e.key === "Escape") {
+                          e.preventDefault();
+                          cancelCommentDraft();
+                        }
+                      }}
+                    />
+                    {commentError && (
+                      <p className="error-text" role="alert">
+                        {commentError}
+                      </p>
+                    )}
+                    <div className="gdocs-composer-actions">
+                      <button
+                        type="button"
+                        className="btn-quiet book-cat-btn"
+                        onClick={cancelCommentDraft}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="btn btn-primary gdocs-submit-btn"
+                        disabled={submittingComment || !commentBody.trim()}
+                      >
+                        {submittingComment ? "..." : "Comment"}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {railComments.length === 0 && !draftSelection ? (
+                  <p className="gdocs-empty">Highlight text to add a comment.</p>
+                ) : (
+                  <div className="gdocs-card-list">
+                    {railComments.map((cmt) => {
+                      const ch = chapters.find((c) => c.id === cmt.chapterId);
+                      const isActive = activeCommentId === cmt.id;
+                      return (
+                        <article
+                          key={cmt.id}
+                          ref={(el) => {
+                            if (el) commentCardRefs.current.set(cmt.id, el);
+                            else commentCardRefs.current.delete(cmt.id);
+                          }}
+                          className={`gdocs-card${isActive ? " gdocs-card-active" : ""}${
+                            cmt.resolved ? " gdocs-card-resolved" : ""
+                          }`}
+                          onClick={() => jumpToComment(cmt)}
+                        >
+                          <div className="gdocs-card-head">
+                            <span className="gdocs-card-meta tabular">
+                              {ch ? `Ch.${ch.position}` : ""}
+                              {cmt.createdAt ? ` · ${formatCommentTimestamp(cmt.createdAt)}` : ""}
+                            </span>
+                            <div
+                              className="gdocs-card-icons"
+                              onClick={(ev) => ev.stopPropagation()}
+                            >
+                              {onToggleCommentResolved && (
+                                <button
+                                  type="button"
+                                  className="icon-btn gdocs-icon-btn"
+                                  aria-label={cmt.resolved ? "Reopen comment" : "Resolve comment"}
+                                  title={cmt.resolved ? "Reopen" : "Resolve"}
+                                  onClick={() => {
+                                    void onToggleCommentResolved(cmt);
+                                    if (!cmt.resolved && activeCommentId === cmt.id) {
+                                      setActiveCommentId(null);
+                                    }
+                                  }}
+                                >
+                                  <IconCheckSmall />
+                                </button>
+                              )}
+                              {canEdit && onDeleteComment && (
+                                <button
+                                  type="button"
+                                  className="icon-btn gdocs-icon-btn icon-btn-danger"
+                                  aria-label="Delete comment"
+                                  title="Delete"
+                                  onClick={() => void onDeleteComment(cmt.id)}
+                                >
+                                  {icons.trash}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <blockquote className="gdocs-quote">“{cmt.quote}”</blockquote>
+                          <p className="gdocs-body">{cmt.body}</p>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </aside>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Granular Context Inspector Modal (Series / Book / Chapter / Scene) */}
@@ -2452,182 +2627,6 @@ export function ChapterReader({
             </div>
           </>
         )}
-      </dialog>
-
-      {/* Add Highlight Comment Modal (Debug Mode only) */}
-      <dialog
-        ref={addCommentDialogRef}
-        aria-labelledby="add-comment-modal-title"
-        {...({ closedby: "any" } as Record<string, string>)}
-      >
-        <form className="dialog-body" onSubmit={handleSubmitComment}>
-          <div className="section-header">
-            <h1 id="add-comment-modal-title">Add Comment</h1>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Close"
-              onClick={() => addCommentDialogRef.current?.close()}
-            >
-              {icons.close}
-            </button>
-          </div>
-          {draftSelection && (
-            <blockquote className="comment-quote-block">“{draftSelection.quote}”</blockquote>
-          )}
-          <div className="field">
-            <label htmlFor="comment-author-input">Name (optional)</label>
-            <input
-              id="comment-author-input"
-              type="text"
-              className="input"
-              placeholder="Reader"
-              maxLength={60}
-              value={commentAuthor}
-              onChange={(e) => setCommentAuthor(e.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="comment-body-input">Comment</label>
-            <textarea
-              id="comment-body-input"
-              className="textarea"
-              rows={4}
-              required
-              placeholder="Note what works, feels off, or should change..."
-              value={commentBody}
-              onChange={(e) => setCommentBody(e.target.value)}
-            />
-          </div>
-          {commentError && (
-            <p className="error-text" role="alert">
-              {commentError}
-            </p>
-          )}
-          <div className="dialog-actions">
-            <button type="submit" className="btn btn-primary" disabled={submittingComment}>
-              {submittingComment ? "Saving..." : "Post Comment"}
-            </button>
-          </div>
-        </form>
-      </dialog>
-
-      {/* Review Comments Modal (Debug Mode only) */}
-      <dialog
-        ref={commentsDialogRef}
-        className="cost-dialog"
-        aria-labelledby="comments-modal-title"
-        {...({ closedby: "any" } as Record<string, string>)}
-      >
-        <div className="cost-dialog-head">
-          <h1 id="comments-modal-title">
-            {focusedCommentId ? "Highlight Note" : `Comments (${comments.length})`}
-          </h1>
-          <div className="cost-dialog-actions">
-            {focusedCommentId && (
-              <button
-                type="button"
-                className="btn-quiet book-cat-btn"
-                onClick={() => setFocusedCommentId(null)}
-              >
-                All ({comments.length})
-              </button>
-            )}
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Close comments"
-              onClick={() => commentsDialogRef.current?.close()}
-            >
-              {icons.close}
-            </button>
-          </div>
-        </div>
-
-        {!focusedCommentId && (
-          <div className="inspector-tablist" role="tablist" aria-label="Comment filter">
-            {(
-              [
-                { id: "open", label: `Open (${openCommentCount})` },
-                { id: "resolved", label: `Resolved (${comments.length - openCommentCount})` },
-                { id: "all", label: `All (${comments.length})` },
-              ] as Array<{ id: CommentFilter; label: string }>
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                className="inspector-tab"
-                aria-selected={commentFilter === tab.id}
-                onClick={() => setCommentFilter(tab.id)}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-        )}
-
-        <div className="cost-dialog-content">
-          {visibleComments.length === 0 ? (
-            <p className="director-note-copy">
-              {comments.length === 0
-                ? "Highlight any passage in the text to leave a debug comment."
-                : "No comments in this view."}
-            </p>
-          ) : (
-            <div className="comment-list">
-              {visibleComments.map((cmt) => {
-                const ch = chapters.find((c) => c.id === cmt.chapterId);
-                return (
-                  <article
-                    key={cmt.id}
-                    className={`comment-card${cmt.resolved ? " comment-card-resolved" : ""}`}
-                  >
-                    <div className="comment-card-head tabular">
-                      <strong>{cmt.authorName}</strong>
-                      <span>
-                        {ch ? `Ch.${ch.position}` : ""}
-                        {cmt.createdAt ? ` · ${formatCommentTimestamp(cmt.createdAt)}` : ""}
-                        {cmt.resolved ? " · Resolved" : ""}
-                      </span>
-                    </div>
-                    <blockquote className="comment-quote-block">“{cmt.quote}”</blockquote>
-                    <p className="comment-card-body">{cmt.body}</p>
-                    <div className="comment-card-actions">
-                      <button
-                        type="button"
-                        className="btn-quiet book-cat-btn"
-                        onClick={() => jumpToComment(cmt)}
-                      >
-                        Jump
-                      </button>
-                      {onToggleCommentResolved && (
-                        <button
-                          type="button"
-                          className="btn-quiet book-cat-btn"
-                          onClick={() => void onToggleCommentResolved(cmt)}
-                        >
-                          {cmt.resolved ? "Reopen" : "Resolve"}
-                        </button>
-                      )}
-                      {canEdit && onDeleteComment && (
-                        <button
-                          type="button"
-                          className="icon-btn icon-btn-sm icon-btn-danger"
-                          aria-label="Delete comment"
-                          title="Delete comment"
-                          onClick={() => void onDeleteComment(cmt.id)}
-                        >
-                          {icons.trash}
-                        </button>
-                      )}
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </div>
       </dialog>
     </div>
   );

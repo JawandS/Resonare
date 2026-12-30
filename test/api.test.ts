@@ -1463,7 +1463,7 @@ test("debug highlight comments: public create/list/resolve, included in read bun
   assert.equal(chRes.status, 201);
   const { chapter } = (await chRes.json()) as { chapter: { id: string } };
 
-  // Unauthenticated shared reviewer (e.g. via ?debug=1 link) can post a highlighted comment
+  // Unauthenticated shared reviewer (e.g. via ?debug=1 link) can post an anonymous highlighted comment
   const createRes = await resonare.app.request(`/api/books/${book.id}/comments`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -1474,7 +1474,6 @@ test("debug highlight comments: public create/list/resolve, included in read bun
       endOffset: 29,
       quote: "hum in the floor vanished",
       body: "Love how abrupt this beat feels.",
-      authorName: "Alex",
     }),
   });
   assert.equal(createRes.status, 201);
@@ -1482,25 +1481,48 @@ test("debug highlight comments: public create/list/resolve, included in read bun
     comment: { id: string; quote: string; body: string; authorName: string; resolved: boolean };
   };
   assert.equal(comment.quote, "hum in the floor vanished");
-  assert.equal(comment.authorName, "Alex");
+  assert.equal(comment.authorName, "Anonymous");
   assert.equal(comment.resolved, false);
 
-  // Comments are included in GET /api/books/:id/read and GET /api/books/:id/comments
+  // Global agent endpoint GET /api/comments?status=open returns enriched book/chapter context
+  const globalOpenRes = await resonare.app.request("/api/comments?status=open");
+  assert.equal(globalOpenRes.status, 200);
+  const globalOpen = (await globalOpenRes.json()) as {
+    comments: Array<{ id: string; bookTitle: string; chapterTitle: string }>;
+    openCount: number;
+    resolvedCount: number;
+  };
+  assert.equal(globalOpen.openCount, 1);
+  assert.equal(globalOpen.resolvedCount, 0);
+  assert.equal(globalOpen.comments[0].bookTitle, "The Ferryman");
+  assert.equal(globalOpen.comments[0].chapterTitle, "Prologue: The Great Silence");
+
+  // Comments are included in GET /api/books/:id/read and filterable on GET /api/books/:id/comments
   const readRes = await resonare.app.request(`/api/books/${book.id}/read`);
   assert.equal(readRes.status, 200);
   const bundle = (await readRes.json()) as { comments: Array<{ id: string }> };
   assert.equal(bundle.comments.length, 1);
   assert.equal(bundle.comments[0].id, comment.id);
 
-  // Shared reviewer can resolve/reopen comments
+  // Agent/reviewer can edit comment body and resolve it
   const resolveRes = await resonare.app.request(`/api/book-comments/${comment.id}`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ resolved: true }),
+    body: JSON.stringify({ body: "Trimmed in Draft 3.", resolved: true }),
   });
   assert.equal(resolveRes.status, 200);
-  const { comment: resolved } = (await resolveRes.json()) as { comment: { resolved: boolean } };
+  const { comment: resolved } = (await resolveRes.json()) as {
+    comment: { body: string; resolved: boolean };
+  };
+  assert.equal(resolved.body, "Trimmed in Draft 3.");
   assert.equal(resolved.resolved, true);
+
+  const openAfterResolve = (await (
+    await resonare.app.request(`/api/books/${book.id}/comments?status=open&chapterId=${chapter.id}`)
+  ).json()) as { comments: unknown[]; openCount: number; resolvedCount: number };
+  assert.equal(openAfterResolve.comments.length, 0);
+  assert.equal(openAfterResolve.openCount, 0);
+  assert.equal(openAfterResolve.resolvedCount, 1);
 
   // Unauthenticated DELETE is rejected (401); authenticated DELETE succeeds
   const unauthDel = await resonare.app.request(`/api/book-comments/${comment.id}`, {

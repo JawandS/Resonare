@@ -502,7 +502,7 @@ function buildChunkPrompt(params: ChunkSceneParams): string {
     "  * 'score': When music (diegetic or underscore) genuinely elevates rhythm, emotion, atmosphere, warmth, dread, or momentum. Match the book's musicalPalette and the scene's actual energy (restrained and smooth enough for reading, yet true to the genre and emotional voltage).",
     "  * 'ambience': When full melody would distract, use an ultra-minimal, crystal-clear atmospheric texture built from THIS book's own sonic palette (1/5 to 1.5/5 density: e.g. warm filtered sub-bass thrum, airy analog pad, sparse acoustic harmonic — never muddy synthetic foley noise).",
     "  * 'silence': Use deliberately when complete quiet makes a scene hit harder (e.g. a breathless shock hush, stark dry dialogue, sterile clinical tension, or an intimate quiet pause where ANY background audio feels forced). Do not overuse silence, and do not fear it when earned.",
-    "- VISUAL CADENCE & VARIETY (needsImage + imageFocus): Treat this as a curated illustrated edition, not a picture book. Only set needsImage=true when a scene has a genuinely compelling visual moment, setting reveal, or emotional anchor (typically 1 to 3 scenes in a multi-scene chapter; 0 or 1 on a very short single-paragraph scene where text alone is punchier). Vary imageFocus: include 'environment' frames (locations, lighting, objects, weather, architecture) alongside 'character' or 'moment' frames when people are central.",
+    "- VISUAL CADENCE & ANTI-REPETITION (needsImage + imageFocus): Treat this as a curated illustrated edition, not a picture book. Only set needsImage=true when a scene has a genuinely compelling visual moment, setting reveal, or emotional anchor (typically 1 to 3 scenes in a multi-scene chapter; 0 or 1 on a very short single-paragraph scene where text alone is punchier). CRITICAL SHOT DIVERSITY: Every illustrated scene in a chapter MUST use a clearly distinct camera distance, angle, and primary subject. NEVER generate two similar wide shots of the same room, counter, or archway across consecutive illustrated scenes! When multiple scenes occur in one location, either skip redundant images or vary dramatically across: (1) wide architectural/setting shot, (2) tight close-up detail, exterior/weather/imagined cutaway, or dynamic physical action ('moment'), and (3) intimate human 'character' portrait/two-shot. Avoid back-to-back imageFocus='environment' illustrations of the same interior.",
     "- TEMPORAL CHARACTER EVOLUTION (characterStates): For every scene where recurring characters appear, record their current story-time condition in characterStates (attire, wear, posture, lighting, props) so their look evolves accurately across the book's timeline. Leave characterNames empty on imageFocus='environment' scenes.",
     "- Avoid BOTH cliché blockbuster trailer bombast AND cartoonish sitcom parody unless the prose genuinely calls for it.",
     `- Align each scene's brief.recommendedSeconds to that scene's word count at ${params.readingWpm} WPM, clamped to ${params.minSeconds}s (${minLabel})..${params.maxSeconds}s (${maxLabel}).`,
@@ -556,7 +556,7 @@ function buildAudioPromptFromSpec(spec: {
       "Compose an ultra-minimal, crystal-clear atmospheric instrumental underscore designed to sit quietly beneath reading prose, tailored authentically to the scene's genre and setting.",
       lengthDirective,
       "Strictly instrumental only: no vocals, no lyrics, and no sudden loud spikes.",
-      "PRODUCTION CLARITY & CONTINUITY (CRITICAL): Use clean, natural, transparent studio fidelity matching this book's sonic world (never force unrelated instruments). Maintain continuous gentle audible presence from 0:00 through the end so there are NEVER extended silent gaps or long dead-air fade-outs. Strictly avoid murky underwater low-pass muddiness, swirling phaser artifacts, or distorted synthetic noise trying to mimic raw foley.",
+      "PRODUCTION CLARITY & CONTINUITY (CRITICAL): Use clean, natural, transparent studio fidelity matching this book's sonic world (never force unrelated instruments). Begin with clear, audible musical presence immediately at 0:00 (zero silent intro or dead-air lead-in) and maintain continuous gentle presence through the end with zero long silent gaps or dead-air fade-outs. Strictly avoid murky underwater low-pass muddiness, swirling phaser artifacts, or distorted synthetic noise trying to mimic raw foley.",
       `Atmospheric mood: ${mood}`,
       ...(instruments ? [`Sonic textures: ${instruments}`] : []),
       `Scene atmosphere focus: ${cue}`,
@@ -591,7 +591,7 @@ function buildAudioPromptFromSpec(spec: {
     "Compose a custom instrumental soundtrack cue tailored authentically to this scene's exact genre, setting, diegetic music cues, and emotional stakes.",
     lengthDirective,
     vocalDirective,
-    "READING MIX & CONTINUITY (CRITICAL): Stay 100% faithful to the musical genre and instruments specified in the Musical Brief below (whether club dance bass, jazz noir, analog synth, indie acoustic, folk, or orchestral — never substitute a different genre). Mix cleanly with smooth, ear-friendly dynamics so the reader stays immersed without fatigue, and maintain continuous audible presence from 0:00 through the end with zero long silent pauses or dead-air fade-outs so looped playback stays uninterrupted.",
+    "READING MIX & CONTINUITY (CRITICAL): Stay 100% faithful to the musical genre and instruments specified in the Musical Brief below (whether club dance bass, jazz noir, analog synth, indie acoustic, folk, or orchestral — never substitute a different genre). Begin playing audibly right at 0:00 with ZERO silent intro, dead-air lead-in, or sluggish fade-in. Mix cleanly with smooth, ear-friendly dynamics so the reader stays immersed without fatigue, and maintain continuous audible presence through the end with zero long silent pauses or dead-air fade-outs so looped playback stays uninterrupted.",
   ];
   if (spec.musicalPalette?.trim()) {
     lines.push(
@@ -731,7 +731,7 @@ export function buildChapterSceneImagePrompt(
   chapter: Chapter,
   scene: ChapterScene,
   bookCharacters: BookCharacter[] = chapter.characters ?? [],
-  opts: { referenceCharacterNames?: string[] } = {},
+  opts: { referenceCharacterNames?: string[]; priorSceneVisualCues?: string[] } = {},
 ): string {
   const excerpt = scene.excerpt.trim().slice(0, 4500);
   const focus = scene.imageFocus || "moment";
@@ -800,6 +800,14 @@ export function buildChapterSceneImagePrompt(
     }
   }
 
+  if (opts.priorSceneVisualCues && opts.priorSceneVisualCues.length > 0) {
+    lines.push(
+      "ANTI-REPETITION DIRECTIVE (CRITICAL): Earlier illustrations in this same chapter ALREADY depicted the scenes below. Use a markedly different camera distance, angle, lighting balance, and focal subject — NEVER repeat the same room angle, foreground/background layout, or composition:",
+    );
+    for (const prior of opts.priorSceneVisualCues) {
+      lines.push(`- Already illustrated: ${prior}`);
+    }
+  }
   if (scene.visualCue.trim()) {
     lines.push(`Visual composition cue: ${scene.visualCue.trim()}`);
   }

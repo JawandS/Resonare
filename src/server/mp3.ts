@@ -1,3 +1,11 @@
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+
 const BITRATES_V1_L3 = [
   0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0,
 ];
@@ -73,4 +81,159 @@ export function parseMp3DurationSeconds(buf: Buffer): number | null {
 
   if (frameCount === 0 || totalSeconds <= 0) return null;
   return Math.round(totalSeconds * 10) / 10;
+}
+
+export interface SilenceTrimOptions {
+  /** Minimum RMS amplitude threshold (default adaptive ~-35 to -32 dBFS). */
+  minThreshold?: number;
+  maxThreshold?: number;
+  leadPadSec?: number;
+  tailPadSec?: number;
+  minKeptSec?: number;
+}
+
+/**
+ * Computes audible [start, end] bounds in seconds from mono float32 PCM samples
+ * using 50ms sliding-window RMS energy so leading/trailing dead air and whisper-floor
+ * hiss are trimmed cleanly without clipping soft attacks.
+ */
+export function detectPcmAudibleBounds(
+  samples: Float32Array,
+  sampleRate: number,
+  options: SilenceTrimOptions = {},
+): { start: number; end: number } {
+  const duration = sampleRate > 0 ? samples.length / sampleRate : 0;
+  if (samples.length === 0 || sampleRate <= 0) return { start: 0, end: 0 };
+
+  const win = Math.max(1, Math.floor(sampleRate * 0.05)); // 50ms RMS window
+  const hop = Math.max(1, Math.floor(sampleRate * 0.01)); // 10ms hop
+  const minKeptSec = options.minKeptSec ?? 4;
+  const leadPadSec = options.leadPadSec ?? 0.08;
+  const tailPadSec = options.tailPadSec ?? 0.2;
+
+  const rmsValues: number[] = [];
+  let peakRms = 0;
+  for (let i = 0; i + win <= samples.length; i += hop) {
+    let sumSq = 0;
+    for (let j = 0; j < win; j++) {
+      const x = samples[i + j];
+      sumSq += x * x;
+    }
+    const rms = Math.sqrt(sumSq / win);
+    rmsValues.push(rms);
+    if (rms > peakRms) peakRms = rms;
+  }
+
+  if (rmsValues.length === 0 || peakRms <= 0.001) {
+    return { start: 0, end: duration };
+  }
+
+  const minThresh = options.minThreshold ?? 0.015; // ~-36.5 dBFS
+  const maxThresh = options.maxThreshold ?? 0.025; // ~-32 dBFS
+  const threshold = Math.max(minThresh, Math.min(maxThresh, peakRms * 0.04));
+
+  let firstIdx = -1;
+  for (let i = 0; i < rmsValues.length; i++) {
+    if (rmsValues[i] >= threshold) {
+      firstIdx = i;
+      break;
+    }
+  }
+  if (firstIdx === -1) return { start: 0, end: duration };
+
+  let lastIdx = rmsValues.length - 1;
+  for (let i = rmsValues.length - 1; i >= firstIdx; i--) {
+    if (rmsValues[i] >= threshold) {
+      lastIdx = i;
+      break;
+    }
+  }
+
+  const start = Math.max(0, (firstIdx * hop) / sampleRate - leadPadSec);
+  const end = Math.min(duration, (lastIdx * hop + win) / sampleRate + tailPadSec);
+
+  if (end - start < minKeptSec) {
+    return { start: 0, end: duration };
+  }
+  return { start, end };
+}
+
+/**
+ * Trims leading and trailing silence from an MP3 buffer using ffmpeg RMS detection
+ * and smooth 50ms/120ms edge micro-fades. Gracefully returns the original buffer if
+ * ffmpeg is unavailable, the trim is negligible (< 0.35s total), or anything fails.
+ */
+export async function trimMp3Silence(
+  buf: Buffer,
+  options: SilenceTrimOptions = {},
+): Promise<{ buffer: Buffer; trimmed: boolean; startSec: number; endSec: number }> {
+  if (buf.length < 1024) {
+    return { buffer: buf, trimmed: false, startSec: 0, endSec: 0 };
+  }
+
+  let tmpDir: string | null = null;
+  try {
+    tmpDir = await mkdtemp(path.join(os.tmpdir(), "resonare-trim-"));
+    const inPath = path.join(tmpDir, "in.mp3");
+    const outPath = path.join(tmpDir, "out.mp3");
+    await writeFile(inPath, buf);
+
+    const sampleRate = 16000;
+    const { stdout: pcmBuf } = await execFileAsync(
+      "ffmpeg",
+      ["-v", "error", "-i", inPath, "-ac", "1", "-ar", String(sampleRate), "-f", "f32le", "-"],
+      { encoding: "buffer", maxBuffer: 64 * 1024 * 1024 },
+    );
+
+    const alignedLen = pcmBuf.byteLength - (pcmBuf.byteLength % 4);
+    const samples = new Float32Array(
+      pcmBuf.buffer,
+      pcmBuf.byteOffset,
+      alignedLen / 4,
+    );
+    const totalDur = samples.length / sampleRate;
+    const { start, end } = detectPcmAudibleBounds(samples, sampleRate, options);
+    const removedTotal = start + Math.max(0, totalDur - end);
+
+    if (removedTotal < 0.35 || end - start < (options.minKeptSec ?? 4)) {
+      return { buffer: buf, trimmed: false, startSec: 0, endSec: totalDur };
+    }
+
+    const keptDur = end - start;
+    const fadeIn = Math.min(0.06, keptDur * 0.05);
+    const fadeOut = Math.min(0.14, keptDur * 0.1);
+    const fadeOutStart = Math.max(0, keptDur - fadeOut);
+
+    await execFileAsync("ffmpeg", [
+      "-y",
+      "-v",
+      "error",
+      "-ss",
+      start.toFixed(3),
+      "-to",
+      end.toFixed(3),
+      "-i",
+      inPath,
+      "-af",
+      `afade=t=in:st=0:d=${fadeIn.toFixed(3)},afade=t=out:st=${fadeOutStart.toFixed(3)}:d=${fadeOut.toFixed(3)}`,
+      "-c:a",
+      "libmp3lame",
+      "-b:a",
+      "192k",
+      outPath,
+    ]);
+
+    const trimmedBuf = await readFile(outPath);
+    if (trimmedBuf.length < 1024 || parseMp3DurationSeconds(trimmedBuf) === null) {
+      return { buffer: buf, trimmed: false, startSec: 0, endSec: totalDur };
+    }
+
+    return { buffer: trimmedBuf, trimmed: true, startSec: start, endSec: end };
+  } catch {
+    return { buffer: buf, trimmed: false, startSec: 0, endSec: 0 };
+  } finally {
+    if (tmpDir) {
+      await rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
+    }
+  }
 }

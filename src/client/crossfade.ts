@@ -1,10 +1,19 @@
 export type CrossfadeState = "idle" | "playing" | "blending" | "silence";
 
+export interface PlayTransitionOptions {
+  /** Proportional position (0..1) within the scene's audible track, e.g. from page scroll progress. */
+  startProgress?: number;
+  /** Exact playback offset in seconds (takes priority over startProgress when resuming unmoved). */
+  startOffsetSec?: number;
+}
+
 interface ActiveVoice {
   src: string;
   buffer: AudioBuffer;
   audibleStart: number;
   audibleEnd: number;
+  startedAtCtxTime: number;
+  startedAtOffset: number;
   source: AudioBufferSourceNode;
   filter: BiquadFilterNode;
   gain: GainNode;
@@ -13,49 +22,113 @@ interface ActiveVoice {
 const CURVE_STEPS = 64;
 
 /**
- * Scans a decoded AudioBuffer's channel data to trim leading and trailing dead air
- * (< ~-42 dBFS) so tracks start promptly and seamless loops never hit silent valleys.
+ * Computes audible [start, end] bounds in seconds across raw PCM channels using
+ * 50ms sliding-window RMS energy (~-36 to -32 dBFS adaptive threshold) so both dead
+ * air and whisper-floor static/hiss at track edges are skipped cleanly without
+ * chopping soft musical entrances.
  */
-function detectAudibleBounds(buffer: AudioBuffer): { start: number; end: number } {
-  const sr = buffer.sampleRate;
-  const len = buffer.length;
-  if (len === 0 || sr <= 0) return { start: 0, end: 0 };
+export function detectAudibleBoundsFromChannels(
+  channels: Float32Array[],
+  sampleRate: number,
+  duration: number,
+): { start: number; end: number } {
+  const len = channels[0]?.length ?? 0;
+  if (len === 0 || sampleRate <= 0 || !Number.isFinite(duration) || duration <= 0) {
+    return { start: 0, end: Math.max(0, duration || 0) };
+  }
 
-  const threshold = 0.008; // ~-42 dBFS
-  const step = Math.max(1, Math.floor(sr / 200)); // 5ms scan buckets
-  const channels = buffer.numberOfChannels;
-  const data: Float32Array[] = [];
-  for (let c = 0; c < channels; c++) data.push(buffer.getChannelData(c));
+  const win = Math.max(1, Math.floor(sampleRate * 0.05)); // 50ms RMS window
+  const hop = Math.max(1, Math.floor(sampleRate * 0.01)); // 10ms hop
+  const numChannels = channels.length;
 
-  const isAudible = (idx: number): boolean => {
-    for (let c = 0; c < channels; c++) {
-      if (Math.abs(data[c][idx]) >= threshold) return true;
+  const rmsValues: number[] = [];
+  let peakRms = 0;
+
+  for (let i = 0; i + win <= len; i += hop) {
+    let sumSq = 0;
+    for (let c = 0; c < numChannels; c++) {
+      const ch = channels[c];
+      for (let j = 0; j < win; j++) {
+        const s = ch[i + j];
+        sumSq += s * s;
+      }
     }
-    return false;
-  };
+    const rms = Math.sqrt(sumSq / (win * numChannels));
+    rmsValues.push(rms);
+    if (rms > peakRms) peakRms = rms;
+  }
 
-  let firstSample = 0;
-  for (let i = 0; i < len; i += step) {
-    if (isAudible(i)) {
-      firstSample = Math.max(0, i - Math.floor(sr * 0.15));
+  if (rmsValues.length === 0 || peakRms <= 0.001) {
+    return { start: 0, end: duration };
+  }
+
+  const threshold = Math.max(0.015, Math.min(0.025, peakRms * 0.04));
+
+  let firstIdx = -1;
+  for (let i = 0; i < rmsValues.length; i++) {
+    if (rmsValues[i] >= threshold) {
+      firstIdx = i;
+      break;
+    }
+  }
+  if (firstIdx === -1) return { start: 0, end: duration };
+
+  let lastIdx = rmsValues.length - 1;
+  for (let i = rmsValues.length - 1; i >= firstIdx; i--) {
+    if (rmsValues[i] >= threshold) {
+      lastIdx = i;
       break;
     }
   }
 
-  let lastSample = len;
-  for (let i = len - 1; i >= firstSample; i -= step) {
-    if (isAudible(i)) {
-      lastSample = Math.min(len, i + Math.floor(sr * 0.25));
-      break;
-    }
-  }
+  const start = Math.max(0, (firstIdx * hop) / sampleRate - 0.08);
+  const end = Math.min(duration, (lastIdx * hop + win) / sampleRate + 0.2);
 
-  const start = firstSample / sr;
-  const end = lastSample / sr;
   if (end - start < 4) {
-    return { start: 0, end: buffer.duration };
+    return { start: 0, end: duration };
   }
   return { start, end };
+}
+
+/**
+ * Scans a decoded AudioBuffer's channel data to trim leading and trailing dead air
+ * so tracks start promptly and seamless loops never hit silent valleys.
+ */
+function detectAudibleBounds(buffer: AudioBuffer): { start: number; end: number } {
+  const channels: Float32Array[] = [];
+  for (let c = 0; c < buffer.numberOfChannels; c++) {
+    channels.push(buffer.getChannelData(c));
+  }
+  return detectAudibleBoundsFromChannels(channels, buffer.sampleRate, buffer.duration);
+}
+
+/**
+ * Resolves the safe starting offset in seconds within [audibleStart, audibleEnd]
+ * given either an explicit resume offset or a proportional reading progress (0..1).
+ */
+export function computeStartOffsetSec(params: {
+  audibleStart: number;
+  audibleEnd: number;
+  startProgress?: number;
+  startOffsetSec?: number;
+}): number {
+  const { audibleStart, audibleEnd, startProgress, startOffsetSec } = params;
+  const playable = audibleEnd - audibleStart;
+  if (!Number.isFinite(playable) || playable <= 0) return Math.max(0, audibleStart);
+
+  // Leave at least 2s (or 8% of track) of runway so starting near the end of a scene never immediately cuts out
+  const maxOffset = Math.max(audibleStart, audibleEnd - Math.min(4, Math.max(1.5, playable * 0.08)));
+
+  if (typeof startOffsetSec === "number" && Number.isFinite(startOffsetSec)) {
+    return Math.min(maxOffset, Math.max(audibleStart, startOffsetSec));
+  }
+
+  if (typeof startProgress === "number" && Number.isFinite(startProgress) && startProgress > 0) {
+    const clampedProgress = Math.min(0.92, Math.max(0, startProgress));
+    return Math.min(maxOffset, audibleStart + clampedProgress * playable);
+  }
+
+  return audibleStart;
 }
 
 /**
@@ -324,12 +397,13 @@ export class CrossfadeAudioEngine {
    * Schedules a smooth equal-power self-crossfade before the audible tail ends
    * (skipping trailing dead air) so looped playback never dips into silence.
    */
-  private scheduleSeamlessLoop(voice: ActiveVoice): void {
+  private scheduleSeamlessLoop(voice: ActiveVoice, currentOffsetSec = voice.audibleStart): void {
     this.clearLoopTimer();
     const playableDur = voice.audibleEnd - voice.audibleStart;
     if (!Number.isFinite(playableDur) || playableDur <= 3) return;
     const overlapSec = Math.min(3.5, Math.max(1.2, playableDur * 0.12));
-    const triggerDelayMs = Math.max(250, Math.round((playableDur - overlapSec) * 1000));
+    const remainingDur = Math.max(0.4, voice.audibleEnd - currentOffsetSec);
+    const triggerDelayMs = Math.max(250, Math.round((remainingDur - overlapSec) * 1000));
 
     this.loopTimerId = window.setTimeout(() => {
       this.loopTimerId = null;
@@ -369,13 +443,15 @@ export class CrossfadeAudioEngine {
         buffer: voice.buffer,
         audibleStart: voice.audibleStart,
         audibleEnd: voice.audibleEnd,
+        startedAtCtxTime: now,
+        startedAtOffset: voice.audibleStart,
         source: nextSource,
         filter: nextFilter,
         gain: nextGain,
       };
       this.outgoingVoices.add(voice);
       this.currentVoice = nextVoice;
-      this.scheduleSeamlessLoop(nextVoice);
+      this.scheduleSeamlessLoop(nextVoice, voice.audibleStart);
 
       window.setTimeout(() => {
         this.stopVoice(voice);
@@ -432,7 +508,27 @@ export class CrossfadeAudioEngine {
     }
   }
 
-  async playOrTransition(nextSrc: string | null, fadeMs = 4500): Promise<boolean> {
+  /**
+   * Returns the active track's URL and live playback offset in seconds (if currently playing).
+   */
+  getCurrentPlaybackPosition(): { src: string; offsetSec: number } | null {
+    if (!this.isPlaying || !this.currentVoice || !this.ctx) return null;
+    const v = this.currentVoice;
+    const elapsed = Math.max(0, this.ctx.currentTime - v.startedAtCtxTime);
+    const playable = Math.max(0.1, v.audibleEnd - v.audibleStart);
+    const rawOffset = v.startedAtOffset + elapsed;
+    const offsetSec =
+      rawOffset <= v.audibleEnd
+        ? rawOffset
+        : v.audibleStart + ((rawOffset - v.audibleStart) % playable);
+    return { src: v.src, offsetSec };
+  }
+
+  async playOrTransition(
+    nextSrc: string | null,
+    fadeMs = 4500,
+    options?: PlayTransitionOptions,
+  ): Promise<boolean> {
     const ctx = this.getOrCreateContext();
     if (!ctx || !this.masterGain) return false;
 
@@ -484,6 +580,13 @@ export class CrossfadeAudioEngine {
       return false;
     }
 
+    const startOffset = computeStartOffsetSec({
+      audibleStart: loaded.start,
+      audibleEnd: loaded.end,
+      startProgress: options?.startProgress,
+      startOffsetSec: options?.startOffsetSec,
+    });
+
     const source = ctx.createBufferSource();
     source.buffer = loaded.buffer;
     source.loop = false;
@@ -498,24 +601,26 @@ export class CrossfadeAudioEngine {
     gain.connect(this.masterGain);
 
     const prevVoice = this.currentVoice;
+    const now = ctx.currentTime;
     const nextVoice: ActiveVoice = {
       src: nextSrc,
       buffer: loaded.buffer,
       audibleStart: loaded.start,
       audibleEnd: loaded.end,
+      startedAtCtxTime: now,
+      startedAtOffset: startOffset,
       source,
       filter,
       gain,
     };
-    const now = ctx.currentTime;
 
     if (!prevVoice) {
       filter.frequency.setValueAtTime(18000, now);
       gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(1, now + 0.65);
-      source.start(now, loaded.start);
+      gain.gain.linearRampToValueAtTime(1, now + 0.3);
+      source.start(now, startOffset);
       this.currentVoice = nextVoice;
-      this.scheduleSeamlessLoop(nextVoice);
+      this.scheduleSeamlessLoop(nextVoice, startOffset);
       this.onStateChange?.("playing");
       return true;
     }
@@ -539,11 +644,11 @@ export class CrossfadeAudioEngine {
     filter.frequency.exponentialRampToValueAtTime(18000, now + fadeSec * 0.9);
     gain.gain.setValueAtTime(0.0001, now);
     gain.gain.setValueCurveAtTime(inCurve, now, fadeSec);
-    source.start(now, loaded.start);
+    source.start(now, startOffset);
 
     this.outgoingVoices.add(prevVoice);
     this.currentVoice = nextVoice;
-    this.scheduleSeamlessLoop(nextVoice);
+    this.scheduleSeamlessLoop(nextVoice, startOffset);
     this.onStateChange?.("blending");
 
     this.fadeTimerId = window.setTimeout(() => {

@@ -45,7 +45,7 @@ import {
   LiveGeminiProvider,
   type GeminiProvider,
 } from "./gemini.ts";
-import { parseMp3DurationSeconds } from "./mp3.ts";
+import { parseMp3DurationSeconds, trimMp3Silence } from "./mp3.ts";
 import {
   buildShareDescription,
   getDefaultOgPng,
@@ -442,7 +442,8 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
           previousSceneNote,
         });
         const result = await provider.generateMusic({ prompt });
-        await writeFile(audioPath, result.audioBuffer);
+        const { buffer: finalAudio } = await trimMp3Silence(result.audioBuffer);
+        await writeFile(audioPath, finalAudio);
 
         store.recordCostEvent({
           sceneId: chapterId,
@@ -463,8 +464,8 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
           songPlan: result.songPlan,
           audioFilename,
           mimeType: result.mimeType || "audio/mpeg",
-          byteSize: result.audioBuffer.byteLength,
-          durationSeconds: parseMp3DurationSeconds(result.audioBuffer),
+          byteSize: finalAudio.byteLength,
+          durationSeconds: parseMp3DurationSeconds(finalAudio),
           estimatedCostUsd: maxEstimate.musicMaxUsd,
           costUsd: result.costUsd,
         });
@@ -542,8 +543,13 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
           }
         }
 
+        const priorSceneVisualCues = (freshChapter.scenes ?? [])
+          .filter((s) => s.position < scene.position && s.needsImage && s.visualCue?.trim())
+          .map((s) => `Scene ${s.position} "${s.title}" (${s.imageFocus || "moment"}): ${s.visualCue.trim()}`);
+
         const prompt = buildChapterSceneImagePrompt(effectiveChapterForImg, scene, effectiveCharacters, {
           referenceCharacterNames,
+          priorSceneVisualCues,
         });
         const result = await provider.generateImage({
           prompt,
@@ -2148,7 +2154,8 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
         const provider = getProvider();
         const prompt = buildSegmentMusicPrompt(sceneSnapshot, segSnapshot);
         const result = await provider.generateMusic({ prompt });
-        await writeFile(audioPath, result.audioBuffer);
+        const { buffer: finalAudio } = await trimMp3Silence(result.audioBuffer);
+        await writeFile(audioPath, finalAudio);
 
         store.recordCostEvent({
           sceneId,
@@ -2171,8 +2178,8 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
           songPlan: result.songPlan,
           audioFilename,
           mimeType: result.mimeType || "audio/mpeg",
-          byteSize: result.audioBuffer.byteLength,
-          durationSeconds: parseMp3DurationSeconds(result.audioBuffer),
+          byteSize: finalAudio.byteLength,
+          durationSeconds: parseMp3DurationSeconds(finalAudio),
           estimatedCostUsd: maxEstimate.musicMaxUsd,
           costUsd: result.costUsd,
         });
@@ -2441,7 +2448,8 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
 
         const prompt = buildInitialMusicPrompt(activeSnapshot);
         const result = await provider.generateMusic({ prompt });
-        await writeFile(audioPath, result.audioBuffer);
+        const { buffer: finalAudio } = await trimMp3Silence(result.audioBuffer);
+        await writeFile(audioPath, finalAudio);
 
         store.recordCostEvent({
           sceneId: id,
@@ -2463,8 +2471,8 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
           songPlan: result.songPlan,
           audioFilename,
           mimeType: result.mimeType || "audio/mpeg",
-          byteSize: result.audioBuffer.byteLength,
-          durationSeconds: parseMp3DurationSeconds(result.audioBuffer),
+          byteSize: finalAudio.byteLength,
+          durationSeconds: parseMp3DurationSeconds(finalAudio),
           estimatedCostUsd: maxEstimate.musicMaxUsd,
           costUsd: result.costUsd,
         });
@@ -2542,7 +2550,8 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
           prompt: instruction,
           previousInteractionId: baseTake.interactionId,
         });
-        await writeFile(audioPath, result.audioBuffer);
+        const { buffer: finalAudio } = await trimMp3Silence(result.audioBuffer);
+        await writeFile(audioPath, finalAudio);
 
         store.recordCostEvent({
           sceneId: id,
@@ -2564,8 +2573,8 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
           songPlan: result.songPlan,
           audioFilename,
           mimeType: result.mimeType || "audio/mpeg",
-          byteSize: result.audioBuffer.byteLength,
-          durationSeconds: parseMp3DurationSeconds(result.audioBuffer),
+          byteSize: finalAudio.byteLength,
+          durationSeconds: parseMp3DurationSeconds(finalAudio),
           estimatedCostUsd: maxEstimate.musicMaxUsd,
           costUsd: result.costUsd,
         });

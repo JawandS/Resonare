@@ -437,10 +437,19 @@ export function ChapterReader({
 
   const activeSceneIdRef = useRef<string | null>(activeSceneId);
   const activeAudioUrlRef = useRef<string | null>(null);
+  const flatScenesRef = useRef(flatScenes);
   const prevSceneWordCountRef = useRef<number | null>(null);
   const readingModeRef = useRef<boolean>(readingMode);
   const hasAnyAudioRef = useRef<boolean>(false);
   const userPausedRef = useRef<boolean>(false);
+  const pausedSnapshotRef = useRef<{
+    sceneId: string | null;
+    audioUrl: string | null;
+    scrollY: number;
+    offsetSec: number;
+  } | null>(null);
+  const pausePlaybackRef = useRef<() => void>(() => {});
+  const startOrResumeFromPageRef = useRef<() => Promise<boolean>>(async () => false);
   const lastReportedChapterRef = useRef<string | null>(null);
   const lastScrolledSeqRef = useRef<number>(0);
   const restoredBookRef = useRef<string | null>(null);
@@ -452,6 +461,7 @@ export function ChapterReader({
 
   activeSceneIdRef.current = activeSceneId;
   readingModeRef.current = readingMode;
+  flatScenesRef.current = flatScenes;
 
   const activeEntry = useMemo(
     () => flatScenes.find((f) => f.scene.id === activeSceneId) ?? flatScenes[0] ?? null,
@@ -806,6 +816,138 @@ export function ChapterReader({
     };
   }, [book.id, onControlsVisibleChange]);
 
+  const getCurrentScrollY = (): number => {
+    const scrollEl = scrollContainerRef.current;
+    const isDesktopPane =
+      typeof window !== "undefined" &&
+      window.matchMedia("(min-width: 1024px)").matches &&
+      scrollEl &&
+      scrollEl.scrollHeight > scrollEl.clientHeight;
+    return isDesktopPane && scrollEl
+      ? scrollEl.scrollTop
+      : window.scrollY || document.documentElement.scrollTop || 0;
+  };
+
+  /**
+   * Resolves which scene currently sits at the reader's focal line (~28% down the viewport)
+   * and how far through that scene's prose the reader has scrolled (0..1).
+   */
+  const resolvePageReadingPosition = (): {
+    sceneId: string | null;
+    audioUrl: string | null;
+    progress: number;
+    scrollY: number;
+  } => {
+    const scrollY = getCurrentScrollY();
+    const scenes = flatScenesRef.current;
+    const scrollEl = scrollContainerRef.current;
+    const isDesktopPane =
+      typeof window !== "undefined" &&
+      window.matchMedia("(min-width: 1024px)").matches &&
+      scrollEl &&
+      scrollEl.scrollHeight > scrollEl.clientHeight;
+    const containerRect = isDesktopPane && scrollEl ? scrollEl.getBoundingClientRect() : null;
+    const focalY = containerRect
+      ? containerRect.top + containerRect.height * 0.28
+      : window.innerHeight * 0.28;
+
+    let chosen = scenes.find((f) => f.scene.id === activeSceneIdRef.current) ?? scenes[0] ?? null;
+    let bestDist = Number.POSITIVE_INFINITY;
+    let chosenRect: DOMRect | null = null;
+
+    for (const entry of scenes) {
+      const el = sceneRefs.current.get(entry.scene.id);
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.height <= 0) continue;
+      if (focalY >= rect.top && focalY <= rect.bottom) {
+        chosen = entry;
+        chosenRect = rect;
+        bestDist = 0;
+        break;
+      }
+      const dist = focalY < rect.top ? rect.top - focalY : focalY - rect.bottom;
+      if (dist < bestDist) {
+        bestDist = dist;
+        chosen = entry;
+        chosenRect = rect;
+      }
+    }
+
+    const audioUrl =
+      chosen && chosen.scene.audioMode !== "silence" && chosen.scene.audioTake
+        ? api.chapterSceneAudioUrl(chosen.scene.id, chosen.scene.audioTake.id)
+        : null;
+
+    // At the top of the page, start cleanly from the beginning of the opening track
+    let progress = 0;
+    if (scrollY > 24 && chosenRect && chosenRect.height > 0) {
+      progress = Math.min(0.92, Math.max(0, (focalY - chosenRect.top) / chosenRect.height));
+    }
+
+    return {
+      sceneId: chosen?.scene.id ?? null,
+      audioUrl,
+      progress,
+      scrollY,
+    };
+  };
+
+  pausePlaybackRef.current = () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const livePos = engine.getCurrentPlaybackPosition();
+    pausedSnapshotRef.current = {
+      sceneId: activeSceneIdRef.current,
+      audioUrl: livePos?.src ?? activeAudioUrlRef.current,
+      scrollY: getCurrentScrollY(),
+      offsetSec: livePos?.offsetSec ?? 0,
+    };
+    userPausedRef.current = true;
+    engine.pause();
+    setReadingMode(false);
+  };
+
+  startOrResumeFromPageRef.current = async (): Promise<boolean> => {
+    const engine = engineRef.current;
+    if (!engine) return false;
+    userPausedRef.current = false;
+    engine.tryUnlock();
+
+    const pagePos = resolvePageReadingPosition();
+    if (sceneDebounceRef.current !== null) {
+      window.clearTimeout(sceneDebounceRef.current);
+      sceneDebounceRef.current = null;
+    }
+    if (pagePos.sceneId && pagePos.sceneId !== activeSceneIdRef.current) {
+      activeSceneIdRef.current = pagePos.sceneId;
+      activeAudioUrlRef.current = pagePos.audioUrl;
+      setActiveSceneId(pagePos.sceneId);
+    }
+
+    const paused = pausedSnapshotRef.current;
+    const sameUnmovedSpot =
+      Boolean(paused) &&
+      paused!.sceneId === pagePos.sceneId &&
+      paused!.audioUrl === pagePos.audioUrl &&
+      paused!.offsetSec > 0 &&
+      Math.abs(pagePos.scrollY - paused!.scrollY) < 40;
+
+    sceneEnterTimeRef.current = Date.now();
+    const ok = await engine.playOrTransition(
+      pagePos.audioUrl,
+      1200,
+      sameUnmovedSpot
+        ? { startOffsetSec: paused!.offsetSec }
+        : { startProgress: pagePos.progress },
+    );
+    if (ok && !userPausedRef.current) {
+      pausedSnapshotRef.current = null;
+      setReadingMode(true);
+    }
+    return ok;
+  };
+
   // Initialize Web Audio engine; start playback automatically as soon as AudioContext unlocks
   useEffect(() => {
     const engine = new CrossfadeAudioEngine(
@@ -817,12 +959,7 @@ export function ChapterReader({
       },
       () => {
         if (userPausedRef.current || readingModeRef.current || !hasAnyAudioRef.current) return;
-        sceneEnterTimeRef.current = Date.now();
-        void engine.playOrTransition(activeAudioUrlRef.current, 4500).then((ok) => {
-          if (ok && !userPausedRef.current) {
-            setReadingMode(true);
-          }
-        });
+        void startOrResumeFromPageRef.current();
       },
     );
     engineRef.current = engine;
@@ -847,18 +984,10 @@ export function ChapterReader({
     if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
     try {
       navigator.mediaSession.setActionHandler("pause", () => {
-        userPausedRef.current = true;
-        engineRef.current?.pause();
-        setReadingMode(false);
+        pausePlaybackRef.current();
       });
       navigator.mediaSession.setActionHandler("play", () => {
-        userPausedRef.current = false;
-        const engine = engineRef.current;
-        if (!engine) return;
-        engine.tryUnlock();
-        void engine.playOrTransition(activeAudioUrlRef.current, 4500).then((ok) => {
-          if (ok) setReadingMode(true);
-        });
+        void startOrResumeFromPageRef.current();
       });
     } catch {
       // Unsupported MediaSession action
@@ -972,23 +1101,12 @@ export function ChapterReader({
       const elapsed = Date.now() - start.time;
       const selectedText = window.getSelection?.()?.toString().trim() ?? "";
 
-      // Clean tap directly on reading prose -> toggle Play/Pause
+      // Clean tap directly on reading prose -> toggle Play/Pause synced to page position
       if (dist < 10 && elapsed < 400 && !selectedText) {
-        const engine = engineRef.current;
-        if (!engine) return;
         if (readingModeRef.current) {
-          userPausedRef.current = true;
-          engine.pause();
-          setReadingMode(false);
+          pausePlaybackRef.current();
         } else {
-          userPausedRef.current = false;
-          engine.tryUnlock();
-          sceneEnterTimeRef.current = Date.now();
-          void engine.playOrTransition(activeAudioUrlRef.current, 4500).then((ok) => {
-            if (ok && !userPausedRef.current) {
-              setReadingMode(true);
-            }
-          });
+          void startOrResumeFromPageRef.current();
         }
       }
     };
@@ -1000,12 +1118,7 @@ export function ChapterReader({
       const engine = engineRef.current;
       if (!engine) return;
       if (engine.tryUnlock()) {
-        sceneEnterTimeRef.current = Date.now();
-        void engine.playOrTransition(activeAudioUrlRef.current, 4500).then((ok) => {
-          if (ok && !userPausedRef.current) {
-            setReadingMode(true);
-          }
-        });
+        void startOrResumeFromPageRef.current();
       }
     };
 
@@ -1105,20 +1218,10 @@ export function ChapterReader({
   }, [flatScenes, readingMode, book.readingWpm]);
 
   const toggleReadingMode = async () => {
-    const engine = engineRef.current;
-    if (!engine) return;
     if (readingMode) {
-      userPausedRef.current = true;
-      engine.pause();
-      setReadingMode(false);
+      pausePlaybackRef.current();
     } else {
-      userPausedRef.current = false;
-      engine.tryUnlock();
-      sceneEnterTimeRef.current = Date.now();
-      const ok = await engine.playOrTransition(activeAudioUrl, 4500);
-      if (ok) {
-        setReadingMode(true);
-      }
+      await startOrResumeFromPageRef.current();
     }
   };
 

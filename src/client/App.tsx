@@ -1537,6 +1537,18 @@ function BookApp() {
     );
   };
 
+  const handleUpdateBookComment = async (commentId: string, body: string): Promise<void> => {
+    const { comment: updated } = await api.updateBookComment(commentId, { body });
+    setActiveBookBundle((prev) =>
+      prev
+        ? {
+            ...prev,
+            comments: (prev.comments ?? []).map((c) => (c.id === updated.id ? updated : c)),
+          }
+        : prev,
+    );
+  };
+
   const handleDeleteBookComment = async (commentId: string): Promise<void> => {
     await api.deleteBookComment(commentId);
     setActiveBookBundle((prev) =>
@@ -2047,6 +2059,7 @@ function BookApp() {
               onAssignBookSeries={handleAssignBookSeries}
               onResetSeriesContext={handleResetSeriesContext}
               onCreateComment={handleCreateBookComment}
+              onUpdateComment={handleUpdateBookComment}
               onToggleCommentResolved={handleToggleCommentResolved}
               onDeleteComment={handleDeleteBookComment}
               onReplyToComment={handleReplyToComment}

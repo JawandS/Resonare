@@ -1643,20 +1643,11 @@ export function ChapterReader({
 
   const handleResolveToggle = (cmt: BookComment) => {
     if (!onToggleCommentResolved) return;
-    const remainingOpen = openComments.filter((c) => c.id !== cmt.id);
     void onToggleCommentResolved(cmt);
-    if (!cmt.resolved && activeCommentId === cmt.id) {
+    if (activeCommentId === cmt.id) {
+      setActiveCommentId(null);
       if (!isDesktopViewport && mobileSheetMode === "single") {
-        if (remainingOpen.length > 0) {
-          const next = remainingOpen[Math.min(activeRailIndex, remainingOpen.length - 1)];
-          setActiveCommentId(next.id);
-          scrollHighlightIntoView(next);
-        } else {
-          setActiveCommentId(null);
-          setCommentsRailOpen(false);
-        }
-      } else {
-        setActiveCommentId(null);
+        setCommentsRailOpen(false);
       }
     }
   };

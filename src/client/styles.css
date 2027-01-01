@@ -1502,12 +1502,6 @@ input[type="range"] {
   flex-shrink: 0;
 }
 
-.comment-selection-secondary {
-  min-block-size: 44px;
-  padding: 0.25rem 0.625rem;
-  font-size: 0.875rem;
-}
-
 .comment-selection-cta {
   min-block-size: 44px;
   padding: 0.25rem 0.75rem;
@@ -1612,16 +1606,6 @@ input[type="range"] {
   padding: 0.25rem 0.5rem;
   font-size: 0.8125rem;
   font-weight: 600;
-}
-
-@media (pointer: coarse) {
-  .gdocs-icon-btn,
-  .gdocs-stepper-btn,
-  .gdocs-all-btn,
-  .gdocs-rail-tab {
-    min-inline-size: 44px;
-    min-block-size: 44px;
-  }
 }
 
 @media (min-width: 1024px) {
@@ -1778,6 +1762,16 @@ input[type="range"] {
 .gdocs-icon-btn {
   min-inline-size: 32px;
   min-block-size: 32px;
+}
+
+@media (pointer: coarse) {
+  .gdocs-icon-btn,
+  .gdocs-stepper-btn,
+  .gdocs-all-btn,
+  .gdocs-rail-tab {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
 }
 
 .gdocs-quote {

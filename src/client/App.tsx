@@ -26,7 +26,7 @@ import {
   type ReferenceStorySummary,
   type SeriesSummary,
 } from "../shared/types";
-import { api } from "./api";
+import { ApiError, api } from "./api";
 import { ChapterReader } from "./ChapterReader";
 
 function IconMenu() {
@@ -1160,6 +1160,36 @@ function BookApp() {
     };
   }, [activeBookId, anyChapterProducing, refreshCosts]);
 
+  const refreshActiveBookSilently = useCallback(async () => {
+    const bookId = activeBookBundleRef.current?.book.id;
+    if (!bookId) return;
+    try {
+      const fresh = await api.getBookRead(bookId);
+      setActiveBookBundle((prev) => (prev?.book.id === fresh.book.id ? fresh : prev));
+    } catch {
+      // Ignore transient network errors when refreshing in background
+    }
+  }, []);
+
+  // Keep prose & comments synced when returning to the tab/PWA after background agent updates
+  useEffect(() => {
+    if (!activeBookId) return;
+    let lastSyncAt = Date.now();
+    const syncIfStale = () => {
+      if (document.visibilityState === "hidden") return;
+      const now = Date.now();
+      if (now - lastSyncAt < 5000) return;
+      lastSyncAt = now;
+      void refreshActiveBookSilently();
+    };
+    document.addEventListener("visibilitychange", syncIfStale);
+    window.addEventListener("focus", syncIfStale);
+    return () => {
+      document.removeEventListener("visibilitychange", syncIfStale);
+      window.removeEventListener("focus", syncIfStale);
+    };
+  }, [activeBookId, refreshActiveBookSilently]);
+
   const toggleTheme = useCallback(() => {
     setTheme((prev) => {
       const next: ThemeMode = prev === "dark" ? "light" : "dark";
@@ -1524,54 +1554,140 @@ function BookApp() {
   };
 
   const handleToggleCommentResolved = async (comment: BookComment): Promise<void> => {
-    const { comment: updated } = await api.updateBookComment(comment.id, {
-      resolved: !comment.resolved,
-    });
+    const nextResolved = !comment.resolved;
     setActiveBookBundle((prev) =>
       prev
         ? {
             ...prev,
-            comments: (prev.comments ?? []).map((c) => (c.id === updated.id ? updated : c)),
+            comments: (prev.comments ?? []).map((c) =>
+              c.id === comment.id ? { ...c, resolved: nextResolved } : c,
+            ),
           }
         : prev,
     );
+    try {
+      const { comment: updated } = await api.updateBookComment(comment.id, {
+        resolved: nextResolved,
+      });
+      setActiveBookBundle((prev) =>
+        prev
+          ? {
+              ...prev,
+              comments: (prev.comments ?? []).map((c) => (c.id === updated.id ? updated : c)),
+            }
+          : prev,
+      );
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        setActiveBookBundle((prev) =>
+          prev
+            ? {
+                ...prev,
+                comments: (prev.comments ?? []).filter((c) => c.id !== comment.id),
+              }
+            : prev,
+        );
+        void refreshActiveBookSilently();
+        return;
+      }
+      setActiveBookBundle((prev) =>
+        prev
+          ? {
+              ...prev,
+              comments: (prev.comments ?? []).map((c) =>
+                c.id === comment.id ? { ...c, resolved: comment.resolved } : c,
+              ),
+            }
+          : prev,
+      );
+      setErrorMessage(err instanceof Error ? err.message : "Failed to update comment.");
+    }
   };
 
   const handleUpdateBookComment = async (commentId: string, body: string): Promise<void> => {
-    const { comment: updated } = await api.updateBookComment(commentId, { body });
-    setActiveBookBundle((prev) =>
-      prev
-        ? {
-            ...prev,
-            comments: (prev.comments ?? []).map((c) => (c.id === updated.id ? updated : c)),
-          }
-        : prev,
-    );
+    try {
+      const { comment: updated } = await api.updateBookComment(commentId, { body });
+      setActiveBookBundle((prev) =>
+        prev
+          ? {
+              ...prev,
+              comments: (prev.comments ?? []).map((c) => (c.id === updated.id ? updated : c)),
+            }
+          : prev,
+      );
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        setActiveBookBundle((prev) =>
+          prev
+            ? {
+                ...prev,
+                comments: (prev.comments ?? []).filter((c) => c.id !== commentId),
+              }
+            : prev,
+        );
+        void refreshActiveBookSilently();
+        return;
+      }
+      setErrorMessage(err instanceof Error ? err.message : "Failed to edit comment.");
+    }
   };
 
   const handleDeleteBookComment = async (commentId: string): Promise<void> => {
-    await api.deleteBookComment(commentId);
-    setActiveBookBundle((prev) =>
-      prev
-        ? {
-            ...prev,
-            comments: (prev.comments ?? []).filter((c) => c.id !== commentId),
-          }
-        : prev,
-    );
+    try {
+      await api.deleteBookComment(commentId);
+      setActiveBookBundle((prev) =>
+        prev
+          ? {
+              ...prev,
+              comments: (prev.comments ?? []).filter((c) => c.id !== commentId),
+            }
+          : prev,
+      );
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        setActiveBookBundle((prev) =>
+          prev
+            ? {
+                ...prev,
+                comments: (prev.comments ?? []).filter((c) => c.id !== commentId),
+              }
+            : prev,
+        );
+        void refreshActiveBookSilently();
+        return;
+      }
+      setErrorMessage(err instanceof Error ? err.message : "Failed to delete comment.");
+    }
   };
 
   const handleReplyToComment = async (commentId: string, body: string): Promise<BookComment> => {
-    const { comment: updated } = await api.createBookCommentReply(commentId, { body });
-    setActiveBookBundle((prev) =>
-      prev
-        ? {
-            ...prev,
-            comments: (prev.comments ?? []).map((c) => (c.id === updated.id ? updated : c)),
-          }
-        : prev,
-    );
-    return updated;
+    try {
+      const { comment: updated } = await api.createBookCommentReply(commentId, { body });
+      setActiveBookBundle((prev) =>
+        prev
+          ? {
+              ...prev,
+              comments: (prev.comments ?? []).map((c) => (c.id === updated.id ? updated : c)),
+            }
+          : prev,
+      );
+      return updated;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        setActiveBookBundle((prev) =>
+          prev
+            ? {
+                ...prev,
+                comments: (prev.comments ?? []).filter((c) => c.id !== commentId),
+              }
+            : prev,
+        );
+        void refreshActiveBookSilently();
+      } else {
+        setErrorMessage(err instanceof Error ? err.message : "Failed to add reply.");
+      }
+      throw err;
+    }
   };
 
   const handleDeleteBookCommentReply = async (

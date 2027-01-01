@@ -198,7 +198,6 @@ interface PendingTextSelection {
   startOffset: number;
   endOffset: number;
   quote: string;
-  paragraphText: string;
   anchorTop: number;
   anchorLeft: number;
   anchorCentered: boolean;
@@ -708,7 +707,6 @@ export function ChapterReader({
           startOffset,
           endOffset,
           quote: trimmed.slice(0, 1200),
-          paragraphText: paraText.trim(),
           anchorTop,
           anchorLeft,
           anchorCentered: !isDesktop,
@@ -1463,20 +1461,11 @@ export function ChapterReader({
     }
   };
 
-  const startCommentDraft = (expandToParagraph = false) => {
+  const startCommentDraft = () => {
     const source = pendingSelection ?? latestPendingSelectionRef.current;
     if (!source) return;
-    const nextDraft: PendingTextSelection =
-      expandToParagraph && source.paragraphText
-        ? {
-            ...source,
-            startOffset: 0,
-            endOffset: source.paragraphText.length,
-            quote: source.paragraphText.slice(0, 1200),
-          }
-        : source;
     setEditingCommentId(null);
-    setDraftSelection(nextDraft);
+    setDraftSelection(source);
     setPendingSelection(null);
     latestPendingSelectionRef.current = null;
     setCommentBody("");
@@ -1810,24 +1799,12 @@ export function ChapterReader({
             </span>
           )}
           <div className="comment-selection-buttons">
-            {!isDesktopViewport &&
-              pendingSelection.paragraphText.length > pendingSelection.quote.length + 8 && (
-                <button
-                  type="button"
-                  className="btn comment-selection-secondary"
-                  onPointerDown={(ev) => ev.preventDefault()}
-                  onMouseDown={(ev) => ev.preventDefault()}
-                  onClick={() => startCommentDraft(true)}
-                >
-                  Paragraph
-                </button>
-              )}
             <button
               type="button"
               className="btn btn-primary comment-selection-cta"
               onPointerDown={(ev) => ev.preventDefault()}
               onMouseDown={(ev) => ev.preventDefault()}
-              onClick={() => startCommentDraft(false)}
+              onClick={startCommentDraft}
             >
               <IconComment />
               <span>Comment</span>

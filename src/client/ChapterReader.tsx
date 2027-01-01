@@ -605,8 +605,12 @@ export function ChapterReader({
   const [readingMode, setReadingMode] = useState(false);
   const [audioState, setAudioState] = useState<CrossfadeState>("idle");
   const [controlsVisible, setControlsVisible] = useState(true);
+  const [visibleChapterId, setVisibleChapterId] = useState<string | null>(
+    () => chapters[0]?.id ?? null,
+  );
   const [chapterOverlayVisible, setChapterOverlayVisible] = useState(false);
   const [chapterMenuOpen, setChapterMenuOpen] = useState(false);
+  const [scrubChapterIdx, setScrubChapterIdx] = useState<number | null>(null);
   const [chapterMenuFallbackPos, setChapterMenuFallbackPos] = useState<{
     top: number;
     left: number;
@@ -615,6 +619,7 @@ export function ChapterReader({
   const chapterJumpTriggerRef = useRef<HTMLButtonElement | null>(null);
   const chapterJumpPopoverRef = useRef<HTMLDivElement | null>(null);
   const chapterMenuOpenRef = useRef<boolean>(false);
+  const isScrubbingChapterRef = useRef<boolean>(false);
   const suppressChapterOverlayUntilRef = useRef<number>(0);
   chapterMenuOpenRef.current = chapterMenuOpen;
   const [activeSceneId, setActiveSceneId] = useState<string | null>(() => {
@@ -712,7 +717,14 @@ export function ChapterReader({
     [flatScenes, activeSceneId],
   );
   const activeScene = activeEntry?.scene ?? null;
-  const activeChapter = activeEntry?.chapter ?? chapters[0] ?? null;
+  const activeChapter = useMemo(
+    () =>
+      chapters.find((c) => c.id === visibleChapterId) ??
+      activeEntry?.chapter ??
+      chapters[0] ??
+      null,
+    [chapters, visibleChapterId, activeEntry],
+  );
 
   const activeAudioUrl = useMemo(() => {
     if (!activeScene || activeScene.audioMode === "silence" || !activeScene.audioTake) {
@@ -1105,7 +1117,8 @@ export function ChapterReader({
     }
   }, [focusChapterId, focusRequestSeq, chapters]);
 
-  // Auto-hide floating control dock on initial downward scroll; reveal when scrolling back up or at top
+  // Auto-hide floating control dock on initial downward scroll; reveal chapter scrubber on scroll-up
+  // and keep visibleChapterId synced directly to chapter DOM headers (zero debounce lag)
   useEffect(() => {
     const getScrollTop = () =>
       Math.max(
@@ -1113,12 +1126,39 @@ export function ChapterReader({
         window.scrollY || document.documentElement.scrollTop || 0,
       );
 
+    const syncVisibleChapter = () => {
+      if (chapters.length === 0 || isScrubbingChapterRef.current) return;
+      const scrollEl = scrollContainerRef.current;
+      const isDesktopPane =
+        typeof window !== "undefined" &&
+        window.matchMedia("(min-width: 1024px)").matches &&
+        Boolean(scrollEl && scrollEl.scrollHeight > scrollEl.clientHeight);
+      const viewportTop =
+        isDesktopPane && scrollEl ? scrollEl.getBoundingClientRect().top : 0;
+      const viewportHeight =
+        isDesktopPane && scrollEl ? scrollEl.clientHeight : window.innerHeight;
+      const thresholdY = viewportTop + Math.min(240, viewportHeight * 0.36);
+
+      let foundId = chapters[0].id;
+      for (const ch of chapters) {
+        const el = chapterRefs.current.get(ch.id);
+        if (!el) continue;
+        if (el.getBoundingClientRect().top <= thresholdY) {
+          foundId = ch.id;
+        } else {
+          break;
+        }
+      }
+      setVisibleChapterId((prev) => (prev === foundId ? prev : foundId));
+    };
+
     const initialTop = getScrollTop();
     lastScrollYRef.current = initialTop;
     scrollAnchorYRef.current = initialTop;
     let lastDir = 0;
 
     const handleScroll = () => {
+      syncVisibleChapter();
       const current = getScrollTop();
       const step = current - lastScrollYRef.current;
       if (step === 0) return;
@@ -1130,6 +1170,12 @@ export function ChapterReader({
       }
 
       const travel = current - scrollAnchorYRef.current;
+      if (isScrubbingChapterRef.current) {
+        lastScrollYRef.current = current;
+        scrollAnchorYRef.current = current;
+        return;
+      }
+
       if (current <= 4) {
         setControlsVisible(true);
         onControlsVisibleChange?.(true);
@@ -1155,15 +1201,20 @@ export function ChapterReader({
       lastScrollYRef.current = current;
     };
 
+    syncVisibleChapter();
+    const rafId = window.requestAnimationFrame(syncVisibleChapter);
     onControlsVisibleChange?.(true);
     const scrollEl = scrollContainerRef.current;
     window.addEventListener("scroll", handleScroll, { passive: true });
     scrollEl?.addEventListener("scroll", handleScroll, { passive: true });
+    window.addEventListener("resize", syncVisibleChapter, { passive: true });
     return () => {
+      window.cancelAnimationFrame(rafId);
       window.removeEventListener("scroll", handleScroll);
       scrollEl?.removeEventListener("scroll", handleScroll);
+      window.removeEventListener("resize", syncVisibleChapter);
     };
-  }, [book.id, onControlsVisibleChange]);
+  }, [book.id, chapters, onControlsVisibleChange]);
 
   const getCurrentScrollY = (): number => {
     const scrollEl = scrollContainerRef.current;
@@ -1987,9 +2038,12 @@ export function ChapterReader({
           CSS.supports("position-area", "block-end") &&
           supportsInvokerCommand;
         if (!supportsAnchor && chapterJumpTriggerRef.current) {
-          const rect = chapterJumpTriggerRef.current.getBoundingClientRect();
+          const anchorBox =
+            chapterJumpTriggerRef.current.closest(".chapter-jump-hud") ??
+            chapterJumpTriggerRef.current;
+          const rect = anchorBox.getBoundingClientRect();
           const top = Math.min(window.innerHeight - 160, Math.round(rect.bottom + 6));
-          const left = Math.max(8, Math.min(window.innerWidth - 300, Math.round(rect.left)));
+          const left = Math.max(8, Math.min(window.innerWidth - 312, Math.round(rect.left)));
           setChapterMenuFallbackPos({ top, left });
         } else {
           setChapterMenuFallbackPos(null);
@@ -2039,13 +2093,20 @@ export function ChapterReader({
     setChapterMenuOpen((prev) => !prev);
   };
 
-  const jumpToChapterFromOverlay = (target: Chapter) => {
+  const jumpToChapterFromOverlay = (
+    target: Chapter,
+    opts: { closeOverlay?: boolean; instant?: boolean } = {},
+  ) => {
+    const closeOverlay = opts.closeOverlay !== false;
     suppressChapterOverlayUntilRef.current = Date.now() + 750;
     closeChapterJumpMenu();
-    setChapterOverlayVisible(false);
+    if (closeOverlay) {
+      setChapterOverlayVisible(false);
+    }
+    setVisibleChapterId(target.id);
     const el = chapterRefs.current.get(target.id);
     if (el) {
-      el.scrollIntoView({ behavior: "smooth", block: "start" });
+      el.scrollIntoView({ behavior: opts.instant ? "auto" : "smooth", block: "start" });
     }
     if (target.scenes[0]) {
       setActiveSceneId(target.scenes[0].id);
@@ -2053,8 +2114,15 @@ export function ChapterReader({
     onActiveChapterChange?.(target.id);
   };
 
+  const displayedChapterIndex = scrubChapterIdx ?? activeChapterIndex;
+  const displayedChapter = chapters[displayedChapterIndex] ?? activeChapter;
+  const scrubProgressPct =
+    chapters.length > 1 ? (displayedChapterIndex / (chapters.length - 1)) * 100 : 0;
+
   const showChapterJumpOverlay =
-    chapters.length > 1 && Boolean(activeChapter) && (chapterOverlayVisible || chapterMenuOpen);
+    chapters.length > 1 &&
+    Boolean(displayedChapter) &&
+    (chapterOverlayVisible || chapterMenuOpen || scrubChapterIdx !== null);
 
   // If the floating chapter trigger hides while focused, move focus safely to the scroll region
   useEffect(() => {
@@ -2065,56 +2133,120 @@ export function ChapterReader({
 
   return (
     <div className={`chapter-workspace${focusMode ? " chapter-workspace-focused" : ""}`}>
-      {/* Scroll-up Top-Left Chapter Jump Overlay */}
-      {chapters.length > 1 && activeChapter && (
+      {/* Scroll-up Top-Left Chapter Scrubber & Jump HUD */}
+      {chapters.length > 1 && displayedChapter && (
         <div
           className={`chapter-jump-overlay${
             showChapterJumpOverlay ? " chapter-jump-overlay-visible" : ""
-          }${focusMode ? " chapter-jump-overlay-focused" : ""}`}
+          }${focusMode ? " chapter-jump-overlay-focused" : ""}${
+            scrubChapterIdx !== null ? " chapter-jump-overlay-scrubbing" : ""
+          }`}
           aria-hidden={!showChapterJumpOverlay}
         >
-          <button
-            ref={chapterJumpTriggerRef}
-            id={`${chapterJumpMenuId}-trigger`}
-            type="button"
-            className="chapter-jump-trigger"
-            aria-haspopup="menu"
-            aria-expanded={chapterMenuOpen}
-            aria-label={`Jump chapters, currently ${activeChapter.title}`}
-            tabIndex={showChapterJumpOverlay ? 0 : -1}
-            {...(supportsInvokerCommand
-              ? ({
-                  commandfor: chapterJumpMenuId,
-                  command: "toggle-popover",
-                } as Record<string, string>)
-              : {
-                  onClick: toggleChapterJumpMenuFallback,
-                })}
-            onKeyDown={(ev) => {
-              if (ev.key === "ArrowDown" && !chapterMenuOpen) {
-                ev.preventDefault();
-                chapterJumpTriggerRef.current?.click();
-                window.requestAnimationFrame(() => {
-                  const first =
-                    chapterJumpPopoverRef.current?.querySelector<HTMLButtonElement>(
-                      ".chapter-jump-item",
-                    );
-                  first?.focus({ preventScroll: true });
-                });
-              }
-            }}
-          >
-            <span className="chapter-jump-index tabular">
-              {activeChapterIndex + 1}/{chapters.length}
-            </span>
-            <span className="chapter-jump-label">{activeChapter.title}</span>
-            <span
-              className={`chapter-jump-chevron${chapterMenuOpen ? " chapter-jump-chevron-open" : ""}`}
-              aria-hidden="true"
+          <div className="chapter-jump-hud">
+            <button
+              ref={chapterJumpTriggerRef}
+              id={`${chapterJumpMenuId}-trigger`}
+              type="button"
+              className="chapter-jump-trigger"
+              aria-haspopup="menu"
+              aria-expanded={chapterMenuOpen}
+              aria-label={`Jump chapters, currently ${displayedChapter.title}`}
+              tabIndex={showChapterJumpOverlay ? 0 : -1}
+              {...(supportsInvokerCommand
+                ? ({
+                    commandfor: chapterJumpMenuId,
+                    command: "toggle-popover",
+                  } as Record<string, string>)
+                : {
+                    onClick: toggleChapterJumpMenuFallback,
+                  })}
+              onKeyDown={(ev) => {
+                if (ev.key === "ArrowDown" && !chapterMenuOpen) {
+                  ev.preventDefault();
+                  chapterJumpTriggerRef.current?.click();
+                  window.requestAnimationFrame(() => {
+                    const first =
+                      chapterJumpPopoverRef.current?.querySelector<HTMLButtonElement>(
+                        ".chapter-jump-item",
+                      );
+                    first?.focus({ preventScroll: true });
+                  });
+                }
+              }}
             >
-              <IconChevronDown />
-            </span>
-          </button>
+              <span className="chapter-jump-label">{displayedChapter.title}</span>
+              <span className="chapter-jump-meta">
+                <span className="chapter-jump-index tabular">
+                  {displayedChapterIndex + 1}/{chapters.length}
+                </span>
+                <span
+                  className={`chapter-jump-chevron${chapterMenuOpen ? " chapter-jump-chevron-open" : ""}`}
+                  aria-hidden="true"
+                >
+                  <IconChevronDown />
+                </span>
+              </span>
+            </button>
+
+            <div className="chapter-scrubber-wrap">
+              <div className="chapter-scrubber-track" aria-hidden="true">
+                <div
+                  className="chapter-scrubber-fill"
+                  style={{ inlineSize: `${scrubProgressPct}%` }}
+                />
+                {chapters.length <= 20 && (
+                  <div className="chapter-scrubber-ticks">
+                    {chapters.map((ch, idx) => (
+                      <span
+                        key={ch.id}
+                        className={`chapter-scrubber-tick${
+                          idx <= displayedChapterIndex ? " chapter-scrubber-tick-passed" : ""
+                        }`}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+              <input
+                type="range"
+                className="chapter-scrubber-input"
+                min={0}
+                max={chapters.length - 1}
+                step={1}
+                value={displayedChapterIndex}
+                aria-label="Scrub across chapters"
+                aria-valuetext={`${displayedChapterIndex + 1} of ${chapters.length}: ${displayedChapter.title}`}
+                tabIndex={showChapterJumpOverlay ? 0 : -1}
+                onPointerDown={() => {
+                  isScrubbingChapterRef.current = true;
+                  setScrubChapterIdx(activeChapterIndex);
+                }}
+                onChange={(ev) => {
+                  const nextIdx = Number(ev.target.value);
+                  const target = chapters[nextIdx];
+                  if (!target) return;
+                  setScrubChapterIdx(nextIdx);
+                  jumpToChapterFromOverlay(target, {
+                    closeOverlay: false,
+                    instant: isScrubbingChapterRef.current,
+                  });
+                }}
+                onPointerUp={() => {
+                  isScrubbingChapterRef.current = false;
+                  setScrubChapterIdx(null);
+                }}
+                onPointerCancel={() => {
+                  isScrubbingChapterRef.current = false;
+                  setScrubChapterIdx(null);
+                }}
+                onBlur={() => {
+                  isScrubbingChapterRef.current = false;
+                  setScrubChapterIdx(null);
+                }}
+              />
+            </div>
+          </div>
 
           <div
             ref={chapterJumpPopoverRef}

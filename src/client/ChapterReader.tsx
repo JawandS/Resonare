@@ -626,7 +626,6 @@ export function ChapterReader({
   const flatScenesRef = useRef(flatScenes);
   const prevSceneWordCountRef = useRef<number | null>(null);
   const readingModeRef = useRef<boolean>(readingMode);
-  const hasAnyAudioRef = useRef<boolean>(false);
   const userPausedRef = useRef<boolean>(false);
   const pausedSnapshotRef = useRef<{
     sceneId: string | null;
@@ -644,10 +643,6 @@ export function ChapterReader({
   const lastScrollYRef = useRef<number>(0);
   const scrollAnchorYRef = useRef<number>(0);
   const latestPendingSelectionRef = useRef<PendingTextSelection | null>(null);
-  const commentUiBlocksAudioTapRef = useRef<boolean>(false);
-  const tapStartRef = useRef<{ x: number; y: number; time: number; hadSelection: boolean } | null>(
-    null,
-  );
 
   activeSceneIdRef.current = activeSceneId;
   readingModeRef.current = readingMode;
@@ -673,7 +668,6 @@ export function ChapterReader({
   );
 
   activeAudioUrlRef.current = activeAudioUrl;
-  hasAnyAudioRef.current = hasAnyAudio;
 
   const commentsEnabled = debugMode || focusMode;
   const showDebugChrome = debugMode && !focusMode;
@@ -1235,20 +1229,14 @@ export function ChapterReader({
     return ok;
   };
 
-  // Initialize Web Audio engine; start playback automatically as soon as AudioContext unlocks
+  // Initialize Web Audio engine; playback starts and pauses via the Play/Pause control
   useEffect(() => {
-    const engine = new CrossfadeAudioEngine(
-      (state) => {
-        setAudioState(state);
-        if (state === "idle") {
-          setReadingMode(false);
-        }
-      },
-      () => {
-        if (userPausedRef.current || readingModeRef.current || !hasAnyAudioRef.current) return;
-        void startOrResumeFromPageRef.current();
-      },
-    );
+    const engine = new CrossfadeAudioEngine((state) => {
+      setAudioState(state);
+      if (state === "idle") {
+        setReadingMode(false);
+      }
+    });
     engineRef.current = engine;
     return () => {
       engine.dispose();
@@ -1351,82 +1339,6 @@ export function ChapterReader({
       .map((f) => api.chapterSceneAudioUrl(f.scene.id, f.scene.audioTake!.id));
     engine.preload(urls);
   }, [flatScenes]);
-
-  // Tapping the reading page toggles Play/Pause; scrolling never stops audio (and auto-starts when permitted)
-  useEffect(() => {
-    if (!hasAnyAudio) return;
-
-    const isInteractiveControl = (target: EventTarget | null): boolean =>
-      target instanceof Element &&
-      Boolean(
-        target.closest(
-          ".reader-floating-dock, .comment-selection-bar, .gdocs-comments-rail, .gdocs-rail-scrim, mark.debug-highlight, header, dialog, button, a, input, textarea, select",
-        ),
-      );
-
-    const isProseTextTarget = (target: EventTarget | null): boolean =>
-      target instanceof Element &&
-      Boolean(target.closest(".chapter-prose")) &&
-      !target.closest(
-        ".reader-floating-dock, .comment-selection-bar, .gdocs-comments-rail, .gdocs-rail-scrim, mark.debug-highlight, header, dialog, button, a, input, textarea, select",
-      );
-
-    const handlePointerDown = (ev: PointerEvent) => {
-      if (ev.button !== 0 || !isProseTextTarget(ev.target)) {
-        tapStartRef.current = null;
-        return;
-      }
-      const hadSelection =
-        Boolean(window.getSelection?.()?.toString().trim()) || commentUiBlocksAudioTapRef.current;
-      tapStartRef.current = { x: ev.clientX, y: ev.clientY, time: Date.now(), hadSelection };
-    };
-
-    const handlePointerUp = (ev: PointerEvent) => {
-      const start = tapStartRef.current;
-      tapStartRef.current = null;
-      if (!start || start.hadSelection || !isProseTextTarget(ev.target)) return;
-
-      const dist = Math.hypot(ev.clientX - start.x, ev.clientY - start.y);
-      const elapsed = Date.now() - start.time;
-      const selectedText = window.getSelection?.()?.toString().trim() ?? "";
-
-      // Clean tap directly on reading prose -> toggle Play/Pause synced to page position
-      if (dist < 10 && elapsed < 400 && !selectedText && !commentUiBlocksAudioTapRef.current) {
-        if (readingModeRef.current) {
-          pausePlaybackRef.current();
-        } else {
-          void startOrResumeFromPageRef.current();
-        }
-      }
-    };
-
-    // Scroll / wheel / keydown only auto-start if not explicitly paused; never stop audio
-    const handlePassiveStart = (ev: Event) => {
-      if (userPausedRef.current || readingModeRef.current || !hasAnyAudioRef.current) return;
-      if (isInteractiveControl(ev.target)) return;
-      const engine = engineRef.current;
-      if (!engine) return;
-      if (engine.tryUnlock()) {
-        void startOrResumeFromPageRef.current();
-      }
-    };
-
-    window.addEventListener("pointerdown", handlePointerDown, { passive: true });
-    window.addEventListener("pointerup", handlePointerUp, { passive: true });
-    window.addEventListener("keydown", handlePassiveStart, { passive: true });
-    window.addEventListener("wheel", handlePassiveStart, { passive: true });
-    window.addEventListener("scroll", handlePassiveStart, { passive: true });
-    const scrollEl = scrollContainerRef.current;
-    scrollEl?.addEventListener("scroll", handlePassiveStart, { passive: true });
-    return () => {
-      window.removeEventListener("pointerdown", handlePointerDown);
-      window.removeEventListener("pointerup", handlePointerUp);
-      window.removeEventListener("keydown", handlePassiveStart);
-      window.removeEventListener("wheel", handlePassiveStart);
-      window.removeEventListener("scroll", handlePassiveStart);
-      scrollEl?.removeEventListener("scroll", handlePassiveStart);
-    };
-  }, [hasAnyAudio]);
 
   // Adaptive Web Audio crossfade scaled to the shorter of the outgoing and incoming scenes
   useEffect(() => {
@@ -1819,9 +1731,6 @@ export function ChapterReader({
     Boolean(activeRailComment);
   const visibleRailComments =
     isMobileSingleThread && activeRailComment ? [activeRailComment] : railComments;
-
-  commentUiBlocksAudioTapRef.current =
-    Boolean(pendingSelection) || Boolean(draftSelection) || (!isDesktopViewport && showMobileDrawer);
 
   const stepComment = (delta: -1 | 1) => {
     if (railComments.length === 0) return;

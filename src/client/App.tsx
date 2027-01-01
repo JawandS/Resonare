@@ -2038,7 +2038,7 @@ function BookApp() {
           {showAuthorTools && (
             <button
               type="button"
-              className="spend-btn tabular"
+              className="spend-btn masthead-desktop-only tabular"
               aria-label={`View cost ledger, real total spend ${totalSpendLabel}`}
               onClick={() => void openCostLedger()}
             >
@@ -2051,7 +2051,7 @@ function BookApp() {
               auth.authRequired && (
                 <button
                   type="button"
-                  className="icon-btn"
+                  className="icon-btn masthead-desktop-only"
                   aria-label="Sign out"
                   title="Sign out"
                   onClick={() => void handleLogout()}
@@ -2062,7 +2062,7 @@ function BookApp() {
             ) : (
               <button
                 type="button"
-                className="icon-btn"
+                className="icon-btn masthead-desktop-only"
                 aria-label="Sign in to generate new chapters"
                 title="Sign in to author & generate"
                 onClick={() => {
@@ -2330,6 +2330,57 @@ function BookApp() {
           </div>
         </div>
         <div style={{ overflowY: "auto", flex: 1 }}>{booksNavList}</div>
+        {debugMode && (
+          <div className="drawer-debug-footer">
+            {showAuthorTools ? (
+              <button
+                type="button"
+                className="spend-btn drawer-spend-btn tabular"
+                aria-label={`View cost ledger, real total spend ${totalSpendLabel}`}
+                onClick={() => {
+                  drawerDialogRef.current?.close();
+                  void openCostLedger();
+                }}
+              >
+                <span>Real Spend</span>
+                <span className="spend-amount">{totalSpendLabel}</span>
+              </button>
+            ) : (
+              <span className="drawer-auth-hint">Author tools locked</span>
+            )}
+            {canEdit ? (
+              auth.authRequired && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="Sign out"
+                  title="Sign out"
+                  onClick={() => {
+                    drawerDialogRef.current?.close();
+                    void handleLogout();
+                  }}
+                >
+                  <IconLogout />
+                </button>
+              )
+            ) : (
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Sign in to generate new chapters"
+                title="Sign in to author & generate"
+                onClick={() => {
+                  drawerDialogRef.current?.close();
+                  setLoginError(null);
+                  setLoginPassword("");
+                  authDialogRef.current?.showModal();
+                }}
+              >
+                <IconLock />
+              </button>
+            )}
+          </div>
+        )}
       </dialog>
 
       {/* New Series dialog */}

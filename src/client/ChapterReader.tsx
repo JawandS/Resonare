@@ -267,14 +267,23 @@ function renderParagraphWithComments(
   paraComments: BookComment[],
   activeCommentId: string | null,
   onSelectComment: (comment: BookComment) => void,
+  draftRange?: { start: number; end: number } | null,
 ): ReactNode {
-  if (paraComments.length === 0) return text;
-  const spans = paraComments
+  if (paraComments.length === 0 && !draftRange) return text;
+  const spans: Array<{ start: number; end: number; comment: BookComment | null }> = paraComments
     .map((comment) => {
       const range = resolveCommentSpan(text, comment);
       return range ? { ...range, comment } : null;
     })
     .filter((item): item is { start: number; end: number; comment: BookComment } => item !== null);
+
+  if (draftRange && draftRange.end > draftRange.start) {
+    spans.push({
+      start: Math.max(0, Math.min(text.length, draftRange.start)),
+      end: Math.max(0, Math.min(text.length, draftRange.end)),
+      comment: null,
+    });
+  }
 
   if (spans.length === 0) return text;
 
@@ -297,34 +306,47 @@ function renderParagraphWithComments(
       continue;
     }
 
-    // Active comment wins visually; otherwise shortest (innermost) span wins so nested comments stay clickable
+    // Active draft highlight wins while typing; otherwise active comment, then shortest span
     covering.sort((a, b) => {
-      const aActive = a.comment.id === activeCommentId ? 0 : 1;
-      const bActive = b.comment.id === activeCommentId ? 0 : 1;
+      const aDraft = a.comment === null ? 0 : 1;
+      const bDraft = b.comment === null ? 0 : 1;
+      if (aDraft !== bDraft) return aDraft - bDraft;
+      const aActive = a.comment?.id === activeCommentId ? 0 : 1;
+      const bActive = b.comment?.id === activeCommentId ? 0 : 1;
       if (aActive !== bActive) return aActive - bActive;
       return (a.end - a.start) - (b.end - b.start);
     });
 
     const primary = covering[0];
-    const isActive = covering.some((c) => c.comment.id === activeCommentId);
-    const cssColor = resolveCommentCssColor(primary.comment.color);
+    if (primary.comment === null) {
+      nodes.push(
+        <mark key={`draft-${start}`} className="debug-highlight debug-highlight-draft">
+          {text.slice(start, end)}
+        </mark>,
+      );
+      continue;
+    }
+
+    const primaryComment = primary.comment;
+    const isActive = covering.some((c) => c.comment?.id === activeCommentId);
+    const cssColor = resolveCommentCssColor(primaryComment.color);
     nodes.push(
       <mark
-        key={`${primary.comment.id}-${start}`}
+        key={`${primaryComment.id}-${start}`}
         className={`debug-highlight${isActive ? " debug-highlight-active" : ""}`}
         style={cssColor ? ({ "--comment-color": cssColor } as CSSProperties) : undefined}
-        data-comment-id={primary.comment.id}
+        data-comment-id={primaryComment.id}
         role="button"
         tabIndex={0}
-        title={primary.comment.body}
+        title={primaryComment.body}
         onClick={(ev) => {
           ev.stopPropagation();
-          onSelectComment(primary.comment);
+          onSelectComment(primaryComment);
         }}
         onKeyDown={(ev) => {
           if (ev.key === "Enter" || ev.key === " ") {
             ev.preventDefault();
-            onSelectComment(primary.comment);
+            onSelectComment(primaryComment);
           }
         }}
       >
@@ -599,43 +621,76 @@ export function ChapterReader({
     return () => mq.removeEventListener("change", onChange);
   }, []);
 
-  // Auto-focus inline right-margin comment composer whenever a draft opens
+  // Auto-focus desktop right-margin comment composer whenever a draft opens
   useEffect(() => {
-    if (draftSelection) {
+    if (draftSelection && isDesktopViewport) {
       window.requestAnimationFrame(() => {
         commentInputRef.current?.focus({ preventScroll: true });
       });
     }
-  }, [draftSelection]);
+  }, [draftSelection, isDesktopViewport]);
 
   // Listen to prose text selection in Debug Mode or Focused Reading Mode to allow commenting
   useEffect(() => {
     if (!commentsEnabled || !onCreateComment) {
       setPendingSelection(null);
+      latestPendingSelectionRef.current = null;
       return;
     }
 
     let timer: number | null = null;
+    let pointerActive = false;
+
+    const findAnchorParagraph = (range: Range): HTMLParagraphElement | null => {
+      const startEl =
+        range.startContainer instanceof Element
+          ? range.startContainer
+          : range.startContainer.parentElement;
+      const startPara = startEl?.closest<HTMLParagraphElement>("p[data-para-idx]");
+      if (startPara && startPara.closest(".chapter-prose")) return startPara;
+
+      const endEl =
+        range.endContainer instanceof Element
+          ? range.endContainer
+          : range.endContainer.parentElement;
+      const endPara = endEl?.closest<HTMLParagraphElement>("p[data-para-idx]");
+      if (endPara && endPara.closest(".chapter-prose")) return endPara;
+
+      const commonEl =
+        range.commonAncestorContainer instanceof Element
+          ? range.commonAncestorContainer
+          : range.commonAncestorContainer.parentElement;
+      const proseRoot =
+        commonEl?.closest(".chapter-prose") ?? commonEl?.querySelector(".chapter-prose");
+      if (!proseRoot) return null;
+      const paragraphs = proseRoot.querySelectorAll<HTMLParagraphElement>("p[data-para-idx]");
+      for (const p of paragraphs) {
+        try {
+          if (range.intersectsNode(p)) return p;
+        } catch {
+          // Continue checking sibling paragraphs
+        }
+      }
+      return null;
+    };
+
     const captureSelection = () => {
       if (document.querySelector("dialog[open]")) return;
       const sel = window.getSelection?.();
       if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
-        setPendingSelection(null);
+        setPendingSelection((prev) => (prev === null ? prev : null));
         return;
       }
       const rawSelected = sel.toString();
       if (!rawSelected.trim()) {
-        setPendingSelection(null);
+        setPendingSelection((prev) => (prev === null ? prev : null));
         return;
       }
 
       const range = sel.getRangeAt(0);
-      const startNode = range.startContainer;
-      const startEl =
-        startNode instanceof Element ? startNode : startNode.parentElement;
-      const paraEl = startEl?.closest<HTMLParagraphElement>("p[data-para-idx]");
-      if (!paraEl || !paraEl.closest(".chapter-prose")) {
-        setPendingSelection(null);
+      const paraEl = findAnchorParagraph(range);
+      if (!paraEl) {
+        setPendingSelection((prev) => (prev === null ? prev : null));
         return;
       }
 
@@ -643,16 +698,19 @@ export function ChapterReader({
       const sceneId = paraEl.dataset.sceneId || null;
       const paragraphIndex = Number(paraEl.dataset.paraIdx ?? 0);
       if (!chapterId) {
-        setPendingSelection(null);
+        setPendingSelection((prev) => (prev === null ? prev : null));
         return;
       }
 
       const paraText = paraEl.textContent ?? "";
       try {
-        const preRange = document.createRange();
-        preRange.selectNodeContents(paraEl);
-        preRange.setEnd(range.startContainer, range.startOffset);
-        const rawStart = preRange.toString().length;
+        let rawStart = 0;
+        if (paraEl.contains(range.startContainer)) {
+          const preRange = document.createRange();
+          preRange.selectNodeContents(paraEl);
+          preRange.setEnd(range.startContainer, range.startOffset);
+          rawStart = preRange.toString().length;
+        }
 
         let rawEnd: number;
         if (paraEl.contains(range.endContainer)) {
@@ -669,7 +727,7 @@ export function ChapterReader({
         const leadingTrim = slice.length - slice.trimStart().length;
         const trimmed = slice.trim();
         if (!trimmed) {
-          setPendingSelection(null);
+          setPendingSelection((prev) => (prev === null ? prev : null));
           return;
         }
         const startOffset = rawStart + leadingTrim;
@@ -682,7 +740,7 @@ export function ChapterReader({
         const vh = window.innerHeight;
         const vw = window.innerWidth;
         if (rect.bottom < 0 || rect.top > vh) {
-          setPendingSelection(null);
+          setPendingSelection((prev) => (prev === null ? prev : null));
           return;
         }
         const isDesktop = vw >= 1024;
@@ -713,19 +771,48 @@ export function ChapterReader({
           paraOffsetY,
         };
         latestPendingSelectionRef.current = nextSelection;
-        setPendingSelection(nextSelection);
+        setPendingSelection((prev) => {
+          if (
+            prev &&
+            prev.chapterId === nextSelection.chapterId &&
+            prev.sceneId === nextSelection.sceneId &&
+            prev.paragraphIndex === nextSelection.paragraphIndex &&
+            prev.startOffset === nextSelection.startOffset &&
+            prev.endOffset === nextSelection.endOffset &&
+            (!isDesktop ||
+              (prev.anchorTop === nextSelection.anchorTop &&
+                prev.anchorLeft === nextSelection.anchorLeft))
+          ) {
+            return prev;
+          }
+          return nextSelection;
+        });
       } catch {
         latestPendingSelectionRef.current = null;
-        setPendingSelection(null);
+        setPendingSelection((prev) => (prev === null ? prev : null));
       }
     };
 
-    const onSelectionChange = () => {
+    const scheduleCapture = (delayMs: number) => {
       if (timer !== null) window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         timer = null;
         captureSelection();
-      }, 60);
+      }, delayMs);
+    };
+
+    const onSelectionChange = () => {
+      // Avoid mid-drag React re-renders while the user drags Android selection handles
+      scheduleCapture(pointerActive ? 220 : 80);
+    };
+
+    const onTouchOrPointerStart = () => {
+      pointerActive = true;
+    };
+
+    const onTouchOrPointerEnd = () => {
+      pointerActive = false;
+      scheduleCapture(40);
     };
 
     const onReposition = () => {
@@ -755,6 +842,9 @@ export function ChapterReader({
 
     const scrollEl = scrollContainerRef.current;
     document.addEventListener("selectionchange", onSelectionChange);
+    document.addEventListener("touchstart", onTouchOrPointerStart, { passive: true });
+    document.addEventListener("touchend", onTouchOrPointerEnd, { passive: true });
+    document.addEventListener("touchcancel", onTouchOrPointerEnd, { passive: true });
     window.addEventListener("scroll", onReposition, { passive: true });
     scrollEl?.addEventListener("scroll", onReposition, { passive: true });
     window.addEventListener("resize", onReposition, { passive: true });
@@ -762,6 +852,9 @@ export function ChapterReader({
     return () => {
       if (timer !== null) window.clearTimeout(timer);
       document.removeEventListener("selectionchange", onSelectionChange);
+      document.removeEventListener("touchstart", onTouchOrPointerStart);
+      document.removeEventListener("touchend", onTouchOrPointerEnd);
+      document.removeEventListener("touchcancel", onTouchOrPointerEnd);
       window.removeEventListener("scroll", onReposition);
       scrollEl?.removeEventListener("scroll", onReposition);
       window.removeEventListener("resize", onReposition);
@@ -1461,6 +1554,17 @@ export function ChapterReader({
     }
   };
 
+  const lockMobileDraft = () => {
+    if (draftSelection) return;
+    const source = pendingSelection ?? latestPendingSelectionRef.current;
+    if (!source) return;
+    setEditingCommentId(null);
+    setDraftSelection(source);
+    setCommentError(null);
+    setCommentFilter("open");
+    setCommentsRailOpen(false);
+  };
+
   const startCommentDraft = () => {
     const source = pendingSelection ?? latestPendingSelectionRef.current;
     if (!source) return;
@@ -1471,31 +1575,37 @@ export function ChapterReader({
     setCommentBody("");
     setCommentError(null);
     setCommentFilter("open");
-    setCommentsRailOpen(true);
+    if (isDesktopViewport) {
+      setCommentsRailOpen(true);
+    }
     window.getSelection?.()?.removeAllRanges();
   };
 
   const cancelCommentDraft = () => {
     setDraftSelection(null);
+    setPendingSelection(null);
+    latestPendingSelectionRef.current = null;
     setCommentBody("");
     setCommentError(null);
+    window.getSelection?.()?.removeAllRanges();
     if (!isDesktopViewport) {
       setCommentsRailOpen(false);
     }
   };
 
   const submitCommentDraft = async () => {
-    if (!draftSelection || !commentBody.trim() || !onCreateComment || submittingComment) return;
+    const target = draftSelection ?? pendingSelection ?? latestPendingSelectionRef.current;
+    if (!target || !commentBody.trim() || !onCreateComment || submittingComment) return;
     setSubmittingComment(true);
     setCommentError(null);
     try {
       const created = await onCreateComment({
-        chapterId: draftSelection.chapterId,
-        sceneId: draftSelection.sceneId,
-        paragraphIndex: draftSelection.paragraphIndex,
-        startOffset: draftSelection.startOffset,
-        endOffset: draftSelection.endOffset,
-        quote: draftSelection.quote,
+        chapterId: target.chapterId,
+        sceneId: target.sceneId,
+        paragraphIndex: target.paragraphIndex,
+        startOffset: target.startOffset,
+        endOffset: target.endOffset,
+        quote: target.quote,
         body: commentBody.trim(),
       });
       setCommentBody("");
@@ -1507,6 +1617,7 @@ export function ChapterReader({
         setCommentsRailOpen(false);
       }
       window.getSelection?.()?.removeAllRanges();
+      (document.activeElement as HTMLElement | null)?.blur?.();
     } catch (err) {
       setCommentError(err instanceof Error ? err.message : "Failed to save comment.");
     } finally {
@@ -1592,19 +1703,15 @@ export function ChapterReader({
   const activeRailComment = activeRailIndex >= 0 ? railComments[activeRailIndex] : null;
   const showDesktopMargin =
     commentsEnabled && (openCommentCount > 0 || Boolean(draftSelection) || commentsRailOpen);
-  const showMobileDrawer = commentsEnabled && (commentsRailOpen || Boolean(draftSelection));
+  const showMobileDrawer = commentsEnabled && commentsRailOpen;
   const useAnchoredMargin = showDesktopMargin && isDesktopViewport && commentFilter === "open";
-  const isMobileComposerOnly = !isDesktopViewport && Boolean(draftSelection);
+  const activeMobileTarget = !isDesktopViewport ? (draftSelection ?? pendingSelection) : null;
   const isMobileSingleThread =
     !isDesktopViewport &&
-    !draftSelection &&
     mobileSheetMode === "single" &&
     Boolean(activeRailComment);
-  const visibleRailComments = isMobileComposerOnly
-    ? []
-    : isMobileSingleThread && activeRailComment
-      ? [activeRailComment]
-      : railComments;
+  const visibleRailComments =
+    isMobileSingleThread && activeRailComment ? [activeRailComment] : railComments;
 
   commentUiBlocksAudioTapRef.current =
     Boolean(pendingSelection) || Boolean(draftSelection) || (!isDesktopViewport && showMobileDrawer);
@@ -1774,30 +1881,17 @@ export function ChapterReader({
 
   return (
     <div className={`chapter-workspace${focusMode ? " chapter-workspace-focused" : ""}`}>
-      {/* Selection-anchored Comment trigger (right margin on desktop, bottom action bar on mobile clear of Android handles) */}
-      {commentsEnabled && pendingSelection && !draftSelection && onCreateComment && (
+      {/* Desktop selection-anchored trigger in right margin */}
+      {commentsEnabled && isDesktopViewport && pendingSelection && !draftSelection && onCreateComment && (
         <div
-          className={`comment-selection-bar${
-            isDesktopViewport ? " comment-selection-bar-desktop" : " comment-selection-bar-mobile"
-          }`}
-          style={
-            isDesktopViewport
-              ? {
-                  top: `${pendingSelection.anchorTop}px`,
-                  left: `${pendingSelection.anchorLeft}px`,
-                }
-              : keyboardInsetPx > 0
-                ? ({ "--kb-inset": `${keyboardInsetPx}px` } as CSSProperties)
-                : undefined
-          }
+          className="comment-selection-bar comment-selection-bar-desktop"
+          style={{
+            top: `${pendingSelection.anchorTop}px`,
+            left: `${pendingSelection.anchorLeft}px`,
+          }}
           role="region"
           aria-label="Comment on highlighted text"
         >
-          {!isDesktopViewport && (
-            <span className="comment-selection-snippet" aria-hidden="true">
-              “{pendingSelection.quote}”
-            </span>
-          )}
           <div className="comment-selection-buttons">
             <button
               type="button"
@@ -1811,6 +1905,79 @@ export function ChapterReader({
             </button>
           </div>
         </div>
+      )}
+
+      {/* Mobile inline comment composer: type immediately while highlighted text stays visible */}
+      {commentsEnabled && activeMobileTarget && onCreateComment && (
+        <form
+          className="comment-selection-bar comment-selection-bar-mobile"
+          style={
+            keyboardInsetPx > 0
+              ? ({ "--kb-inset": `${keyboardInsetPx}px` } as CSSProperties)
+              : undefined
+          }
+          aria-label="Add comment on highlighted text"
+          onSubmit={handleSubmitComment}
+        >
+          <div className="comment-inline-row">
+            <label htmlFor="mobile-inline-comment" className="visually-hidden">
+              Add comment
+            </label>
+            <textarea
+              id="mobile-inline-comment"
+              className="textarea comment-inline-input"
+              rows={1}
+              placeholder="Add comment..."
+              value={commentBody}
+              onPointerDown={lockMobileDraft}
+              onFocus={lockMobileDraft}
+              onBlur={() => {
+                if (!commentBody.trim()) {
+                  setDraftSelection(null);
+                }
+              }}
+              onChange={(e) => {
+                if (!draftSelection) lockMobileDraft();
+                setCommentBody(e.target.value);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  if (isImeConfirmingEnter(e)) return;
+                  void submitCommentDraft();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  cancelCommentDraft();
+                }
+              }}
+            />
+            <button
+              type="submit"
+              className="btn btn-primary comment-inline-submit"
+              onPointerDown={(ev) => {
+                ev.preventDefault();
+                lockMobileDraft();
+              }}
+              disabled={submittingComment || !commentBody.trim()}
+            >
+              {submittingComment ? "..." : "Post"}
+            </button>
+            <button
+              type="button"
+              className="icon-btn comment-inline-close"
+              aria-label="Cancel comment"
+              onPointerDown={(ev) => ev.preventDefault()}
+              onClick={cancelCommentDraft}
+            >
+              {icons.close}
+            </button>
+          </div>
+          {commentError && (
+            <p className="error-text comment-inline-error" role="alert">
+              {commentError}
+            </p>
+          )}
+        </form>
       )}
 
       {/* Auto-hiding Floating Control Dock */}
@@ -2123,6 +2290,17 @@ export function ChapterReader({
                               const paraComments = commentsEnabled
                                 ? commentsByParagraph.get(`${ch.id}|${scene.id}|${pIdx}`) ?? []
                                 : [];
+                              const draftRange =
+                                commentsEnabled &&
+                                draftSelection &&
+                                draftSelection.chapterId === ch.id &&
+                                (draftSelection.sceneId ?? null) === (scene.id ?? null) &&
+                                draftSelection.paragraphIndex === pIdx
+                                  ? {
+                                      start: draftSelection.startOffset,
+                                      end: draftSelection.endOffset,
+                                    }
+                                  : null;
                               return (
                                 <p
                                   key={pIdx}
@@ -2130,12 +2308,13 @@ export function ChapterReader({
                                   data-scene-id={scene.id}
                                   data-para-idx={pIdx}
                                 >
-                                  {commentsEnabled && paraComments.length > 0
+                                  {commentsEnabled && (paraComments.length > 0 || draftRange)
                                     ? renderParagraphWithComments(
                                         p,
                                         paraComments,
                                         activeCommentId,
                                         selectCommentInMargin,
+                                        draftRange,
                                       )
                                     : p}
                                 </p>
@@ -2223,9 +2402,7 @@ export function ChapterReader({
                 aria-label="Comments"
               >
                 <div className="gdocs-rail-head">
-                  {isMobileComposerOnly ? (
-                    <span className="gdocs-sheet-title">New comment</span>
-                  ) : isMobileSingleThread ? (
+                  {isMobileSingleThread ? (
                     <div className="gdocs-stepper">
                       {railComments.length > 1 && (
                         <>
@@ -2320,7 +2497,7 @@ export function ChapterReader({
                   </div>
                 </div>
 
-                {draftSelection && onCreateComment && (
+                {isDesktopViewport && draftSelection && onCreateComment && (
                   <form
                     ref={composerCardRef}
                     className="gdocs-card gdocs-card-composer"
@@ -2331,7 +2508,6 @@ export function ChapterReader({
                     }
                     onSubmit={handleSubmitComment}
                   >
-                    <blockquote className="gdocs-quote">“{draftSelection.quote}”</blockquote>
                     <label htmlFor="new-comment-input" className="visually-hidden">
                       Comment text
                     </label>
@@ -2379,10 +2555,9 @@ export function ChapterReader({
                   </form>
                 )}
 
-                {!isMobileComposerOnly &&
-                  (visibleRailComments.length === 0 && !draftSelection ? (
-                    <p className="gdocs-empty">Highlight any word or sentence to add a comment.</p>
-                  ) : (
+                {visibleRailComments.length === 0 && !(isDesktopViewport && draftSelection) ? (
+                  <p className="gdocs-empty">Highlight any word or sentence to add a comment.</p>
+                ) : (
                     <div className="gdocs-card-list">
                       {visibleRailComments.map((cmt) => {
                         const ch = chapters.find((c) => c.id === cmt.chapterId);
@@ -2591,7 +2766,7 @@ export function ChapterReader({
                         );
                       })}
                     </div>
-                  ))}
+                  )}
               </aside>
             </>
           )}

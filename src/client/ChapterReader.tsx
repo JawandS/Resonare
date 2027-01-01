@@ -600,7 +600,6 @@ export function ChapterReader({
   const [visibleChapterId, setVisibleChapterId] = useState<string | null>(
     () => chapters[0]?.id ?? null,
   );
-  const [chapterOverlayVisible, setChapterOverlayVisible] = useState(false);
   const [chapterMenuOpen, setChapterMenuOpen] = useState(false);
   const [scrubChapterIdx, setScrubChapterIdx] = useState<number | null>(null);
   const [chapterMenuFallbackPos, setChapterMenuFallbackPos] = useState<{
@@ -610,7 +609,6 @@ export function ChapterReader({
   const chapterJumpMenuId = useId();
   const chapterJumpTriggerRef = useRef<HTMLButtonElement | null>(null);
   const chapterJumpPopoverRef = useRef<HTMLDivElement | null>(null);
-  const chapterMenuOpenRef = useRef<boolean>(false);
   const isScrubbingChapterRef = useRef<boolean>(false);
   const chapterSwipeRef = useRef<{
     pointerId: number;
@@ -620,8 +618,7 @@ export function ChapterReader({
     didSwipe: boolean;
   } | null>(null);
   const suppressNextChapterClickRef = useRef<boolean>(false);
-  const suppressChapterOverlayUntilRef = useRef<number>(0);
-  chapterMenuOpenRef.current = chapterMenuOpen;
+  const suppressScrollChromeUntilRef = useRef<number>(0);
   const [activeSceneId, setActiveSceneId] = useState<string | null>(() => {
     const saved = loadSavedPosition(book.id);
     if (saved && flatScenes.some((f) => f.scene.id === saved.sceneId)) {
@@ -1170,7 +1167,7 @@ export function ChapterReader({
       }
 
       const travel = current - scrollAnchorYRef.current;
-      if (isScrubbingChapterRef.current) {
+      if (isScrubbingChapterRef.current || Date.now() < suppressScrollChromeUntilRef.current) {
         lastScrollYRef.current = current;
         scrollAnchorYRef.current = current;
         return;
@@ -1179,23 +1176,14 @@ export function ChapterReader({
       if (current <= 4) {
         setControlsVisible(true);
         onControlsVisibleChange?.(true);
-        if (!chapterMenuOpenRef.current) {
-          setChapterOverlayVisible(false);
-        }
         scrollAnchorYRef.current = current;
       } else if (dir > 0 && travel >= 8) {
         setControlsVisible(false);
         onControlsVisibleChange?.(false);
-        if (!chapterMenuOpenRef.current) {
-          setChapterOverlayVisible(false);
-        }
         scrollAnchorYRef.current = current;
       } else if (dir < 0 && travel <= -24) {
         setControlsVisible(true);
         onControlsVisibleChange?.(true);
-        if (current > 24 && Date.now() >= suppressChapterOverlayUntilRef.current) {
-          setChapterOverlayVisible(true);
-        }
         scrollAnchorYRef.current = current;
       }
       lastScrollYRef.current = current;
@@ -1562,7 +1550,7 @@ export function ChapterReader({
     (ch) => ch.status === "analyzing" || ch.status === "producing",
   );
   const showAuthorTools = showDebugChrome && canEdit;
-  const dockVisible = controlsVisible;
+  const dockVisible = controlsVisible || chapterMenuOpen || scrubChapterIdx !== null;
 
   const openContextInspector = (
     tab?: InspectorTab,
@@ -2098,10 +2086,11 @@ export function ChapterReader({
     opts: { closeOverlay?: boolean; instant?: boolean } = {},
   ) => {
     const closeOverlay = opts.closeOverlay !== false;
-    suppressChapterOverlayUntilRef.current = Date.now() + 750;
+    suppressScrollChromeUntilRef.current = Date.now() + 750;
     closeChapterJumpMenu();
     if (closeOverlay) {
-      setChapterOverlayVisible(false);
+      setControlsVisible(false);
+      onControlsVisibleChange?.(false);
     }
     setVisibleChapterId(target.id);
     const el = chapterRefs.current.get(target.id);
@@ -2120,9 +2109,7 @@ export function ChapterReader({
     chapters.length > 0 ? ((displayedChapterIndex + 1) / chapters.length) * 100 : 0;
 
   const showChapterJumpOverlay =
-    chapters.length > 1 &&
-    Boolean(displayedChapter) &&
-    (chapterOverlayVisible || chapterMenuOpen || scrubChapterIdx !== null);
+    chapters.length > 1 && Boolean(displayedChapter) && dockVisible;
 
   // If the floating chapter trigger hides while focused, move focus safely to the scroll region
   useEffect(() => {

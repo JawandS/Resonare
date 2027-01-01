@@ -2295,6 +2295,46 @@ input[type="range"] {
   text-wrap: pretty;
 }
 
+.chapter-prose em {
+  font-style: italic;
+}
+
+.chapter-prose strong {
+  font-weight: 600;
+}
+
+.chapter-prose .prose-subheading {
+  font-family: var(--rs-font-serif);
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin: 0.75rem 0 0.15rem;
+}
+
+.chapter-prose .prose-blockquote {
+  margin: 0.25rem 0;
+  padding-inline-start: 1.1rem;
+  border-inline-start: 2px solid var(--rs-border-strong, var(--rs-border));
+  color: var(--rs-muted);
+  font-style: italic;
+}
+
+.chapter-prose .prose-list {
+  margin: 0;
+  padding-inline-start: 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.chapter-prose .prose-inline-code {
+  font-family: var(--rs-font-mono);
+  font-size: 0.9em;
+  padding: 0.08em 0.35em;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--rs-ink) 8%, transparent);
+}
+
 .scene-end-figure {
   margin: 0.75rem 0 0.25rem;
 }

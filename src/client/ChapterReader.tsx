@@ -23,6 +23,13 @@ import {
   type ReadingSample,
   type SeriesSummary,
 } from "../shared/types";
+import {
+  parseInlineMarkdown,
+  parseMarkdownBlocks,
+  stripInlineMarkdown,
+  type InlineStyle,
+  type MarkdownBlock,
+} from "../shared/markdown";
 import { api } from "./api";
 import { CrossfadeAudioEngine, type CrossfadeState } from "./crossfade";
 
@@ -214,20 +221,21 @@ function formatCommentTimestamp(iso: string): string {
 }
 
 function resolveCommentSpan(
-  paragraphText: string,
+  paragraphPlainText: string,
   comment: BookComment,
 ): { start: number; end: number } | null {
+  const normalizedQuote = comment.quote ? stripInlineMarkdown(comment.quote) : "";
   if (
     comment.endOffset > comment.startOffset &&
-    comment.endOffset <= paragraphText.length &&
-    paragraphText.slice(comment.startOffset, comment.endOffset) === comment.quote
+    comment.endOffset <= paragraphPlainText.length &&
+    paragraphPlainText.slice(comment.startOffset, comment.endOffset) === normalizedQuote
   ) {
     return { start: comment.startOffset, end: comment.endOffset };
   }
-  if (!comment.quote) return null;
-  const idx = paragraphText.indexOf(comment.quote);
+  if (!normalizedQuote) return null;
+  const idx = paragraphPlainText.indexOf(normalizedQuote);
   if (idx >= 0) {
-    return { start: idx, end: idx + comment.quote.length };
+    return { start: idx, end: idx + normalizedQuote.length };
   }
   return null;
 }
@@ -262,6 +270,37 @@ function resolveCommentCssColor(color: string | null | undefined): string | unde
   }
 }
 
+function wrapInlineStyle(content: string, style: InlineStyle | undefined, key: string): ReactNode {
+  if (!style || (!style.bold && !style.italic && !style.strike && !style.code)) {
+    return content;
+  }
+  let node: ReactNode = content;
+  if (style.code) node = <code key={`${key}-c`} className="prose-inline-code">{node}</code>;
+  if (style.strike) node = <del key={`${key}-s`}>{node}</del>;
+  if (style.italic) node = <em key={`${key}-i`}>{node}</em>;
+  if (style.bold) node = <strong key={`${key}-b`}>{node}</strong>;
+  return node;
+}
+
+function renderFormattedTextSlice(
+  plainText: string,
+  runs: Array<{ start: number; end: number } & InlineStyle>,
+  sliceStart: number,
+  sliceEnd: number,
+  keyPrefix: string,
+): ReactNode {
+  const parts: ReactNode[] = [];
+  for (let i = 0; i < runs.length; i++) {
+    const r = runs[i];
+    const start = Math.max(sliceStart, r.start);
+    const end = Math.min(sliceEnd, r.end);
+    if (end <= start) continue;
+    parts.push(wrapInlineStyle(plainText.slice(start, end), r, `${keyPrefix}-${i}-${start}`));
+  }
+  if (parts.length === 0) return plainText.slice(sliceStart, sliceEnd);
+  return parts.length === 1 ? parts[0] : parts;
+}
+
 function renderParagraphWithComments(
   text: string,
   paraComments: BookComment[],
@@ -269,28 +308,31 @@ function renderParagraphWithComments(
   onSelectComment: (comment: BookComment) => void,
   draftRange?: { start: number; end: number } | null,
 ): ReactNode {
-  if (paraComments.length === 0 && !draftRange) return text;
+  const { plainText, runs } = parseInlineMarkdown(text);
+
   const spans: Array<{ start: number; end: number; comment: BookComment | null }> = paraComments
     .map((comment) => {
-      const range = resolveCommentSpan(text, comment);
+      const range = resolveCommentSpan(plainText, comment);
       return range ? { ...range, comment } : null;
     })
     .filter((item): item is { start: number; end: number; comment: BookComment } => item !== null);
 
   if (draftRange && draftRange.end > draftRange.start) {
     spans.push({
-      start: Math.max(0, Math.min(text.length, draftRange.start)),
-      end: Math.max(0, Math.min(text.length, draftRange.end)),
+      start: Math.max(0, Math.min(plainText.length, draftRange.start)),
+      end: Math.max(0, Math.min(plainText.length, draftRange.end)),
       comment: null,
     });
   }
 
-  if (spans.length === 0) return text;
+  if (spans.length === 0) {
+    return renderFormattedTextSlice(plainText, runs, 0, plainText.length, "md");
+  }
 
-  const boundarySet = new Set<number>([0, text.length]);
+  const boundarySet = new Set<number>([0, plainText.length]);
   for (const s of spans) {
-    boundarySet.add(Math.max(0, Math.min(text.length, s.start)));
-    boundarySet.add(Math.max(0, Math.min(text.length, s.end)));
+    boundarySet.add(Math.max(0, Math.min(plainText.length, s.start)));
+    boundarySet.add(Math.max(0, Math.min(plainText.length, s.end)));
   }
   const boundaries = [...boundarySet].sort((a, b) => a - b);
 
@@ -302,7 +344,7 @@ function renderParagraphWithComments(
 
     const covering = spans.filter((s) => s.start <= start && s.end >= end);
     if (covering.length === 0) {
-      nodes.push(text.slice(start, end));
+      nodes.push(renderFormattedTextSlice(plainText, runs, start, end, `plain-${start}`));
       continue;
     }
 
@@ -321,7 +363,7 @@ function renderParagraphWithComments(
     if (primary.comment === null) {
       nodes.push(
         <mark key={`draft-${start}`} className="debug-highlight debug-highlight-draft">
-          {text.slice(start, end)}
+          {renderFormattedTextSlice(plainText, runs, start, end, `draft-${start}`)}
         </mark>,
       );
       continue;
@@ -350,11 +392,83 @@ function renderParagraphWithComments(
           }
         }}
       >
-        {text.slice(start, end)}
+        {renderFormattedTextSlice(plainText, runs, start, end, `${primaryComment.id}-${start}`)}
       </mark>,
     );
   }
   return nodes;
+}
+
+function renderMarkdownBlockElement(
+  block: MarkdownBlock,
+  key: string,
+  chapterId: string,
+  sceneId: string | null,
+  paraComments: BookComment[],
+  activeCommentId: string | null,
+  onSelectComment: (comment: BookComment) => void,
+  draftRange?: { start: number; end: number } | null,
+): ReactNode {
+  if (block.type === "hr") {
+    return (
+      <div key={key} className="scene-break-rule" aria-hidden="true">
+        <span>* * *</span>
+      </div>
+    );
+  }
+  if (block.type === "heading") {
+    const HeadingTag = (`h${Math.min(6, Math.max(2, block.level + 1))}` as "h2" | "h3" | "h4" | "h5" | "h6");
+    return (
+      <HeadingTag
+        key={key}
+        className="prose-subheading"
+        data-chapter-id={chapterId}
+        data-scene-id={sceneId ?? ""}
+        data-para-idx={block.paraIdx}
+      >
+        {renderParagraphWithComments(block.text, paraComments, activeCommentId, onSelectComment, draftRange)}
+      </HeadingTag>
+    );
+  }
+  if (block.type === "blockquote") {
+    return (
+      <blockquote
+        key={key}
+        className="prose-blockquote"
+        data-chapter-id={chapterId}
+        data-scene-id={sceneId ?? ""}
+        data-para-idx={block.paraIdx}
+      >
+        {renderParagraphWithComments(block.text, paraComments, activeCommentId, onSelectComment, draftRange)}
+      </blockquote>
+    );
+  }
+  if (block.type === "list") {
+    const ListTag = block.ordered ? "ol" : "ul";
+    return (
+      <ListTag
+        key={key}
+        className="prose-list"
+        data-chapter-id={chapterId}
+        data-scene-id={sceneId ?? ""}
+        data-para-idx={block.paraIdx}
+      >
+        {block.items.map((item, i) => (
+          <li key={i}>{renderParagraphWithComments(item, [], null, onSelectComment, null)}</li>
+        ))}
+      </ListTag>
+    );
+  }
+  return (
+    <p
+      key={key}
+      data-chapter-id={chapterId}
+      data-scene-id={sceneId ?? ""}
+      data-para-idx={block.paraIdx}
+    >
+      {renderParagraphWithComments(block.text, paraComments, activeCommentId, onSelectComment, draftRange)}
+    </p>
+  );
 }
 
 async function copyPromptText(text: string): Promise<boolean> {
@@ -397,13 +511,6 @@ function audioModeBadge(mode: ChapterScene["audioMode"]): string {
   if (mode === "ambience") return "Ambience";
   if (mode === "silence") return "Silence";
   return "Score";
-}
-
-function splitParagraphs(text: string): string[] {
-  return text
-    .split(/\n\s*\n/)
-    .map((p) => p.trim())
-    .filter((p) => p.length > 0 && p !== "* * *");
 }
 
 export function ChapterReader({
@@ -2217,33 +2324,49 @@ export function ChapterReader({
 
                 {ch.scenes.length === 0 ? (
                   <div className="chapter-prose">
-                    {splitParagraphs(ch.rawText).map((p, idx) => {
+                    {parseMarkdownBlocks(ch.rawText).map((block, bIdx) => {
+                      if (block.type === "hr") {
+                        return renderMarkdownBlockElement(
+                          block,
+                          `hr-${bIdx}`,
+                          ch.id,
+                          null,
+                          [],
+                          activeCommentId,
+                          selectCommentInMargin,
+                          null,
+                        );
+                      }
                       const paraComments = commentsEnabled
-                        ? commentsByParagraph.get(`${ch.id}||${idx}`) ?? []
+                        ? commentsByParagraph.get(`${ch.id}||${block.paraIdx}`) ?? []
                         : [];
-                      return (
-                        <p
-                          key={idx}
-                          data-chapter-id={ch.id}
-                          data-scene-id=""
-                          data-para-idx={idx}
-                        >
-                          {commentsEnabled && paraComments.length > 0
-                            ? renderParagraphWithComments(
-                                p,
-                                paraComments,
-                                activeCommentId,
-                                selectCommentInMargin,
-                              )
-                            : p}
-                        </p>
+                      const draftRange =
+                        commentsEnabled &&
+                        draftSelection &&
+                        draftSelection.chapterId === ch.id &&
+                        (draftSelection.sceneId ?? null) === null &&
+                        draftSelection.paragraphIndex === block.paraIdx
+                          ? {
+                              start: draftSelection.startOffset,
+                              end: draftSelection.endOffset,
+                            }
+                          : null;
+                      return renderMarkdownBlockElement(
+                        block,
+                        `blk-${bIdx}`,
+                        ch.id,
+                        null,
+                        paraComments,
+                        activeCommentId,
+                        selectCommentInMargin,
+                        draftRange,
                       );
                     })}
                   </div>
                 ) : (
                   <div className="chapter-scenes-flow">
                     {ch.scenes.map((scene, idx) => {
-                      const paragraphs = splitParagraphs(scene.excerpt);
+                      const blocks = parseMarkdownBlocks(scene.excerpt);
                       return (
                         <section
                           key={scene.id}
@@ -2286,38 +2409,42 @@ export function ChapterReader({
                           )}
 
                           <div className="chapter-prose">
-                            {paragraphs.map((p, pIdx) => {
+                            {blocks.map((block, bIdx) => {
+                              if (block.type === "hr") {
+                                return renderMarkdownBlockElement(
+                                  block,
+                                  `hr-${bIdx}`,
+                                  ch.id,
+                                  scene.id,
+                                  [],
+                                  activeCommentId,
+                                  selectCommentInMargin,
+                                  null,
+                                );
+                              }
                               const paraComments = commentsEnabled
-                                ? commentsByParagraph.get(`${ch.id}|${scene.id}|${pIdx}`) ?? []
+                                ? commentsByParagraph.get(`${ch.id}|${scene.id}|${block.paraIdx}`) ?? []
                                 : [];
                               const draftRange =
                                 commentsEnabled &&
                                 draftSelection &&
                                 draftSelection.chapterId === ch.id &&
                                 (draftSelection.sceneId ?? null) === (scene.id ?? null) &&
-                                draftSelection.paragraphIndex === pIdx
+                                draftSelection.paragraphIndex === block.paraIdx
                                   ? {
                                       start: draftSelection.startOffset,
                                       end: draftSelection.endOffset,
                                     }
                                   : null;
-                              return (
-                                <p
-                                  key={pIdx}
-                                  data-chapter-id={ch.id}
-                                  data-scene-id={scene.id}
-                                  data-para-idx={pIdx}
-                                >
-                                  {commentsEnabled && (paraComments.length > 0 || draftRange)
-                                    ? renderParagraphWithComments(
-                                        p,
-                                        paraComments,
-                                        activeCommentId,
-                                        selectCommentInMargin,
-                                        draftRange,
-                                      )
-                                    : p}
-                                </p>
+                              return renderMarkdownBlockElement(
+                                block,
+                                `blk-${bIdx}`,
+                                ch.id,
+                                scene.id,
+                                paraComments,
+                                activeCommentId,
+                                selectCommentInMargin,
+                                draftRange,
                               );
                             })}
                           </div>

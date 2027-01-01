@@ -197,14 +197,6 @@ function IconChevronRight() {
   );
 }
 
-function IconChevronDown() {
-  return (
-    <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-      <path d="M5 7.5 10 12.5l5-5" stroke="currentColor" strokeWidth="1.75" />
-    </svg>
-  );
-}
-
 function isImeConfirmingEnter(ev: ReactKeyboardEvent): boolean {
   const native = ev.nativeEvent as KeyboardEvent & { keyCode?: number };
   return Boolean(native.isComposing || native.keyCode === 229);
@@ -620,6 +612,14 @@ export function ChapterReader({
   const chapterJumpPopoverRef = useRef<HTMLDivElement | null>(null);
   const chapterMenuOpenRef = useRef<boolean>(false);
   const isScrubbingChapterRef = useRef<boolean>(false);
+  const chapterSwipeRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startIdx: number;
+    lastIdx: number;
+    didSwipe: boolean;
+  } | null>(null);
+  const suppressNextChapterClickRef = useRef<boolean>(false);
   const suppressChapterOverlayUntilRef = useRef<number>(0);
   chapterMenuOpenRef.current = chapterMenuOpen;
   const [activeSceneId, setActiveSceneId] = useState<string | null>(() => {
@@ -2117,7 +2117,7 @@ export function ChapterReader({
   const displayedChapterIndex = scrubChapterIdx ?? activeChapterIndex;
   const displayedChapter = chapters[displayedChapterIndex] ?? activeChapter;
   const scrubProgressPct =
-    chapters.length > 1 ? (displayedChapterIndex / (chapters.length - 1)) * 100 : 0;
+    chapters.length > 0 ? ((displayedChapterIndex + 1) / chapters.length) * 100 : 0;
 
   const showChapterJumpOverlay =
     chapters.length > 1 &&
@@ -2133,7 +2133,7 @@ export function ChapterReader({
 
   return (
     <div className={`chapter-workspace${focusMode ? " chapter-workspace-focused" : ""}`}>
-      {/* Scroll-up Top-Left Chapter Scrubber & Jump HUD */}
+      {/* Scroll-up Top-Left Chapter Strip (twin to bottom-right dock: tap arrows, swipe center, or tap center for index) */}
       {chapters.length > 1 && displayedChapter && (
         <div
           className={`chapter-jump-overlay${
@@ -2145,22 +2145,101 @@ export function ChapterReader({
         >
           <div className="chapter-jump-hud">
             <button
+              type="button"
+              className="icon-btn chapter-jump-nav-btn"
+              aria-label="Previous chapter"
+              title="Previous chapter"
+              disabled={displayedChapterIndex <= 0}
+              tabIndex={showChapterJumpOverlay ? 0 : -1}
+              onClick={() => {
+                const prevCh = chapters[displayedChapterIndex - 1];
+                if (prevCh) jumpToChapterFromOverlay(prevCh, { closeOverlay: false });
+              }}
+            >
+              <IconChevronLeft />
+            </button>
+
+            <button
               ref={chapterJumpTriggerRef}
               id={`${chapterJumpMenuId}-trigger`}
               type="button"
               className="chapter-jump-trigger"
               aria-haspopup="menu"
               aria-expanded={chapterMenuOpen}
-              aria-label={`Jump chapters, currently ${displayedChapter.title}`}
+              aria-label={`Chapter ${displayedChapterIndex + 1} of ${chapters.length}: ${displayedChapter.title}. Tap for chapter list or swipe horizontally to switch chapters.`}
               tabIndex={showChapterJumpOverlay ? 0 : -1}
               {...(supportsInvokerCommand
                 ? ({
                     commandfor: chapterJumpMenuId,
                     command: "toggle-popover",
                   } as Record<string, string>)
-                : {
-                    onClick: toggleChapterJumpMenuFallback,
-                  })}
+                : {})}
+              onPointerDown={(ev) => {
+                if (ev.button !== 0) return;
+                chapterSwipeRef.current = {
+                  pointerId: ev.pointerId,
+                  startX: ev.clientX,
+                  startIdx: activeChapterIndex,
+                  lastIdx: activeChapterIndex,
+                  didSwipe: false,
+                };
+              }}
+              onPointerMove={(ev) => {
+                const drag = chapterSwipeRef.current;
+                if (!drag || drag.pointerId !== ev.pointerId) return;
+                const dx = ev.clientX - drag.startX;
+                if (!drag.didSwipe && Math.abs(dx) < 22) return;
+                if (!drag.didSwipe) {
+                  drag.didSwipe = true;
+                  isScrubbingChapterRef.current = true;
+                  closeChapterJumpMenu();
+                  try {
+                    ev.currentTarget.setPointerCapture(ev.pointerId);
+                  } catch {
+                    // Ignore capture failures
+                  }
+                }
+                const step = Math.trunc(dx / 34);
+                const nextIdx = Math.max(0, Math.min(chapters.length - 1, drag.startIdx + step));
+                if (nextIdx !== drag.lastIdx) {
+                  drag.lastIdx = nextIdx;
+                  setScrubChapterIdx(nextIdx);
+                  const target = chapters[nextIdx];
+                  if (target) {
+                    jumpToChapterFromOverlay(target, { closeOverlay: false, instant: true });
+                  }
+                }
+              }}
+              onPointerUp={(ev) => {
+                const drag = chapterSwipeRef.current;
+                chapterSwipeRef.current = null;
+                if (drag?.didSwipe) {
+                  suppressNextChapterClickRef.current = true;
+                  isScrubbingChapterRef.current = false;
+                  setScrubChapterIdx(null);
+                  try {
+                    ev.currentTarget.releasePointerCapture(ev.pointerId);
+                  } catch {
+                    // Ignore
+                  }
+                }
+              }}
+              onPointerCancel={() => {
+                chapterSwipeRef.current = null;
+                isScrubbingChapterRef.current = false;
+                setScrubChapterIdx(null);
+              }}
+              onClick={(ev) => {
+                if (suppressNextChapterClickRef.current) {
+                  suppressNextChapterClickRef.current = false;
+                  ev.preventDefault();
+                  ev.stopPropagation();
+                  return;
+                }
+                if (!supportsInvokerCommand) {
+                  toggleChapterJumpMenuFallback();
+                }
+              }}
               onKeyDown={(ev) => {
                 if (ev.key === "ArrowDown" && !chapterMenuOpen) {
                   ev.preventDefault();
@@ -2176,76 +2255,31 @@ export function ChapterReader({
               }}
             >
               <span className="chapter-jump-label">{displayedChapter.title}</span>
-              <span className="chapter-jump-meta">
-                <span className="chapter-jump-index tabular">
-                  {displayedChapterIndex + 1}/{chapters.length}
-                </span>
-                <span
-                  className={`chapter-jump-chevron${chapterMenuOpen ? " chapter-jump-chevron-open" : ""}`}
-                  aria-hidden="true"
-                >
-                  <IconChevronDown />
-                </span>
+              <span className="chapter-jump-index tabular">
+                {displayedChapterIndex + 1}/{chapters.length}
               </span>
             </button>
 
-            <div className="chapter-scrubber-wrap">
-              <div className="chapter-scrubber-track" aria-hidden="true">
-                <div
-                  className="chapter-scrubber-fill"
-                  style={{ inlineSize: `${scrubProgressPct}%` }}
-                />
-                {chapters.length <= 20 && (
-                  <div className="chapter-scrubber-ticks">
-                    {chapters.map((ch, idx) => (
-                      <span
-                        key={ch.id}
-                        className={`chapter-scrubber-tick${
-                          idx <= displayedChapterIndex ? " chapter-scrubber-tick-passed" : ""
-                        }`}
-                      />
-                    ))}
-                  </div>
-                )}
-              </div>
-              <input
-                type="range"
-                className="chapter-scrubber-input"
-                min={0}
-                max={chapters.length - 1}
-                step={1}
-                value={displayedChapterIndex}
-                aria-label="Scrub across chapters"
-                aria-valuetext={`${displayedChapterIndex + 1} of ${chapters.length}: ${displayedChapter.title}`}
-                tabIndex={showChapterJumpOverlay ? 0 : -1}
-                onPointerDown={() => {
-                  isScrubbingChapterRef.current = true;
-                  setScrubChapterIdx(activeChapterIndex);
-                }}
-                onChange={(ev) => {
-                  const nextIdx = Number(ev.target.value);
-                  const target = chapters[nextIdx];
-                  if (!target) return;
-                  setScrubChapterIdx(nextIdx);
-                  jumpToChapterFromOverlay(target, {
-                    closeOverlay: false,
-                    instant: isScrubbingChapterRef.current,
-                  });
-                }}
-                onPointerUp={() => {
-                  isScrubbingChapterRef.current = false;
-                  setScrubChapterIdx(null);
-                }}
-                onPointerCancel={() => {
-                  isScrubbingChapterRef.current = false;
-                  setScrubChapterIdx(null);
-                }}
-                onBlur={() => {
-                  isScrubbingChapterRef.current = false;
-                  setScrubChapterIdx(null);
-                }}
-              />
-            </div>
+            <button
+              type="button"
+              className="icon-btn chapter-jump-nav-btn"
+              aria-label="Next chapter"
+              title="Next chapter"
+              disabled={displayedChapterIndex >= chapters.length - 1}
+              tabIndex={showChapterJumpOverlay ? 0 : -1}
+              onClick={() => {
+                const nextCh = chapters[displayedChapterIndex + 1];
+                if (nextCh) jumpToChapterFromOverlay(nextCh, { closeOverlay: false });
+              }}
+            >
+              <IconChevronRight />
+            </button>
+
+            <span
+              className="chapter-jump-progress"
+              style={{ inlineSize: `${scrubProgressPct}%` }}
+              aria-hidden="true"
+            />
           </div>
 
           <div

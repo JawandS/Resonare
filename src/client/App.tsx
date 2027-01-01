@@ -582,23 +582,86 @@ function usePwaInstall() {
   return { canInstall: Boolean(deferredPrompt) && !standalone, promptInstall };
 }
 
-function getInitialTheme(): ThemeMode {
-  if (typeof window !== "undefined") {
+function getSystemTheme(): ThemeMode {
+  if (typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches) {
+    return "dark";
+  }
+  return "light";
+}
+
+function readStoredThemeOverride(): ThemeMode | null {
+  try {
+    const saved = localStorage.getItem("resonare-theme");
+    return saved === "light" || saved === "dark" ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function applyThemeToDocument(override: ThemeMode | null, resolved: ThemeMode): void {
+  if (typeof document === "undefined") return;
+  if (override) {
+    document.documentElement.dataset.theme = override;
+  } else {
+    delete document.documentElement.dataset.theme;
+  }
+  const csMeta = document.querySelector('meta[name="color-scheme"]');
+  if (csMeta) {
+    csMeta.setAttribute("content", override ?? "light dark");
+  }
+  syncThemeColorMeta(resolved);
+}
+
+function useThemePreference(): { theme: ThemeMode; toggleTheme: () => void } {
+  const [override, setOverride] = useState<ThemeMode | null>(readStoredThemeOverride);
+  const [systemTheme, setSystemTheme] = useState<ThemeMode>(getSystemTheme);
+
+  const theme: ThemeMode = override ?? systemTheme;
+
+  useEffect(() => {
+    applyThemeToDocument(override, theme);
+  }, [override, theme]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+    const onMediaChange = () => setSystemTheme(media?.matches ? "dark" : "light");
+    media?.addEventListener?.("change", onMediaChange);
+
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === "resonare-theme") {
+        setOverride(event.newValue === "light" || event.newValue === "dark" ? event.newValue : null);
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => {
+      media?.removeEventListener?.("change", onMediaChange);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    const currentSystem = getSystemTheme();
+    const currentEffective = override ?? currentSystem;
+    const target: ThemeMode = currentEffective === "dark" ? "light" : "dark";
+    const nextOverride: ThemeMode | null = target === currentSystem ? null : target;
+    setOverride(nextOverride);
     try {
-      const param = new URLSearchParams(window.location.search).get("theme");
-      if (param === "light" || param === "dark") return param;
+      if (nextOverride) {
+        localStorage.setItem("resonare-theme", nextOverride);
+      } else {
+        localStorage.removeItem("resonare-theme");
+      }
     } catch {
-      // Ignore
+      // Ignore storage errors while still applying theme in memory
     }
-  }
-  if (typeof document !== "undefined" && document.documentElement.dataset.theme === "light") {
-    return "light";
-  }
-  return "dark";
+  }, [override]);
+
+  return { theme, toggleTheme };
 }
 
 function SharedTakeView({ sceneId, takeId }: { sceneId: string; takeId: string }) {
-  const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
+  const { theme, toggleTheme } = useThemePreference();
   const [share, setShare] = useState<PublicSharedTake | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -626,30 +689,6 @@ function SharedTakeView({ sceneId, takeId }: { sceneId: string; takeId: string }
       cancelled = true;
     };
   }, [sceneId, takeId]);
-
-  const toggleTheme = useCallback(() => {
-    setTheme((prev) => {
-      const next: ThemeMode = prev === "dark" ? "light" : "dark";
-      document.documentElement.dataset.theme = next;
-      syncThemeColorMeta(next);
-      try {
-        localStorage.setItem("resonare-theme", next);
-      } catch {
-        // Ignore
-      }
-      return next;
-    });
-  }, []);
-
-  useEffect(() => {
-    syncThemeColorMeta(theme);
-    const params = new URLSearchParams(window.location.search);
-    params.set("theme", theme);
-    const nextUrl = `${window.location.pathname}?${params.toString()}`;
-    if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
-      window.history.replaceState(null, "", nextUrl);
-    }
-  }, [theme]);
 
   const handleCopy = async () => {
     const ok = await copyTextToClipboard(window.location.href);
@@ -822,7 +861,7 @@ function getInitialCommentsOpen(): boolean {
 }
 
 function BookApp() {
-  const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
+  const { theme, toggleTheme } = useThemePreference();
   const [debugMode, setDebugMode] = useState<boolean>(getInitialDebugMode);
   const [focusMode, setFocusMode] = useState<boolean>(getInitialFocusMode);
   const [commentsOpen, setCommentsOpen] = useState<boolean>(getInitialCommentsOpen);
@@ -903,8 +942,6 @@ function BookApp() {
 
   const activeBookBundleRef = useRef<BookReadBundle | null>(null);
   activeBookBundleRef.current = activeBookBundle;
-  const themeRef = useRef<ThemeMode>(theme);
-  themeRef.current = theme;
   const debugModeRef = useRef<boolean>(debugMode);
   debugModeRef.current = debugMode;
   const focusModeRef = useRef<boolean>(focusMode);
@@ -923,7 +960,6 @@ function BookApp() {
       const params = new URLSearchParams();
       params.set("book", bookId);
       if (chapterId) params.set("chapter", chapterId);
-      params.set("theme", themeRef.current);
       const isDebug = debugOverride ?? debugModeRef.current;
       const isFocus = focusOverride ?? focusModeRef.current;
       if (isDebug) params.set("debug", "1");
@@ -937,10 +973,10 @@ function BookApp() {
     [],
   );
 
-  // Keep theme, debug, focus, and comments toggles synced in the URL for shareable links
+  // Keep debug, focus, and comments toggles synced in the URL without leaking a theme override into shared links
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    params.set("theme", theme);
+    params.delete("theme");
     if (debugMode) {
       params.set("debug", "1");
     } else {
@@ -961,7 +997,7 @@ function BookApp() {
     if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
       window.history.replaceState(null, "", nextUrl);
     }
-  }, [theme, debugMode, focusMode, commentsOpen]);
+  }, [debugMode, focusMode, commentsOpen]);
 
   // Press Escape (outside inputs/dialogs) to exit Focused Reading Mode
   useEffect(() => {
@@ -1040,15 +1076,9 @@ function BookApp() {
       if (requestedChapter) {
         for (const b of bookList) {
           if (b.chapters.some((c) => c.id === requestedChapter)) {
-            let hasSavedInSameBook = false;
-            try {
-              hasSavedInSameBook = Boolean(localStorage.getItem(`resonare-reading-pos:${b.id}`));
-            } catch {
-              // Ignore
-            }
             await openBookAtChapter(b.id, requestedChapter, {
               forceReload: true,
-              scrollToChapter: !hasSavedInSameBook && requestedChapter !== b.chapters[0]?.id,
+              scrollToChapter: true,
             });
             return;
           }
@@ -1189,30 +1219,6 @@ function BookApp() {
       window.removeEventListener("focus", syncIfStale);
     };
   }, [activeBookId, refreshActiveBookSilently]);
-
-  const toggleTheme = useCallback(() => {
-    setTheme((prev) => {
-      const next: ThemeMode = prev === "dark" ? "light" : "dark";
-      document.documentElement.dataset.theme = next;
-      syncThemeColorMeta(next);
-      try {
-        localStorage.setItem("resonare-theme", next);
-      } catch {
-        // Ignore
-      }
-      return next;
-    });
-  }, []);
-
-  useEffect(() => {
-    syncThemeColorMeta(theme);
-    const params = new URLSearchParams(window.location.search);
-    params.set("theme", theme);
-    const nextUrl = `${window.location.pathname}?${params.toString()}`;
-    if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
-      window.history.replaceState(null, "", nextUrl);
-    }
-  }, [theme]);
 
   const { canInstall, promptInstall } = usePwaInstall();
 
@@ -2190,6 +2196,13 @@ function BookApp() {
               onDeleteChapter={(ch) => void handleDeleteChapter(ch)}
               onRetryProduction={(chId) => void handleRetryProduction(chId)}
               onResetBookContext={handleResetBookContext}
+              onCopyChapterLink={async (ch) => {
+                const params = new URLSearchParams();
+                params.set("book", activeBookBundle.book.id);
+                params.set("chapter", ch.id);
+                const shareUrl = `${window.location.origin}/?${params.toString()}`;
+                return copyTextToClipboard(shareUrl);
+              }}
               icons={{
                 play: <IconPlay />,
                 pause: <IconPause />,
@@ -2198,6 +2211,8 @@ function BookApp() {
                 info: <IconInfo />,
                 close: <IconClose />,
                 focusExit: <IconFocusExit />,
+                link: <IconLink />,
+                check: <IconCheck />,
               }}
             />
           ) : (

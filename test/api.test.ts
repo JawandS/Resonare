@@ -103,6 +103,13 @@ class MockGeminiProvider implements GeminiProvider {
       musicalPalette:
         params.existingMusicalPalette ||
         "Intimate European chamber strings, muted solo cello, sparse felt piano, dry natural room acoustics (max 3/5 intensity).",
+      chapterMusicSuite: {
+        homeKey: "D minor (closely related: F major / A minor)",
+        tempoBand: "72-84 BPM, steady chamber pulse",
+        sharedMotif: "Soft bowed cello D-A fifth drone and felt piano three-note turn",
+        roomAcoustic: "Intimate timber-and-stone studio room with warm natural decay",
+        arcSummary: "Opens in sparse alpine D-minor stillness, warms into relative F-major hearth strings, and drops into hushed silence.",
+      },
       chapterSummary:
         "Cassian works the mountain timberline before Corporal Rygar arrives with news of dry ward-stones.",
       endingTone: "Somber, hollow unease as twilight settles over the silent square.",
@@ -147,9 +154,20 @@ class MockGeminiProvider implements GeminiProvider {
             audioRationale: "Quiet minimal acoustic atmosphere.",
             ambienceCue: "Airy sustained cello harmonics and sparse felt piano over alpine dawn stillness.",
             mood: "Crisp solitude",
-            tempoBpm: "Free-form ambience",
+            musicalKey: "D minor",
+            tempoBpm: "Free-form ambience anchored on D",
             instrumentation: "Sustained solo cello harmonic, sparse felt piano",
             recommendedSeconds: 60,
+            entryBridge: "Begin immediately on a quiet low D cello harmonic with soft felt piano shimmer.",
+            exitBridge: "Hold a warm D-A fifth cello pedal for the final 12 seconds to welcome F major.",
+            chapterMotifRole: "Introduces the D-A fifth drone softly.",
+            chapterSuite: {
+              homeKey: "D minor (closely related: F major / A minor)",
+              tempoBand: "72-84 BPM, steady chamber pulse",
+              sharedMotif: "Soft bowed cello D-A fifth drone and felt piano three-note turn",
+              roomAcoustic: "Intimate timber-and-stone studio room with warm natural decay",
+              arcSummary: "Opens in sparse alpine D-minor stillness, warms into relative F-major hearth strings, and drops into hushed silence.",
+            },
             narrativeArc: [{ timestamp: "0:00-1:00", cue: "Open airy cello harmonic" }],
             promptBrief: "Ultra-minimal airy felt piano and cello harmonic.",
           },
@@ -180,9 +198,20 @@ class MockGeminiProvider implements GeminiProvider {
             audioRationale: "Warm acoustic motif.",
             ambienceCue: "Soft fire crackle and distant village murmur.",
             mood: "Tender domestic warmth",
+            musicalKey: "F major",
             tempoBpm: "84 BPM",
             instrumentation: "Acoustic guitar, warm cello",
             recommendedSeconds: 75,
+            entryBridge: "Pick up the closing D-A cello fifth from Scene 1 and lift smoothly into warm F major.",
+            exitBridge: "Thin guitar arpeggios down to a single held cello note over the final 12 seconds before stillness.",
+            chapterMotifRole: "Warms the felt-piano turn into an intimate hearth theme.",
+            chapterSuite: {
+              homeKey: "D minor (closely related: F major / A minor)",
+              tempoBand: "72-84 BPM, steady chamber pulse",
+              sharedMotif: "Soft bowed cello D-A fifth drone and felt piano three-note turn",
+              roomAcoustic: "Intimate timber-and-stone studio room with warm natural decay",
+              arcSummary: "Opens in sparse alpine D-minor stillness, warms into relative F-major hearth strings, and drops into hushed silence.",
+            },
             narrativeArc: [{ timestamp: "0:00-1:15", cue: "Gentle acoustic melody" }],
             promptBrief: "Warm restrained acoustic guitar and cello theme.",
           },
@@ -1698,4 +1727,74 @@ test("PWA assets: manifest.webmanifest, sw.js headers, and Android icons are ser
   assert.equal(iconRes.headers.get("content-type"), "image/png");
   const pngBytes = Buffer.from(await iconRes.arrayBuffer());
   assert.equal(pngBytes.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+});
+
+test("cohesive chapter music suite: sequential generation passes chapter suite, roadmap, prior songPlan, and outgoing scene blend", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "resonare-chapter-suite-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const provider = new MockGeminiProvider();
+  const resonare = createApp({
+    config: { dataDir: dir, passphrase: "purple phoenix" },
+    provider,
+  });
+  t.after(() => resonare.close());
+
+  const bearerHeaders = {
+    "Content-Type": "application/json",
+    Authorization: "Bearer purple phoenix",
+  };
+
+  const bookRes = await resonare.app.request("/api/books", {
+    method: "POST",
+    headers: bearerHeaders,
+    body: JSON.stringify({ title: "Cohesive Suite Book" }),
+  });
+  assert.equal(bookRes.status, 201);
+  const { book } = (await bookRes.json()) as { book: { id: string } };
+
+  const chRes = await resonare.app.request(`/api/books/${book.id}/chapters`, {
+    method: "POST",
+    headers: bearerHeaders,
+    body: JSON.stringify({
+      title: "Chapter 1: Dawn and Hearth",
+      text: "Dawn at the base of the soaring mountains was a blade of cold air.\n\n* * *\n\nDusk settled, and the village square came alive.\n\n* * *\n\nLaughter died in throats.",
+      autoProduce: true,
+    }),
+  });
+  assert.equal(chRes.status, 202);
+  const { chapter } = (await chRes.json()) as { chapter: { id: string } };
+
+  // Poll until production finishes
+  let status = "";
+  for (let i = 0; i < 40; i += 1) {
+    const r = await resonare.app.request(`/api/chapters/${chapter.id}`, { headers: bearerHeaders });
+    const data = (await r.json()) as { chapter: { status: string } };
+    status = data.chapter.status;
+    if (status === "ready" || status === "failed") break;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  assert.equal(status, "ready");
+  // Scene 1 (ambience) + Scene 2 (score) generated sequentially; Scene 3 is silence
+  assert.equal(provider.musicCalls.length, 2);
+
+  const s1Prompt = provider.musicCalls[0].prompt;
+  const s2Prompt = provider.musicCalls[1].prompt;
+
+  // Scene 1 prompt includes the chapter suite, full 3-scene roadmap, and outgoing blend into Scene 2
+  assert.match(s1Prompt, /CHAPTER MUSICAL SUITE \(Movement 1 of 3\)/);
+  assert.match(s1Prompt, /Chapter key family: D minor/);
+  assert.match(s1Prompt, /\[CURRENT SCENE\] Sc\.1 "Dawn Logging Camp"/);
+  assert.match(s1Prompt, /OUTGOING SCENE BLEND/);
+  assert.match(s1Prompt, /Next scene enters on: Sc\.2 "Lanterns in the Square"/);
+  assert.match(s1Prompt, /Key: F major/);
+
+  // Scene 2 prompt runs AFTER Scene 1 finishes, inheriting Scene 1's actual songPlan + exitBridge AND preparing for Scene 3 silence
+  assert.match(s2Prompt, /CHAPTER MUSICAL SUITE \(Movement 2 of 3\)/);
+  assert.match(s2Prompt, /Musical key & mode: F major/);
+  assert.match(s2Prompt, /INCOMING SCENE BLEND/);
+  assert.match(s2Prompt, /Closing handoff: Hold a warm D-A fifth cello pedal/);
+  assert.match(s2Prompt, /Actual prior track plan:/);
+  assert.match(s2Prompt, /OUTGOING SCENE BLEND/);
+  assert.match(s2Prompt, /Sc\.3 "Rygar's Warning" is deliberate silence/);
 });

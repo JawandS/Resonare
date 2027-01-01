@@ -405,41 +405,98 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       const audioFilename = `${chapterId}-${takeId}.mp3`;
       const audioPath = path.join(config.audioDir, audioFilename);
       try {
-        // Build preceding-scene tonal/musical continuity note (across chapters and prior books in a series)
+        // Build full chapter-wide musical context: chapter suite, scene roadmap, incoming handoff (including prior scene's actual Lyria songPlan), and outgoing handoff into next scene
+        const freshChapterForAudio = books.getChapter(chapterId) ?? chapter;
+        const chapterScenes = [...(freshChapterForAudio.scenes ?? [])].sort((a, b) => a.position - b.position);
+        const chapterSuite =
+          scene.musicalBrief?.chapterSuite ??
+          chapterScenes.find((s) => s.musicalBrief?.chapterSuite)?.musicalBrief?.chapterSuite;
+
+        const chapterRoadmap = chapterScenes.map((s) => {
+          const isCurrent = s.id === scene.id;
+          const b = s.musicalBrief;
+          const meta = [s.audioMode, b?.musicalKey, b?.tempoBpm, b?.intensity].filter(Boolean).join(", ");
+          return `${isCurrent ? "[CURRENT SCENE] " : ""}Sc.${s.position} "${s.title}" (${meta || s.audioMode}): ${b?.mood || s.shiftReason || "scene beat"}`;
+        });
+
         let previousSceneNote = "";
-        const seriesCtxForAudio = books.getSeriesContextForBook(chapter.bookId);
-        const bundleForAudio = books.getBookWithChapters(chapter.bookId);
+        let nextSceneNote = "";
+        const seriesCtxForAudio = books.getSeriesContextForBook(freshChapterForAudio.bookId);
+        const bundleForAudio = books.getBookWithChapters(freshChapterForAudio.bookId);
         if (bundleForAudio) {
-          const orderedScenes: Array<{ chPos: number; chTitle: string; endingTone: string; sc: typeof scene }> = [];
+          const orderedScenes: Array<{ chId: string; chPos: number; chTitle: string; endingTone: string; sc: typeof scene }> = [];
           for (const ch of bundleForAudio.chapters) {
             for (const s of ch.scenes) {
-              orderedScenes.push({ chPos: ch.position, chTitle: ch.title, endingTone: ch.endingTone, sc: s });
+              orderedScenes.push({
+                chId: ch.id,
+                chPos: ch.position,
+                chTitle: ch.title,
+                endingTone: ch.endingTone,
+                sc: s,
+              });
             }
           }
           const idx = orderedScenes.findIndex((item) => item.sc.id === scene.id);
           if (idx > 0) {
-            const prev = orderedScenes[idx - 1];
+            // Walk back past any deliberate silence scene to find the last audible scene, noting silence if immediately preceding
+            const immediatePrev = orderedScenes[idx - 1];
+            let audiblePrev = immediatePrev;
+            if (immediatePrev.sc.audioMode === "silence") {
+              for (let j = idx - 2; j >= 0; j -= 1) {
+                if (orderedScenes[j].sc.audioMode !== "silence") {
+                  audiblePrev = orderedScenes[j];
+                  break;
+                }
+              }
+            }
+            const prevBrief = audiblePrev.sc.musicalBrief;
+            const rawSongPlan = audiblePrev.sc.audioTake?.songPlan?.replace(/\s+/g, " ").trim() ?? "";
+            const compactSongPlan = rawSongPlan.length > 260 ? `${rawSongPlan.slice(0, 257)}...` : rawSongPlan;
             const parts = [
-              `Ch.${prev.chPos} Sc.${prev.sc.position} "${prev.sc.title}" (${prev.sc.audioMode})`,
-              prev.sc.musicalBrief?.mood ? `Mood: ${prev.sc.musicalBrief.mood}` : "",
-              prev.sc.musicalBrief?.instrumentation
-                ? `Instruments: ${prev.sc.musicalBrief.instrumentation}`
-                : "",
-              prev.chPos < chapter.position && prev.endingTone
-                ? `Prior chapter ended in: ${prev.endingTone}`
+              `Ch.${audiblePrev.chPos} Sc.${audiblePrev.sc.position} "${audiblePrev.sc.title}" (${audiblePrev.sc.audioMode})`,
+              immediatePrev.sc.audioMode === "silence" ? "Preceded directly by a brief deliberate silence beat" : "",
+              prevBrief?.musicalKey ? `Key: ${prevBrief.musicalKey}` : "",
+              prevBrief?.tempoBpm ? `Tempo: ${prevBrief.tempoBpm}` : "",
+              prevBrief?.mood ? `Mood: ${prevBrief.mood}` : "",
+              prevBrief?.instrumentation ? `Instruments: ${prevBrief.instrumentation}` : "",
+              prevBrief?.exitBridge ? `Closing handoff: ${prevBrief.exitBridge}` : "",
+              compactSongPlan ? `Actual prior track plan: ${compactSongPlan}` : "",
+              audiblePrev.chPos < freshChapterForAudio.position && audiblePrev.endingTone
+                ? `Prior chapter ended in: ${audiblePrev.endingTone}`
                 : "",
             ].filter(Boolean);
             previousSceneNote = parts.join(" | ");
           } else if (seriesCtxForAudio.previousBookLastSceneNote) {
             previousSceneNote = seriesCtxForAudio.previousBookLastSceneNote;
           }
+
+          if (idx >= 0 && idx + 1 < orderedScenes.length && orderedScenes[idx + 1].chId === freshChapterForAudio.id) {
+            const next = orderedScenes[idx + 1];
+            const nextBrief = next.sc.musicalBrief;
+            if (next.sc.audioMode === "silence") {
+              nextSceneNote = `Sc.${next.sc.position} "${next.sc.title}" is deliberate silence (resolve calmly onto a quiet sustained pitch that yields cleanly to stillness).`;
+            } else {
+              const nextParts = [
+                `Sc.${next.sc.position} "${next.sc.title}" (${next.sc.audioMode})`,
+                nextBrief?.musicalKey ? `Key: ${nextBrief.musicalKey}` : "",
+                nextBrief?.tempoBpm ? `Tempo: ${nextBrief.tempoBpm}` : "",
+                nextBrief?.mood ? `Mood: ${nextBrief.mood}` : "",
+                nextBrief?.instrumentation ? `Instruments: ${nextBrief.instrumentation}` : "",
+                nextBrief?.entryBridge ? `Opening pickup: ${nextBrief.entryBridge}` : "",
+              ].filter(Boolean);
+              nextSceneNote = nextParts.join(" | ");
+            }
+          }
         }
         const effectiveChapterForAudio = {
-          ...chapter,
-          musicalPalette: chapter.musicalPalette || seriesCtxForAudio.effectiveMusicalPalette,
+          ...freshChapterForAudio,
+          musicalPalette: freshChapterForAudio.musicalPalette || seriesCtxForAudio.effectiveMusicalPalette,
         };
         const prompt = buildChapterSceneMusicPrompt(effectiveChapterForAudio, scene, {
+          chapterSuite,
+          chapterRoadmap,
           previousSceneNote,
+          nextSceneNote,
         });
         const result = await provider.generateMusic({ prompt });
         const { buffer: finalAudio } = await trimMp3Silence(result.audioBuffer);
@@ -677,7 +734,10 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
               lastSceneTitle: lastSc?.title,
               lastSceneAudioMode: lastSc?.audioMode,
               lastSceneMood: lastSc?.musicalBrief?.mood,
+              lastSceneKey: lastSc?.musicalBrief?.musicalKey,
+              lastSceneTempo: lastSc?.musicalBrief?.tempoBpm,
               lastSceneInstrumentation: lastSc?.musicalBrief?.instrumentation,
+              lastSceneExitBridge: lastSc?.musicalBrief?.exitBridge,
             };
           });
 
@@ -813,7 +873,7 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
         if (!chapter) return;
       }
 
-      // Stage 2: Automatically produce audio (parallel pairs) & end-of-scene images (sequential so portrait references chain cleanly!)
+      // Stage 2: Produce chapter audio sequentially in scene order (so each scene inherits the prior scene's actual Lyria songPlan & harmonic handoff) alongside sequential end-of-scene images (so portrait references chain cleanly!)
       const totalScenes = chapter.scenes.length;
       books.setChapterProgress(
         chapterId,
@@ -825,27 +885,19 @@ export function createApp(options: CreateAppOptions = {}): ResonareApp {
       let failures = 0;
 
       const audioPipeline = (async () => {
-        for (let i = 0; i < chapter!.scenes.length; i += 2) {
-          const batch = chapter!.scenes.slice(i, i + 2);
-          const results = await Promise.all(
-            batch.map(async (sc) => {
-              const r = await produceChapterSceneAssets(chapterId, sc.id, {
-                audio: true,
-                image: false,
-                force: opts.force,
-              });
-              completedAudio += 1;
-              books.setChapterProgress(
-                chapterId,
-                "producing",
-                `Producing ${completedAudio} of ${totalScenes} scenes...`,
-              );
-              return r;
-            }),
+        for (const sc of chapter!.scenes) {
+          const r = await produceChapterSceneAssets(chapterId, sc.id, {
+            audio: true,
+            image: false,
+            force: opts.force,
+          });
+          completedAudio += 1;
+          books.setChapterProgress(
+            chapterId,
+            "producing",
+            `Producing ${completedAudio} of ${totalScenes} scenes...`,
           );
-          for (const r of results) {
-            if (!r.audioOk) failures += 1;
-          }
+          if (!r.audioOk) failures += 1;
         }
       })();
 

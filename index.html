@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#0e0f0e" id="theme-color-meta" />
+    <meta name="theme-color" content="#f9f8f4" id="theme-color-meta" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -16,17 +16,21 @@
     <script>
       (function () {
         try {
-          var param = new URLSearchParams(window.location.search).get("theme");
           var saved = localStorage.getItem("resonare-theme");
-          var theme =
-            param === "light" || param === "dark"
-              ? param
-              : saved === "light" || saved === "dark"
-                ? saved
-                : "dark";
-          document.documentElement.dataset.theme = theme;
+          var isExplicit = saved === "light" || saved === "dark";
+          var csMeta = document.querySelector('meta[name="color-scheme"]');
+          if (isExplicit) {
+            document.documentElement.dataset.theme = saved;
+            if (csMeta) csMeta.setAttribute("content", saved);
+          } else {
+            delete document.documentElement.dataset.theme;
+            if (csMeta) csMeta.setAttribute("content", "light dark");
+          }
+          var prefersDark =
+            window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+          var resolved = isExplicit ? saved : prefersDark ? "dark" : "light";
           var tc = document.getElementById("theme-color-meta");
-          if (tc) tc.setAttribute("content", theme === "light" ? "#f9f8f4" : "#0e0f0e");
+          if (tc) tc.setAttribute("content", resolved === "light" ? "#f9f8f4" : "#0e0f0e");
         } catch (e) {}
       })();
     </script>

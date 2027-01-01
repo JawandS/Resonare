@@ -76,6 +76,7 @@ interface ChapterReaderProps {
   onDeleteChapter: (chapter: Chapter) => void;
   onRetryProduction: (chapterId: string) => void;
   onResetBookContext: (reproduce: boolean) => Promise<void>;
+  onCopyChapterLink?: (chapter: Chapter) => Promise<boolean>;
   icons: {
     play: ReactNode;
     pause: ReactNode;
@@ -84,6 +85,8 @@ interface ChapterReaderProps {
     info: ReactNode;
     close: ReactNode;
     focusExit?: ReactNode;
+    link?: ReactNode;
+    check?: ReactNode;
   };
 }
 
@@ -543,8 +546,43 @@ export function ChapterReader({
   onDeleteChapter,
   onRetryProduction,
   onResetBookContext,
+  onCopyChapterLink,
   icons,
 }: ChapterReaderProps) {
+  const [copiedChapterId, setCopiedChapterId] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopyChapterLink = async (ch: Chapter) => {
+    let ok = false;
+    if (onCopyChapterLink) {
+      ok = await onCopyChapterLink(ch);
+    } else if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      const url = `${window.location.origin}/?book=${encodeURIComponent(book.id)}&chapter=${encodeURIComponent(ch.id)}`;
+      try {
+        await navigator.clipboard.writeText(url);
+        ok = true;
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) {
+      setCopiedChapterId(ch.id);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedChapterId((curr) => (curr === ch.id ? null : curr));
+      }, 2000);
+    }
+  };
   const flatScenes = useMemo<FlattenedScene[]>(() => {
     const list: FlattenedScene[] = [];
     for (const ch of chapters) {
@@ -2196,7 +2234,23 @@ export function ChapterReader({
                       )}
                     </div>
                   )}
-                  <h1 className="chapter-title">{ch.title}</h1>
+                  <div className="chapter-title-row">
+                    <h1 className="chapter-title">{ch.title}</h1>
+                    <button
+                      type="button"
+                      className={`chapter-link-btn${copiedChapterId === ch.id ? " copied" : ""}`}
+                      aria-label={
+                        copiedChapterId === ch.id
+                          ? `Link copied for ${ch.title}`
+                          : `Copy shareable link to ${ch.title}`
+                      }
+                      title={copiedChapterId === ch.id ? "Copied chapter link" : "Copy chapter link"}
+                      onClick={() => void handleCopyChapterLink(ch)}
+                    >
+                      {copiedChapterId === ch.id ? icons.check ?? "✓" : icons.link ?? "#"}
+                      {copiedChapterId === ch.id && <span>Copied</span>}
+                    </button>
+                  </div>
                   {showDebugChrome && (
                     <div className="chapter-submeta tabular">
                       <span>

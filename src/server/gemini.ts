@@ -7,6 +7,7 @@ import {
   type BookCharacter,
   type Chapter,
   type ChapterKind,
+  type ChapterMusicSuite,
   type ChapterScene,
   type ImageFocus,
   type MusicalBrief,
@@ -59,7 +60,10 @@ export interface PriorChapterContext {
   lastSceneTitle?: string;
   lastSceneAudioMode?: AudioMode;
   lastSceneMood?: string;
+  lastSceneKey?: string;
+  lastSceneTempo?: string;
   lastSceneInstrumentation?: string;
+  lastSceneExitBridge?: string;
 }
 
 export interface ChunkSceneParams {
@@ -102,6 +106,7 @@ export interface SceneChunkDraft {
 export interface ChunkSceneResult {
   artStyle: string;
   musicalPalette: string;
+  chapterMusicSuite?: ChapterMusicSuite;
   chapterSummary: string;
   endingTone: string;
   newCharacters: CharacterProfileDraft[];
@@ -187,9 +192,14 @@ const MUSICAL_BRIEF_SCHEMA = {
       type: "string",
       description: "Concise emotional arc and tonal mood matching the subtext (1 sentence).",
     },
+    musicalKey: {
+      type: "string",
+      description:
+        "Explicit key center and mode (e.g. 'D minor', 'F major', 'A Dorian'). Adjacent scenes in a chapter MUST stay in the same key or a closely related harmonic neighbor (relative major/minor, fifth, or shared tonic pedal) so transitions blend smoothly without key clashes.",
+    },
     tempoBpm: {
       type: "string",
-      description: "Tempo and rhythmic feel, e.g. '88 BPM, dry unhurried pulse' or 'Free-form ambient drone' for ambience.",
+      description: "Tempo and rhythmic feel, e.g. '76 BPM, steady unhurried pulse' or 'Free-form ambient drone anchored on D' for ambience.",
     },
     instrumentation: {
       type: "string",
@@ -205,6 +215,21 @@ const MUSICAL_BRIEF_SCHEMA = {
       type: "integer",
       description:
         "Ideal dynamic track duration in seconds chosen inside the requested min/max bounds based on the scene's length and pacing.",
+    },
+    entryBridge: {
+      type: "string",
+      description:
+        "Concrete musical opening instruction for 0:00-0:10 describing how this cue enters smoothly from the previous scene's closing pitch, drone, or texture (or opens cleanly for Scene 1) so the transition blends musically inside the score itself.",
+    },
+    exitBridge: {
+      type: "string",
+      description:
+        "Concrete musical closing instruction for the final 10-15 seconds describing how this cue tapers onto a sustained pivot tone, shared pedal, or compatible pulse that hands off seamlessly into the next scene without an abrupt cadence.",
+    },
+    chapterMotifRole: {
+      type: "string",
+      description:
+        "One short sentence explaining how this scene introduces, echoes, strips back, or transforms the chapter's shared musical motif.",
     },
     narrativeArc: {
       type: "array",
@@ -238,10 +263,14 @@ const MUSICAL_BRIEF_SCHEMA = {
     "authorTone",
     "intensity",
     "mood",
+    "musicalKey",
     "tempoBpm",
     "instrumentation",
     "avoid",
     "recommendedSeconds",
+    "entryBridge",
+    "exitBridge",
+    "chapterMotifRole",
     "narrativeArc",
     "promptBrief",
   ],
@@ -259,6 +288,39 @@ const SCENE_CHUNKS_SCHEMA = {
       type: "string",
       description:
         "Unified book-wide sonic identity tailored authentically to THIS book's actual genre, setting, and narrative voice (e.g. deep nocturnal club bass & electric Rhodes for urban nightlife fantasy; smoky upright bass & muted brass for noir; warm indie guitar & brushed drums for contemporary drama; analog synthesizers & glassy pads for sci-fi; chamber strings & folk instruments for historical/alpine fantasy). Keep consistent across chapters of this book while composing a distinct cue per scene. Reuse existingMusicalPalette verbatim if provided.",
+    },
+    chapterMusicSuite: {
+      type: "object",
+      description:
+        "Unified chapter-level musical blueprint binding every scene in THIS chapter into one cohesive multi-movement suite with seamless scene-to-scene musical transitions.",
+      properties: {
+        homeKey: {
+          type: "string",
+          description:
+            "Primary harmonic center and closely related modulation family for this chapter (e.g. 'D minor, moving smoothly only to F major, A minor, or G minor').",
+        },
+        tempoBand: {
+          type: "string",
+          description:
+            "Cohesive BPM range and rhythmic feel shared across the chapter (e.g. '68-84 BPM, shifting smoothly by gradual pulse changes or half/double-time feel').",
+        },
+        sharedMotif: {
+          type: "string",
+          description:
+            "Concrete recurring melodic, rhythmic, or timbral thread woven through the chapter (e.g. 'Pulsing low cello D-A fifth ostinato paired with a crystalline glass-harmonic pedal').",
+        },
+        roomAcoustic: {
+          type: "string",
+          description:
+            "Consistent recording room acoustic and mix perspective shared across every scene in this chapter (e.g. 'Intimate, dry-stone chamber studio with warm close-miked strings and matched reading-level mastering').",
+        },
+        arcSummary: {
+          type: "string",
+          description:
+            "1 to 2 sentences mapping how the chapter's unified score evolves continuously from Scene 1 through the final scene.",
+        },
+      },
+      required: ["homeKey", "tempoBand", "sharedMotif", "roomAcoustic", "arcSummary"],
     },
     chapterSummary: {
       type: "string",
@@ -381,7 +443,15 @@ const SCENE_CHUNKS_SCHEMA = {
       },
     },
   },
-  required: ["artStyle", "musicalPalette", "chapterSummary", "endingTone", "newCharacters", "segments"],
+  required: [
+    "artStyle",
+    "musicalPalette",
+    "chapterMusicSuite",
+    "chapterSummary",
+    "endingTone",
+    "newCharacters",
+    "segments",
+  ],
 };
 
 function buildAnalysisPrompt(params: AnalyzeSceneParams): string {
@@ -456,8 +526,9 @@ function buildChunkPrompt(params: ChunkSceneParams): string {
       ? [
           "PRIOR STORY & TONAL CONTINUITY (CRITICAL: inherit the emotional aftermath of what just happened!):",
           ...params.priorChapters.map((pc) => {
+            const harmonicBits = [pc.lastSceneKey, pc.lastSceneTempo].filter(Boolean).join(", ");
             const lastScenePart = pc.lastSceneTitle
-              ? ` | Final scene ended on "${pc.lastSceneTitle}" (${pc.lastSceneAudioMode ?? "score"}: ${pc.lastSceneMood || "n/a"}; ${pc.lastSceneInstrumentation || "matched palette"})`
+              ? ` | Final scene ended on "${pc.lastSceneTitle}" (${pc.lastSceneAudioMode ?? "score"}${harmonicBits ? `, ${harmonicBits}` : ""}: ${pc.lastSceneMood || "n/a"}; ${pc.lastSceneInstrumentation || "matched palette"}${pc.lastSceneExitBridge ? `; closing handoff: ${pc.lastSceneExitBridge}` : ""})`
               : "";
             const label =
               pc.chapterPosition <= 0 ? `Prior Book "${pc.title}"` : `Ch.${pc.chapterPosition} "${pc.title}"`;
@@ -497,6 +568,7 @@ function buildChunkPrompt(params: ChunkSceneParams): string {
     ...(priorChaptersBlock ? [priorChaptersBlock] : []),
     characterBlock,
     "Rules for each scene:",
+    "- CHAPTER-WIDE MUSICAL SUITE & PROMPT-LEVEL BLENDING (CRITICAL): Plan the ENTIRE chapter's music as one unified multi-movement suite BEFORE detailing individual scenes. Fill chapterMusicSuite with a single homeKey family, compatible tempoBand, recurring sharedMotif, and unified roomAcoustic. Every consecutive scored/ambient scene MUST share that key center or move only to a closely related key (relative major/minor, fifth, or shared pivot tone), stay inside the same roomAcoustic, and weave/transform sharedMotif (documenting how in chapterMotifRole). For EVERY scene, write concrete musical handoffs in entryBridge (how 0:00-0:10 picks up the previous scene's closing pitch/pedal/timbre) and exitBridge (how the final 10-15 seconds settle onto a clean sustained pivot tone, drone, or steady pulse that flows directly into the next scene's opening without relying on artificial reverb smearing).",
     "- DIEGETIC MUSIC & GENRE FIDELITY (HIGHEST PRIORITY): If the prose explicitly describes music playing in the scene (for example: pounding nightclub dance music with a bass line and grace notes, a jazz trio in a lounge, a vinyl record in a kitchen, a folk fiddler, a synth club), HONOR THAT EXACT MUSICAL GENRE AND ENERGY! Mix it cleanly so it remains pleasant while reading, but NEVER substitute a completely different genre (such as turning club dance music into a cello piece).",
     "- AUDIO MODE ('score' | 'ambience' | 'silence'): Choose honestly like a master film sound designer:",
     "  * 'score': When music (diegetic or underscore) genuinely elevates rhythm, emotion, atmosphere, warmth, dread, or momentum. Match the book's musicalPalette and the scene's actual energy (restrained and smooth enough for reading, yet true to the genre and emotional voltage). Keep consecutive scored scenes within a cohesive harmonic family/key center and compatible acoustic room tone so transitions between scenes blur effortlessly.",
@@ -526,7 +598,12 @@ function buildAudioPromptFromSpec(spec: {
   audioMode: AudioMode;
   musicalBrief: MusicalBrief | null;
   musicalPalette?: string;
+  chapterSuite?: ChapterMusicSuite;
+  chapterRoadmap?: string[];
+  scenePosition?: number;
+  totalChapterScenes?: number;
   previousSceneNote?: string;
+  nextSceneNote?: string;
 }): string {
   const minLabel = formatDuration(spec.minSeconds);
   const maxLabel = formatDuration(spec.maxSeconds);
@@ -545,19 +622,68 @@ function buildAudioPromptFromSpec(spec: {
 
   const lengthDirective = `Target duration: approximately ${targetSec} seconds (${formatDuration(targetSec)}), aligned to reading ${alignment.wordCount} words at ${spec.readingWpm} WPM within bounds ${spec.minSeconds}s (${minLabel}) to ${spec.maxSeconds}s (${maxLabel}).`;
 
+  const suite = spec.chapterSuite ?? spec.musicalBrief?.chapterSuite;
+  const buildSuiteAndBlendLines = (): string[] => {
+    const out: string[] = [];
+    if (suite) {
+      const movementLabel =
+        spec.scenePosition && spec.totalChapterScenes
+          ? ` (Movement ${spec.scenePosition} of ${spec.totalChapterScenes})`
+          : "";
+      out.push(`CHAPTER MUSICAL SUITE${movementLabel} (stay strictly cohesive with the rest of this chapter):`);
+      if (suite.homeKey) out.push(`- Chapter key family: ${suite.homeKey}`);
+      if (suite.tempoBand) out.push(`- Chapter tempo band: ${suite.tempoBand}`);
+      if (suite.sharedMotif) out.push(`- Recurring chapter motif: ${suite.sharedMotif}`);
+      if (suite.roomAcoustic) out.push(`- Unified studio room & mix space: ${suite.roomAcoustic}`);
+      if (suite.arcSummary) out.push(`- Chapter arc: ${suite.arcSummary}`);
+      if (spec.musicalBrief?.chapterMotifRole) {
+        out.push(`- This scene's motif role: ${spec.musicalBrief.chapterMotifRole}`);
+      }
+    }
+    if (spec.chapterRoadmap && spec.chapterRoadmap.length > 1) {
+      out.push("Chapter scene progression (for whole-chapter musical awareness):");
+      for (const row of spec.chapterRoadmap) {
+        out.push(`- ${row}`);
+      }
+    }
+    const entryBridge = spec.musicalBrief?.entryBridge?.trim();
+    if (spec.previousSceneNote?.trim() || entryBridge) {
+      const prevBits = [
+        spec.previousSceneNote?.trim() ? `Preceding scene ended on: ${spec.previousSceneNote.trim()}` : "",
+        entryBridge ? `Opening musical handoff (0:00-0:10): ${entryBridge}` : "",
+      ].filter(Boolean);
+      out.push(
+        `INCOMING SCENE BLEND (compose the opening 0:00-0:10 to interlock harmonically and timbrally with the preceding scene, carrying over a compatible pivot tone/pedal and identical room tone rather than starting like an unrelated track): ${prevBits.join(" | ")}`,
+      );
+    }
+    const exitBridge = spec.musicalBrief?.exitBridge?.trim();
+    if (spec.nextSceneNote?.trim() || exitBridge) {
+      const nextBits = [
+        spec.nextSceneNote?.trim() ? `Next scene enters on: ${spec.nextSceneNote.trim()}` : "",
+        exitBridge ? `Closing musical handoff (final 10-15s): ${exitBridge}` : "",
+      ].filter(Boolean);
+      out.push(
+        `OUTGOING SCENE BLEND (over the final 10-15 seconds, gradually simplify rhythmic/melodic motion onto a steady sustained pitch center or compatible harmonic bed that leads directly into the next scene, avoiding abrupt hard stops or dead-air fade-outs): ${nextBits.join(" | ")}`,
+      );
+    }
+    return out;
+  };
+
   if (spec.audioMode === "ambience") {
     const cue =
       spec.musicalBrief?.ambienceCue?.trim() ||
       spec.musicalBrief?.promptBrief?.trim() ||
       "Quiet, clean, minimal atmospheric texture evoking the scene's physical space and mood.";
     const mood = spec.musicalBrief?.mood?.trim() || "Quiet, clear, grounded stillness";
+    const musicalKey = spec.musicalBrief?.musicalKey?.trim();
     const instruments = spec.musicalBrief?.instrumentation?.trim();
     const lines: string[] = [
       "Compose an ultra-minimal, crystal-clear atmospheric instrumental underscore designed to sit quietly beneath reading prose, tailored authentically to the scene's genre and setting.",
       lengthDirective,
       "Strictly instrumental only: no vocals, no lyrics, and no sudden loud spikes.",
-      "PRODUCTION CLARITY & CONTINUITY (CRITICAL): Use clean, natural, transparent studio fidelity matching this book's sonic world (never force unrelated instruments). Begin with clear, audible musical presence immediately at 0:00 (zero silent intro or dead-air lead-in) and maintain continuous gentle presence through the end with zero long silent gaps or dead-air fade-outs. Strictly avoid murky underwater low-pass muddiness, swirling phaser artifacts, or distorted synthetic noise trying to mimic raw foley.",
+      "PRODUCTION CLARITY & CONTINUITY (CRITICAL): Use clean, natural, transparent studio fidelity matching this book's sonic world and the chapter's exact room acoustic (never force unrelated instruments). Begin with clear, audible musical presence immediately at 0:00 (zero silent intro or dead-air lead-in) and maintain continuous gentle presence through the end with zero long silent gaps or dead-air fade-outs. Strictly avoid murky underwater low-pass muddiness, swirling phaser artifacts, or distorted synthetic noise trying to mimic raw foley.",
       `Atmospheric mood: ${mood}`,
+      ...(musicalKey ? [`Musical key & pitch center: ${musicalKey}`] : []),
       ...(instruments ? [`Sonic textures: ${instruments}`] : []),
       `Scene atmosphere focus: ${cue}`,
       "Keep energy ceiling low (1/5 to 1.5/5): spacious, steady, and unobtrusive for focused reading.",
@@ -565,11 +691,7 @@ function buildAudioPromptFromSpec(spec: {
     if (spec.musicalPalette?.trim()) {
       lines.push(`Book sonic palette (stay inside this sonic world): ${spec.musicalPalette.trim()}`);
     }
-    if (spec.previousSceneNote?.trim()) {
-      lines.push(
-        `Continuity from preceding scene (compose a distinct cue that flows naturally from this emotional/sonic state): ${spec.previousSceneNote.trim()}`,
-      );
-    }
+    lines.push(...buildSuiteAndBlendLines());
     if (spec.direction.trim()) {
       lines.push(`User direction: ${spec.direction.trim()}`);
     }
@@ -588,21 +710,17 @@ function buildAudioPromptFromSpec(spec: {
       : "Strictly instrumental only: no vocals, no lyrics, no singing, no spoken word.";
 
   const lines: string[] = [
-    "Compose a custom instrumental soundtrack cue tailored authentically to this scene's exact genre, setting, diegetic music cues, and emotional stakes.",
+    "Compose a custom instrumental soundtrack movement tailored authentically to this scene's exact genre, setting, diegetic music cues, and emotional stakes as part of a cohesive chapter score.",
     lengthDirective,
     vocalDirective,
-    "READING MIX & CONTINUITY (CRITICAL): Stay 100% faithful to the musical genre and instruments specified in the Musical Brief below (whether club dance bass, jazz noir, analog synth, indie acoustic, folk, or orchestral — never substitute a different genre). Begin playing audibly right at 0:00 with ZERO silent intro, dead-air lead-in, or sluggish fade-in. Mix cleanly with smooth, ear-friendly dynamics so the reader stays immersed without fatigue, and maintain continuous audible presence through the end with zero long silent pauses or dead-air fade-outs so looped playback stays uninterrupted.",
+    "READING MIX & SEAMLESS SCENE BLENDING (CRITICAL): Stay 100% faithful to the musical genre, key center, room acoustic, and instruments specified below so consecutive scenes feel like continuous movements of one film score rather than unrelated tracks. Begin playing audibly right at 0:00 with ZERO silent intro, dead-air lead-in, or sluggish fade-in. Mix cleanly with smooth, ear-friendly dynamics and consistent loudness across the chapter, and maintain continuous harmonic presence through the end with zero long silent pauses or dead-air fade-outs so transitions and loops blur naturally.",
   ];
   if (spec.musicalPalette?.trim()) {
     lines.push(
-      `Book sonic palette (keep consistent ensemble color across the book while writing a distinct new cue): ${spec.musicalPalette.trim()}`,
+      `Book sonic palette (keep consistent ensemble color across the book while writing a distinct movement): ${spec.musicalPalette.trim()}`,
     );
   }
-  if (spec.previousSceneNote?.trim()) {
-    lines.push(
-      `Continuity from preceding scene (inherit lingering emotional weight where appropriate, while shifting clearly into this scene's distinct musical identity): ${spec.previousSceneNote.trim()}`,
-    );
-  }
+  lines.push(...buildSuiteAndBlendLines());
 
   if (spec.direction.trim()) {
     lines.push(`User musical direction: ${spec.direction.trim()}`);
@@ -611,11 +729,12 @@ function buildAudioPromptFromSpec(spec: {
   if (spec.musicalBrief) {
     const b = spec.musicalBrief;
     lines.push("");
-    lines.push("Musical Brief (follow this tone and intensity strictly):");
+    lines.push("Musical Brief (follow this key, tone, and intensity strictly):");
     if (b.title) lines.push(`Title: ${b.title}`);
     if (b.authorTone) lines.push(`Authorial tone & subtext: ${b.authorTone}`);
     if (b.intensity) lines.push(`Energy ceiling: ${b.intensity}`);
     if (b.mood) lines.push(`Mood: ${b.mood}`);
+    if (b.musicalKey) lines.push(`Musical key & mode: ${b.musicalKey}`);
     if (b.tempoBpm) lines.push(`Tempo: ${b.tempoBpm}`);
     if (b.instrumentation) lines.push(`Instrumentation: ${b.instrumentation}`);
     if (b.avoid) lines.push(`Strictly avoid: ${b.avoid}`);
@@ -708,10 +827,17 @@ export function buildSegmentImagePrompt(scene: Scene, segment: SceneSegment): st
   return lines.join("\n");
 }
 
+export interface ChapterSceneMusicContext {
+  chapterSuite?: ChapterMusicSuite;
+  chapterRoadmap?: string[];
+  previousSceneNote?: string;
+  nextSceneNote?: string;
+}
+
 export function buildChapterSceneMusicPrompt(
   chapter: Chapter,
   scene: ChapterScene,
-  opts: { previousSceneNote?: string } = {},
+  opts: ChapterSceneMusicContext = {},
 ): string {
   return buildAudioPromptFromSpec({
     sceneText: scene.excerpt,
@@ -723,7 +849,12 @@ export function buildChapterSceneMusicPrompt(
     audioMode: scene.audioMode,
     musicalBrief: scene.musicalBrief,
     musicalPalette: chapter.musicalPalette,
+    chapterSuite: opts.chapterSuite ?? scene.musicalBrief?.chapterSuite,
+    chapterRoadmap: opts.chapterRoadmap,
+    scenePosition: scene.position,
+    totalChapterScenes: chapter.scenes?.length || undefined,
     previousSceneNote: opts.previousSceneNote,
+    nextSceneNote: opts.nextSceneNote,
   });
 }
 
@@ -1006,10 +1137,14 @@ export class LiveGeminiProvider implements GeminiProvider {
         authorTone: parsed.authorTone ? String(parsed.authorTone).trim() : "",
         intensity: parsed.intensity ? String(parsed.intensity).trim() : "",
         mood: String(parsed.mood ?? "").trim(),
+        musicalKey: parsed.musicalKey ? String(parsed.musicalKey).trim() : "",
         tempoBpm: String(parsed.tempoBpm ?? "").trim(),
         instrumentation: String(parsed.instrumentation ?? "").trim(),
         avoid: parsed.avoid ? String(parsed.avoid).trim() : "",
         recommendedSeconds,
+        entryBridge: parsed.entryBridge ? String(parsed.entryBridge).trim() : "",
+        exitBridge: parsed.exitBridge ? String(parsed.exitBridge).trim() : "",
+        chapterMotifRole: parsed.chapterMotifRole ? String(parsed.chapterMotifRole).trim() : "",
         narrativeArc: Array.isArray(parsed.narrativeArc)
           ? parsed.narrativeArc.map((beat) => ({
               timestamp: String(beat?.timestamp ?? "").trim(),
@@ -1053,6 +1188,7 @@ export class LiveGeminiProvider implements GeminiProvider {
       const parsed = JSON.parse(text) as {
         artStyle?: string;
         musicalPalette?: string;
+        chapterMusicSuite?: Partial<ChapterMusicSuite>;
         chapterSummary?: string;
         endingTone?: string;
         newCharacters?: Array<{
@@ -1082,6 +1218,18 @@ export class LiveGeminiProvider implements GeminiProvider {
       const musicalPalette = String(
         parsed.musicalPalette ?? params.existingMusicalPalette ?? "",
       ).trim();
+      const rawSuite = parsed.chapterMusicSuite;
+      const chapterMusicSuite: ChapterMusicSuite | undefined =
+        rawSuite &&
+        (rawSuite.homeKey || rawSuite.tempoBand || rawSuite.sharedMotif || rawSuite.roomAcoustic || rawSuite.arcSummary)
+          ? {
+              homeKey: String(rawSuite.homeKey ?? "").trim(),
+              tempoBand: String(rawSuite.tempoBand ?? "").trim(),
+              sharedMotif: String(rawSuite.sharedMotif ?? "").trim(),
+              roomAcoustic: String(rawSuite.roomAcoustic ?? "").trim(),
+              arcSummary: String(rawSuite.arcSummary ?? "").trim(),
+            }
+          : undefined;
       const chapterSummary = String(parsed.chapterSummary ?? "").trim();
       const endingTone = String(parsed.endingTone ?? "").trim();
       const newCharacters: CharacterProfileDraft[] = Array.isArray(parsed.newCharacters)
@@ -1143,10 +1291,15 @@ export class LiveGeminiProvider implements GeminiProvider {
           authorTone: rawBrief.authorTone ? String(rawBrief.authorTone).trim() : "",
           intensity: rawBrief.intensity ? String(rawBrief.intensity).trim() : "",
           mood: String(rawBrief.mood ?? "").trim(),
+          musicalKey: rawBrief.musicalKey ? String(rawBrief.musicalKey).trim() : "",
           tempoBpm: String(rawBrief.tempoBpm ?? "").trim(),
           instrumentation: String(rawBrief.instrumentation ?? "").trim(),
           avoid: rawBrief.avoid ? String(rawBrief.avoid).trim() : "",
           recommendedSeconds: targetSeconds,
+          entryBridge: rawBrief.entryBridge ? String(rawBrief.entryBridge).trim() : "",
+          exitBridge: rawBrief.exitBridge ? String(rawBrief.exitBridge).trim() : "",
+          chapterMotifRole: rawBrief.chapterMotifRole ? String(rawBrief.chapterMotifRole).trim() : "",
+          ...(chapterMusicSuite ? { chapterSuite: chapterMusicSuite } : {}),
           narrativeArc: Array.isArray(rawBrief.narrativeArc)
             ? rawBrief.narrativeArc.map((beat) => ({
                 timestamp: String(beat?.timestamp ?? "").trim(),
@@ -1180,6 +1333,7 @@ export class LiveGeminiProvider implements GeminiProvider {
       return {
         artStyle,
         musicalPalette,
+        ...(chapterMusicSuite ? { chapterMusicSuite } : {}),
         chapterSummary,
         endingTone,
         newCharacters,
@@ -1228,7 +1382,7 @@ export class LiveGeminiProvider implements GeminiProvider {
           "Compose a completely original instrumental soundtrack cue with zero references to any existing songs, artists, or copyrighted works.",
           ...params.prompt
             .split("\n")
-            .filter((line) => !/^(Title:|Book:|Chapter:|Continuity from preceding scene)/i.test(line.trim())),
+            .filter((line) => !/^(Title:|Book:|Chapter:)/i.test(line.trim())),
         ].join("\n");
         interaction = await invoke(safePrompt);
       }

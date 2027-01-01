@@ -26,6 +26,14 @@ export interface NarrativeBeat {
   cue: string;
 }
 
+export interface ChapterMusicSuite {
+  homeKey: string;
+  tempoBand: string;
+  sharedMotif: string;
+  roomAcoustic: string;
+  arcSummary: string;
+}
+
 export interface MusicalBrief {
   title: string;
   recommendedAudioMode?: AudioMode;
@@ -34,10 +42,15 @@ export interface MusicalBrief {
   authorTone?: string;
   intensity?: string;
   mood: string;
+  musicalKey?: string;
   tempoBpm: string;
   instrumentation: string;
   avoid?: string;
   recommendedSeconds?: number;
+  entryBridge?: string;
+  exitBridge?: string;
+  chapterMotifRole?: string;
+  chapterSuite?: ChapterMusicSuite;
   narrativeArc: NarrativeBeat[];
   promptBrief: string;
 }

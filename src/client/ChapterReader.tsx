@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -192,6 +193,14 @@ function IconChevronRight() {
   return (
     <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
       <path d="M7.5 5 12.5 10l-5 5" stroke="currentColor" strokeWidth="1.75" />
+    </svg>
+  );
+}
+
+function IconChevronDown() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d="M5 7.5 10 12.5l5-5" stroke="currentColor" strokeWidth="1.75" />
     </svg>
   );
 }
@@ -596,6 +605,18 @@ export function ChapterReader({
   const [readingMode, setReadingMode] = useState(false);
   const [audioState, setAudioState] = useState<CrossfadeState>("idle");
   const [controlsVisible, setControlsVisible] = useState(true);
+  const [chapterOverlayVisible, setChapterOverlayVisible] = useState(false);
+  const [chapterMenuOpen, setChapterMenuOpen] = useState(false);
+  const [chapterMenuFallbackPos, setChapterMenuFallbackPos] = useState<{
+    top: number;
+    left: number;
+  } | null>(null);
+  const chapterJumpMenuId = useId();
+  const chapterJumpTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const chapterJumpPopoverRef = useRef<HTMLDivElement | null>(null);
+  const chapterMenuOpenRef = useRef<boolean>(false);
+  const suppressChapterOverlayUntilRef = useRef<number>(0);
+  chapterMenuOpenRef.current = chapterMenuOpen;
   const [activeSceneId, setActiveSceneId] = useState<string | null>(() => {
     const saved = loadSavedPosition(book.id);
     if (saved && flatScenes.some((f) => f.scene.id === saved.sceneId)) {
@@ -1112,14 +1133,23 @@ export function ChapterReader({
       if (current <= 4) {
         setControlsVisible(true);
         onControlsVisibleChange?.(true);
+        if (!chapterMenuOpenRef.current) {
+          setChapterOverlayVisible(false);
+        }
         scrollAnchorYRef.current = current;
       } else if (dir > 0 && travel >= 8) {
         setControlsVisible(false);
         onControlsVisibleChange?.(false);
+        if (!chapterMenuOpenRef.current) {
+          setChapterOverlayVisible(false);
+        }
         scrollAnchorYRef.current = current;
       } else if (dir < 0 && travel <= -24) {
         setControlsVisible(true);
         onControlsVisibleChange?.(true);
+        if (current > 24 && Date.now() >= suppressChapterOverlayUntilRef.current) {
+          setChapterOverlayVisible(true);
+        }
         scrollAnchorYRef.current = current;
       }
       lastScrollYRef.current = current;
@@ -1933,8 +1963,251 @@ export function ChapterReader({
     focusMode,
   ]);
 
+  const activeChapterIndex = useMemo(() => {
+    if (!activeChapter) return 0;
+    const idx = chapters.findIndex((c) => c.id === activeChapter.id);
+    return idx >= 0 ? idx : 0;
+  }, [chapters, activeChapter]);
+
+  const supportsInvokerCommand =
+    typeof HTMLButtonElement !== "undefined" && "commandForElement" in HTMLButtonElement.prototype;
+
+  // Sync native Popover toggle state and compute anchor fallback when CSS position-area is unavailable
+  useEffect(() => {
+    const popoverEl = chapterJumpPopoverRef.current;
+    if (!popoverEl) return;
+
+    const handleToggle = (ev: Event) => {
+      const toggleEv = ev as ToggleEvent;
+      const isOpen = toggleEv.newState === "open";
+      setChapterMenuOpen(isOpen);
+      if (isOpen) {
+        const supportsAnchor =
+          typeof CSS !== "undefined" &&
+          CSS.supports("position-area", "block-end") &&
+          supportsInvokerCommand;
+        if (!supportsAnchor && chapterJumpTriggerRef.current) {
+          const rect = chapterJumpTriggerRef.current.getBoundingClientRect();
+          const top = Math.min(window.innerHeight - 160, Math.round(rect.bottom + 6));
+          const left = Math.max(8, Math.min(window.innerWidth - 300, Math.round(rect.left)));
+          setChapterMenuFallbackPos({ top, left });
+        } else {
+          setChapterMenuFallbackPos(null);
+        }
+        window.requestAnimationFrame(() => {
+          const activeBtn = popoverEl.querySelector<HTMLButtonElement>(
+            '.chapter-jump-item[aria-current="location"]',
+          );
+          activeBtn?.scrollIntoView({ block: "nearest" });
+        });
+      }
+    };
+
+    popoverEl.addEventListener("toggle", handleToggle);
+    return () => {
+      popoverEl.removeEventListener("toggle", handleToggle);
+    };
+  }, [chapters.length]);
+
+  const closeChapterJumpMenu = () => {
+    const popoverEl = chapterJumpPopoverRef.current as
+      | (HTMLDivElement & { hidePopover?: () => void })
+      | null;
+    try {
+      if (popoverEl?.matches?.(":popover-open")) {
+        popoverEl.hidePopover?.();
+      }
+    } catch {
+      // Fallback for non-popover environments
+    }
+    setChapterMenuOpen(false);
+  };
+
+  const toggleChapterJumpMenuFallback = () => {
+    const popoverEl = chapterJumpPopoverRef.current as
+      | (HTMLDivElement & { togglePopover?: () => void; showPopover?: () => void; hidePopover?: () => void })
+      | null;
+    if (!popoverEl) return;
+    if (typeof popoverEl.togglePopover === "function") {
+      try {
+        popoverEl.togglePopover();
+        return;
+      } catch {
+        // Fallback below
+      }
+    }
+    setChapterMenuOpen((prev) => !prev);
+  };
+
+  const jumpToChapterFromOverlay = (target: Chapter) => {
+    suppressChapterOverlayUntilRef.current = Date.now() + 750;
+    closeChapterJumpMenu();
+    setChapterOverlayVisible(false);
+    const el = chapterRefs.current.get(target.id);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+    if (target.scenes[0]) {
+      setActiveSceneId(target.scenes[0].id);
+    }
+    onActiveChapterChange?.(target.id);
+  };
+
+  const showChapterJumpOverlay =
+    chapters.length > 1 && Boolean(activeChapter) && (chapterOverlayVisible || chapterMenuOpen);
+
+  // If the floating chapter trigger hides while focused, move focus safely to the scroll region
+  useEffect(() => {
+    if (!showChapterJumpOverlay && document.activeElement === chapterJumpTriggerRef.current) {
+      chapterJumpTriggerRef.current?.blur();
+    }
+  }, [showChapterJumpOverlay]);
+
   return (
     <div className={`chapter-workspace${focusMode ? " chapter-workspace-focused" : ""}`}>
+      {/* Scroll-up Top-Left Chapter Jump Overlay */}
+      {chapters.length > 1 && activeChapter && (
+        <div
+          className={`chapter-jump-overlay${
+            showChapterJumpOverlay ? " chapter-jump-overlay-visible" : ""
+          }${focusMode ? " chapter-jump-overlay-focused" : ""}`}
+          aria-hidden={!showChapterJumpOverlay}
+        >
+          <button
+            ref={chapterJumpTriggerRef}
+            id={`${chapterJumpMenuId}-trigger`}
+            type="button"
+            className="chapter-jump-trigger"
+            aria-haspopup="menu"
+            aria-expanded={chapterMenuOpen}
+            aria-label={`Jump chapters, currently ${activeChapter.title}`}
+            tabIndex={showChapterJumpOverlay ? 0 : -1}
+            {...(supportsInvokerCommand
+              ? ({
+                  commandfor: chapterJumpMenuId,
+                  command: "toggle-popover",
+                } as Record<string, string>)
+              : {
+                  onClick: toggleChapterJumpMenuFallback,
+                })}
+            onKeyDown={(ev) => {
+              if (ev.key === "ArrowDown" && !chapterMenuOpen) {
+                ev.preventDefault();
+                chapterJumpTriggerRef.current?.click();
+                window.requestAnimationFrame(() => {
+                  const first =
+                    chapterJumpPopoverRef.current?.querySelector<HTMLButtonElement>(
+                      ".chapter-jump-item",
+                    );
+                  first?.focus({ preventScroll: true });
+                });
+              }
+            }}
+          >
+            <span className="chapter-jump-index tabular">
+              {activeChapterIndex + 1}/{chapters.length}
+            </span>
+            <span className="chapter-jump-label">{activeChapter.title}</span>
+            <span
+              className={`chapter-jump-chevron${chapterMenuOpen ? " chapter-jump-chevron-open" : ""}`}
+              aria-hidden="true"
+            >
+              <IconChevronDown />
+            </span>
+          </button>
+
+          <div
+            ref={chapterJumpPopoverRef}
+            id={chapterJumpMenuId}
+            className={`chapter-jump-popover${chapterMenuOpen ? " chapter-jump-popover-open" : ""}`}
+            style={
+              chapterMenuFallbackPos
+                ? {
+                    position: "fixed",
+                    top: `${chapterMenuFallbackPos.top}px`,
+                    left: `${chapterMenuFallbackPos.left}px`,
+                  }
+                : undefined
+            }
+            {...({ popover: "auto" } as Record<string, string>)}
+          >
+            <div className="chapter-jump-menu-head">
+              <span className="chapter-jump-book-title">{book.title}</span>
+              <span className="chapter-jump-count tabular">{chapters.length} ch.</span>
+            </div>
+            <div
+              className="chapter-jump-list"
+              aria-labelledby={`${chapterJumpMenuId}-trigger`}
+              {...({ focusgroup: "menu nomemory" } as Record<string, string>)}
+              onKeyDown={(ev) => {
+                if (
+                  !("focusGroup" in HTMLElement.prototype) &&
+                  ["ArrowDown", "ArrowUp", "Home", "End"].includes(ev.key)
+                ) {
+                  const items = Array.from(
+                    ev.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"),
+                  );
+                  const currentIdx = items.indexOf(document.activeElement as HTMLButtonElement);
+                  if (items.length === 0) return;
+                  ev.preventDefault();
+                  const nextIdx =
+                    ev.key === "Home"
+                      ? 0
+                      : ev.key === "End"
+                        ? items.length - 1
+                        : (Math.max(0, currentIdx) + (ev.key === "ArrowUp" ? -1 : 1) + items.length) %
+                          items.length;
+                  items[nextIdx]?.focus({ preventScroll: true });
+                }
+              }}
+            >
+              {chapters.map((ch, idx) => {
+                const isCurrent = ch.id === activeChapter.id;
+                return (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    className={`chapter-jump-item${isCurrent ? " chapter-jump-item-active" : ""}`}
+                    aria-current={isCurrent ? "location" : undefined}
+                    onClick={() => jumpToChapterFromOverlay(ch)}
+                  >
+                    <span className="chapter-jump-item-num tabular">
+                      {String(idx + 1).padStart(2, "0")}
+                    </span>
+                    <span className="chapter-jump-item-title">{ch.title}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="chapter-jump-footer">
+              <button
+                type="button"
+                className="chapter-jump-step"
+                disabled={activeChapterIndex <= 0}
+                onClick={() => {
+                  const prevCh = chapters[activeChapterIndex - 1];
+                  if (prevCh) jumpToChapterFromOverlay(prevCh);
+                }}
+              >
+                <IconChevronLeft />
+                <span>Previous</span>
+              </button>
+              <button
+                type="button"
+                className="chapter-jump-step"
+                disabled={activeChapterIndex >= chapters.length - 1}
+                onClick={() => {
+                  const nextCh = chapters[activeChapterIndex + 1];
+                  if (nextCh) jumpToChapterFromOverlay(nextCh);
+                }}
+              >
+                <span>Next</span>
+                <IconChevronRight />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* Desktop selection-anchored trigger in right margin */}
       {commentsEnabled && isDesktopViewport && pendingSelection && !draftSelection && onCreateComment && (
         <div
@@ -2235,7 +2508,6 @@ export function ChapterReader({
                     </div>
                   )}
                   <div className="chapter-title-row">
-                    <h1 className="chapter-title">{ch.title}</h1>
                     <button
                       type="button"
                       className={`chapter-link-btn${copiedChapterId === ch.id ? " copied" : ""}`}
@@ -2244,12 +2516,12 @@ export function ChapterReader({
                           ? `Link copied for ${ch.title}`
                           : `Copy shareable link to ${ch.title}`
                       }
-                      title={copiedChapterId === ch.id ? "Copied chapter link" : "Copy chapter link"}
+                      title={copiedChapterId === ch.id ? "Link copied" : "Copy chapter link"}
                       onClick={() => void handleCopyChapterLink(ch)}
                     >
-                      {copiedChapterId === ch.id ? icons.check ?? "✓" : icons.link ?? "#"}
-                      {copiedChapterId === ch.id && <span>Copied</span>}
+                      {copiedChapterId === ch.id ? icons.check ?? <IconCheckSmall /> : icons.link ?? "#"}
                     </button>
+                    <h1 className="chapter-title">{ch.title}</h1>
                   </div>
                   {showDebugChrome && (
                     <div className="chapter-submeta tabular">
